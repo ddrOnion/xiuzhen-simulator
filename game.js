@@ -114,6 +114,13 @@ class World{
     this.pool=REALMS.map(()=>0); // 聚合層：無名弟子（煉氣/築基/金丹），形成金字塔底座
     this.dynasty={name:this.pick(DYNASTIES),since:0,prosperity:1};
     this.maxTerritory=0;
+    this.supplyBonus=0;               // 全天下丹藥/法寶供給對聚合弟子突破率的加成（有上限）
+    this.lastTournament=null;         // 最近一屆宗門大比名次
+    this.lastChosenYear=0;            // 上一位氣運之子降生年份（保底機制用）
+    this.chosenHistory=[];            // 歷代氣運之子（上限 12 筆）
+    this.stats={pillsProduced:0,artifactsProduced:0,pillsConsumed:0,artifactsConsumed:0,
+      tournaments:0,chosenBorn:0,secretRuns:0,secretEntrants:0,secretDeaths:0,
+      secretFortunes:0,secretArtifacts:0,secretPills:0};
     this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
@@ -277,6 +284,8 @@ class World{
     this.agents=this.agents.filter(a=>a.alive||a.realm>=4); // 高階修士留名青史
     this.poolYear();
     this.sectYear();
+    if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
+    this.chosenYear();
     this.dynastyYear();
     this.worldEvents();
   }
@@ -288,7 +297,8 @@ class World{
     const inflow=this.population()*0.00010*this.qi*recruit*this.dynasty.prosperity;
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
-      const up=this.pool[from]*upRate*(0.7+this.qi*0.3);
+      // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
+      const up=this.pool[from]*upRate*(0.7+this.qi*0.3)*(1+this.supplyBonus);
       const dead=this.pool[from]*deathRate;
       this.pool[from]-=up+dead; this.pool[from+1]+=up;
       this.cumulative[from+1]+=Math.round(up);
@@ -335,8 +345,10 @@ class World{
 
   cultivationRate(a){
     let r=(a.root?a.root.mult:1)*(a.body?a.body.mult:1)*a.luck*this.qi;
+    if(a.chosen)r*=1.35; // 氣運之子：天命所歸，修煉速度遠勝常人
     if(a.sectId){r*=1.55;const s=this.sectById(a.sectId);
       if(s&&s.professions)r*=1+Math.min(0.35,s.professions*0.05);
+      if(s)r*=1+(s.pillBonus||0)*0.6+(s.artifactBonus||0)*0.4; // 丹藥/法寶供給
       const tt=this.tile(a.x,a.y);
       if(tt&&tt.sectId===a.sectId&&tt.resource)r*=1.3; // 宗門領地內的資源加成
     }
@@ -392,6 +404,11 @@ class World{
       if(a.realm>=4)this.log(`${a.name} 與道侶喜得子嗣 ${child.name}，修真家族再添血脈。`,'good');
     }
 
+    // 氣運之子奇遇不斷：墜崖得傳承、坊市撿漏、古洞府認主……
+    if(a.chosen&&this.chance(0.02)){
+      a.progress+=0.3;a.luck=Math.min(2.8,a.luck+0.05);
+      this.log(`氣運之子 ${a.name} ${this.pick(['墜崖不死，反得上古傳承','於坊市低價淘得蒙塵古寶','誤入古修洞府，禁制自行開啟','救下重傷妖王，得其精血洗髓'])}，修為精進！`,'major');
+    }
     if(a.realm>=REALMS.length-1)return; // 混元聖人，與天同壽
     a.progress+=this.cultivationRate(a)/REALMS[a.realm].years;
     if(a.progress>=1)this.attemptBreakthrough(a);
@@ -417,14 +434,21 @@ class World{
   attemptBreakthrough(a){
     const from=a.realm,to=a.realm+1;
     let p=REALMS[from].rate*(0.72+a.luck*0.28)*(a.root?Math.min(1.35,0.65+a.root.mult*0.28):1);
-    if(a.sectId)p*=1.12;
+    if(a.sectId){p*=1.12;const s=this.sectById(a.sectId);
+      if(s){
+        p*=1+(s.pillBonus||0)+(s.artifactBonus||0)*0.5; // 丹藥護法、法寶鎮壓心魔
+        const dose=Math.min(s.pills||0,1+from);         // 衝關實際消耗丹藥庫存
+        s.pills-=dose;this.stats.pillsConsumed+=dose;
+      }}
     if(a.body)p*=1.15;
+    if(a.chosen)p*=1.15;
     p=Math.min(0.97,p);
     a.progress=0;
     if(this.chance(p)){
       // 天劫
       if(to>=TRIBULATION_FROM){
-        const tribDeath=Math.max(0.02,0.30-to*0.018-(a.luck-1)*0.08);
+        let tribDeath=Math.max(0.02,0.30-to*0.018-(a.luck-1)*0.08);
+        if(a.chosen)tribDeath*=0.45; // 天道眷顧，雷劫亦留一線生機
         if(this.chance(tribDeath)){
           return this.kill(a,`渡${REALMS[to].name}天劫失敗，形神俱滅`,true);
         }
@@ -438,8 +462,13 @@ class World{
       }else if(this.chance(0.25)){
         this.log(`${a.name} 築基成功，壽元大增。`,'good');
       }
-      // 開宗立派
-      if(to>=3&&!a.sectId&&this.sects.length<48&&this.chance(0.38))this.foundSect(a);
+      if(a.chosen&&[2,3,5,7,10,16].includes(to)){
+        this.log(to>=16?`氣運之子 ${a.name} 登臨混元聖人，與天同壽，一代傳奇圓滿！`
+          :to>=10?`氣運之子 ${a.name} 羽化飛升，成就真仙，舉世矚目！`
+          :`氣運之子 ${a.name} 僅 ${a.age} 歲便踏入【${REALMS[to].name}】，同輩望塵莫及。`,'major');
+      }
+      // 開宗立派（氣運之子更易自立門戶）
+      if(to>=3&&!a.sectId&&this.sects.length<48&&this.chance(a.chosen?0.75:0.38))this.foundSect(a);
       if(a.sectId){const s=this.sectById(a.sectId);if(s&&a.realm>s.peakRealm)s.peakRealm=a.realm;}
     }else{
       a.progress=0.25;
@@ -449,9 +478,14 @@ class World{
   }
 
   kill(a,cause,notable){
+    if(!a.alive)return;
     a.alive=false;this.totalDeaths++;
     if(a.sectId){const s=this.sectById(a.sectId);if(s)s.members=Math.max(0,s.members-1)}
-    if(notable||a.realm>=5){
+    if(a.chosen){
+      this.chosenHistory.unshift({name:a.name,born:a.bornYear,died:this.year,peak:a.peak,cause});
+      if(this.chosenHistory.length>12)this.chosenHistory.length=12;
+      this.log(`氣運之子 ${a.name}（${REALMS[a.realm].name}，享年${a.age}歲）${cause}，一代天驕就此落幕，天地同悲。`,'major');
+    }else if(notable||a.realm>=5){
       this.log(`${a.name}（${REALMS[a.realm].name}，享年${a.age}歲）${cause}。`,'bad');
     }
     if(a.realm>=6&&this.chance(0.6)){
@@ -482,14 +516,17 @@ class World{
       color:SECT_COLORS[(this.nextSectId-2)%SECT_COLORS.length],
       founder:founder.name,founded:this.year,
       x:home.x,y:home.y,members:1,peakRealm:founder.realm,prestige:founder.realm*10,
-      territory:new Set(),radius:2,disciples:0,professions:0,resources:0};
+      territory:new Set(),radius:2,disciples:0,professions:0,resources:0,resByType:{},
+      pills:12,artifacts:4,pillBonus:0,artifactBonus:0,alchemists:0,forgers:0,
+      fame:0,tournamentWins:0};
     this.sects.push(sect);
     founder.sectId=sect.id;
     this.claimTerritory(sect,2,true);
-    this.log(`${founder.name} 於${TERRAINS[home.type].name}${home.resource?'（'+RESOURCES[home.resource].name+'）':''}開宗立派，創立【${name}】（${sect.alignment}）！`,'major');
+    this.log(`${founder.chosen?'氣運之子 ':''}${founder.name} 於${TERRAINS[home.type].name}${home.resource?'（'+RESOURCES[home.resource].name+'）':''}開宗立派，創立【${name}】（${sect.alignment}）！`,'major');
   }
   sectStrength(s){
-    return s.peakRealm*2.2+Math.log10((s.prestige||0)+10)*2+Math.log10((s.disciples||0)+10)*1.6+s.resources*0.5;
+    return s.peakRealm*2.2+Math.log10((s.prestige||0)+10)*2+Math.log10((s.disciples||0)+10)*1.6
+      +s.resources*0.5+Math.min(2,(s.fame||0)/40); // 大比聲望亦助領地爭奪（有上限）
   }
   claimTerritory(sect,radius,force){
     for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
@@ -521,7 +558,39 @@ class World{
       for(const idx of outer){this.tiles[idx].sectId=null;s.territory.delete(idx)}
       s.radius=Math.max(2,(s.radius||2)-1);
     }
-    s.resources=[...s.territory].filter(idx=>this.tiles[idx].resource).length;
+    s.resByType={};s.resources=0;
+    for(const idx of s.territory){const r=this.tiles[idx].resource;
+      if(r){s.resources++;s.resByType[r]=(s.resByType[r]||0)+1}}
+  }
+  /* 丹藥與法寶：職業弟子＋領地資源產出，弟子消耗、庫存衰減、加成有上限 */
+  sectSupplyYear(s){
+    const res=s.resByType||{};
+    // 具名職業弟子為核心，無名弟子中亦有約 0.8% 兼修煉丹/煉器
+    const effAlchemists=(s.alchemists||0)+s.disciples*0.008;
+    const effForgers=(s.forgers||0)+s.disciples*0.008;
+    const pillCap=60+s.disciples*0.08, artifactCap=30+s.disciples*0.04;
+    const pillProd=effAlchemists*(0.75+(res.herb||0)*0.07+(res.flame||0)*0.55
+      +(res.spring||0)*0.08+(res.treasure||0)*0.25+(res.paradise||0)*0.15)*(0.7+this.qi*0.3);
+    const artifactProd=effForgers*(0.42+(res.spiritMine||0)*0.05+(res.beast||0)*0.05
+      +(res.swordTomb||0)*0.28+(res.flame||0)*0.24+(res.ruin||0)*0.08)*(0.7+this.qi*0.3);
+    s.pills=(s.pills||0)+pillProd; s.artifacts=(s.artifacts||0)+artifactProd;
+    this.stats.pillsProduced+=pillProd; this.stats.artifactsProduced+=artifactProd;
+    // 消耗：弟子日常修煉服丹、法寶磨損；另有庫存衰減與超上限溢散，避免無限膨脹
+    const pillUse=Math.min(s.pills,s.disciples*0.010+s.members*0.18);
+    const artifactUse=Math.min(s.artifacts,s.disciples*0.0075+s.members*0.08);
+    s.pills-=pillUse; s.artifacts-=artifactUse;
+    this.stats.pillsConsumed+=pillUse; this.stats.artifactsConsumed+=artifactUse;
+    s.pills*=0.985; s.artifacts*=0.992;
+    if(s.pills>pillCap)s.pills=pillCap+(s.pills-pillCap)*0.8;
+    if(s.artifacts>artifactCap)s.artifacts=artifactCap+(s.artifacts-artifactCap)*0.8;
+    s.pills=Math.max(0,s.pills); s.artifacts=Math.max(0,s.artifacts);
+    // 供給加成：依人均庫存，封頂避免突破率失控
+    s.pillBonus=Math.min(0.18,s.pills/(s.disciples+50)*0.9);
+    s.artifactBonus=Math.min(0.12,s.artifacts/(s.disciples+50)*0.7);
+  }
+  inventoryTotals(){
+    return {pills:this.sects.reduce((sum,s)=>sum+(s.pills||0),0),
+            artifacts:this.sects.reduce((sum,s)=>sum+(s.artifacts||0),0)};
   }
   joinSect(a){
     const candidates=this.sects.filter(s=>s.members<400);
@@ -539,7 +608,14 @@ class World{
       s.prestige=members.reduce((sum,a)=>sum+a.realm*a.realm,0);
       s.peakRealm=members.reduce((m,a)=>Math.max(m,a.realm),0);
       s.professions=members.filter(a=>a.profession).length;
-      s.strongest=members.sort((a,b)=>b.realm-a.realm)[0]||null;
+      s.alchemists=members.filter(a=>a.profession==='煉丹師').length;
+      s.forgers=members.filter(a=>a.profession==='煉器師').length;
+      members.sort((a,b)=>b.realm-a.realm||b.progress-a.progress);
+      s.strongest=members[0]||null;
+      // 大比戰力：最強者＋前三精英＋年輕天驕（境界/年齡）
+      s.eliteScore=members.slice(0,3).reduce((sum,a)=>sum+a.realm*a.realm,0)
+        +members.filter(a=>a.realm>=2).reduce((sum,a)=>sum+Math.min(6,a.realm/Math.max(20,a.age)*60),0);
+      s.fame=(s.fame||0)*0.98; // 大比聲望逐年淡忘
     }
     // 聚合弟子依宗門實力分配（其餘為散修）
     const poolTotal=this.pool[1]+this.pool[2];
@@ -547,6 +623,11 @@ class World{
     const wSum=weights.reduce((a,b)=>a+b,0)||1;
     this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
     for(const s of this.sects)this.expandSect(s);
+    for(const s of this.sects)this.sectSupplyYear(s);
+    // 全天下供給加成（依弟子數加權，供聚合弟子池使用，上限 0.15）
+    const discTotal=this.sects.reduce((sum,s)=>sum+s.disciples,0);
+    this.supplyBonus=discTotal?Math.min(0.15,
+      this.sects.reduce((sum,s)=>sum+(s.pillBonus+s.artifactBonus*0.5)*s.disciples,0)/discTotal):0;
     this.sects=this.sects.filter(s=>{
       if(s.members===0){for(const idx of s.territory)this.tiles[idx].sectId=null;
         this.log(`【${s.name}】傳承斷絕，領地重歸無主，消散於歲月長河。`,'bad');return false}
@@ -578,6 +659,56 @@ class World{
     }
   }
 
+  /* 宗門大比：每 50 年，依精英戰力/天驕/最強者排名，勝者得聲望、獎勵與小塊領地 */
+  holdTournament(){
+    const contenders=this.sects.filter(s=>s.members>0);
+    if(contenders.length<2)return;
+    const scored=contenders.map(s=>({sect:s,
+      score:(s.eliteScore||0)+s.peakRealm*8+Math.log10(s.disciples+10)*6
+        +Math.min(10,(s.artifacts||0)*0.05)+(this.rng()-0.5)*36})) // 臨場發揮
+      .sort((a,b)=>b.score-a.score);
+    const fameGain=[30,15,8];
+    scored.slice(0,3).forEach((r,i)=>{r.sect.fame=(r.sect.fame||0)+fameGain[i]});
+    const winner=scored[0].sect, last=scored[scored.length-1].sect;
+    winner.tournamentWins=(winner.tournamentWins||0)+1;
+    winner.pills=(winner.pills||0)+25; winner.artifacts=(winner.artifacts||0)+8;
+    this.stats.tournaments++;
+    this.lastTournament={year:this.year,results:scored.slice(0,5).map(r=>({
+      name:r.sect.name,score:Math.round(r.score),
+      strongest:r.sect.strongest?r.sect.strongest.name:null,peakRealm:r.sect.peakRealm}))};
+    const podium=scored.slice(0,3).map((r,i)=>`${['魁首','次席','第三'][i]}【${r.sect.name}】`).join('、');
+    this.log(`宗門大比（第 ${this.stats.tournaments} 屆）落幕：${podium}。魁首得丹藥法寶獎勵，聲望大振！`,'major');
+    // 勝者自末席宗門取得一小塊領地（末席領地過小則免）
+    if(last!==winner&&last.territory.size>30){
+      const spoils=[...last.territory]
+        .sort((x,y)=>Math.hypot(this.tiles[x].x-winner.x,this.tiles[x].y-winner.y)
+                      -Math.hypot(this.tiles[y].x-winner.x,this.tiles[y].y-winner.y))
+        .slice(0,this.ri(2,5));
+      for(const idx of spoils){last.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id}
+      if(spoils.length)this.log(`【${winner.name}】依大比之約，自【${last.name}】取得 ${spoils.length} 格領地。`,'good');
+    }
+  }
+
+  /* 氣運之子：極稀有主角型人物，同時代最多 2 人；450 年無人降生則天道保底 */
+  chosenYear(){
+    const alive=this.agents.filter(a=>a.alive&&a.chosen).length;
+    if(alive>=2||this.year<20)return;
+    const p=alive===0?0.0025:0.0008;
+    if(!this.chance(p)&&this.year-this.lastChosenYear<450)return;
+    const v=this.pick(this.villages);
+    const a=this.makeMortal(v,this.ri(5,11));
+    a.chosen=true;a.bornYear=this.year-a.age;a.luck=1.8;
+    a.root=this.chance(0.3)
+      ?{grade:'混沌靈根',element:'混沌',mult:4.2,label:'混沌靈根'}
+      :{grade:'天靈根',element:this.pick(ROOT_ELEMENTS),mult:2.7,label:'天靈根'};
+    a.body=this.pick(SPECIAL_BODIES);
+    a.pendingAwaken=true; // 幼年即覺醒（mortalYear 處理，保留預設靈根/體質）
+    this.agents.push(a);
+    this.lastChosenYear=this.year;this.stats.chosenBorn++;
+    this.log(`天生異象，紫氣東來！氣運之子 ${a.name} 降生於${v.name}，身具${a.body.name}，天命所歸。`,'major');
+  }
+  livingChosen(){return this.agents.filter(a=>a.alive&&a.chosen)}
+
   worldEvents(){
     const r=this.rng();
     if(r<0.030){ // 秘境開啟
@@ -585,7 +716,7 @@ class World{
       if(spots.length){
         const t=this.pick(spots);
         this.log(`秘境開啟！${TERRAINS[t.type].name}上空出現空間裂縫，各路修士蜂擁而至。`,'major');
-        this.secretRealmRewards(6);
+        this.exploreSecretRealm(this.ri(8,14));
       }
     }else if(r<0.048){ // 獸潮
       const v=this.pick(this.villages);
@@ -617,14 +748,59 @@ class World{
       this.secretRealmRewards(3);
     }
   }
+  /* 秘境探索：修士入內，有人隕落、有人得機緣/法寶/丹藥，影響人數與宗門庫存 */
+  exploreSecretRealm(n){
+    const pool=this.livingCultivators();
+    if(!pool.length)return;
+    this.stats.secretRuns++;
+    const entrants=[];
+    const seen=new Set();
+    for(let i=0;i<n*3&&entrants.length<Math.min(n,pool.length);i++){
+      const a=this.pick(pool);
+      if(!seen.has(a.id)){seen.add(a.id);entrants.push(a)}
+    }
+    let deaths=0,fortunes=0,artifacts=0,pills=0;
+    for(const a of entrants){
+      this.stats.secretEntrants++;
+      const deathP=a.chosen?0.02:Math.max(0.03,0.15-a.realm*0.012-(a.luck-1)*0.03);
+      if(this.chance(deathP)){
+        deaths++;this.stats.secretDeaths++;
+        this.kill(a,'隕落於秘境探索',a.realm>=3);
+        continue;
+      }
+      fortunes++;this.stats.secretFortunes++;
+      a.progress+=0.35+this.rng()*0.5;
+      a.luck=Math.min(2.6,a.luck+0.06);
+      const sect=a.sectId?this.sectById(a.sectId):null;
+      if(this.chance(a.chosen?0.65:0.28)){ // 獲法寶：入宗門庫存，散修則自用精進
+        const got=this.ri(1,3);artifacts+=got;this.stats.secretArtifacts+=got;
+        if(sect)sect.artifacts=(sect.artifacts||0)+got;else a.progress+=0.25;
+        if(a.chosen||a.realm>=4)
+          this.log(`${a.chosen?'氣運之子 ':''}${a.name} 於秘境深處奪得法寶 ${got} 件${sect?'，獻入【'+sect.name+'】寶庫':''}！`,'good');
+      }
+      if(this.chance(0.30)){ // 獲丹藥/靈藥
+        const got=this.ri(2,6);pills+=got;this.stats.secretPills+=got;
+        if(sect)sect.pills=(sect.pills||0)+got;else a.progress+=0.15;
+      }
+      if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 機緣觸發突破
+    }
+    // 無名弟子亦有入秘境者：小幅影響聚合池（築基弟子隕落/得機緣結丹）
+    const poolDeaths=Math.floor(Math.min(this.pool[2],this.ri(0,14)));
+    const poolFortunes=Math.floor(Math.min(this.pool[2]-poolDeaths,this.ri(0,6)));
+    this.pool[2]-=poolDeaths+poolFortunes; this.pool[3]+=poolFortunes;
+    this.cumulative[3]+=poolFortunes;
+    deaths+=poolDeaths;
+    this.log(`秘境探索落幕：${entrants.length} 名修士入內，隕落 ${deaths} 人${poolDeaths?'（含無名弟子 '+poolDeaths+' 人）':''}，得機緣 ${fortunes} 人，帶出法寶 ${artifacts} 件、丹藥 ${pills} 枚。`,
+      deaths>fortunes?'bad':'good');
+  }
+  /* 坊市/天材地寶等一般機緣（無隕落風險） */
   secretRealmRewards(n){
     const pool=this.livingCultivators();
     for(let i=0;i<n&&pool.length;i++){
       const a=this.pick(pool);
-      if(this.chance(0.16)){this.kill(a,'隕落於秘境爭奪',a.realm>=3);continue}
       a.progress+=0.35+this.rng()*0.5;
       a.luck=Math.min(2.4,a.luck+0.06);
-      if(this.chance(0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 直接觸發突破判定
+      if(this.chance(0.10)&&a.realm<REALMS.length-1)a.progress=1.01;
     }
   }
 
@@ -641,7 +817,7 @@ class World{
       this.log(`天道降下靈雨，甘霖遍灑大陸，${n} 名凡人當場覺醒靈根！`,'major');
     }else if(action==='secret'){
       this.log('天道開啟上古秘境，霞光萬道，機緣現世！','major');
-      this.secretRealmRewards(12);
+      this.exploreSecretRealm(16);
     }else if(action==='chance'){
       const pool=this.agents.filter(a=>a.alive&&a.realm<=1&&a.age>=8);
       if(pool.length){
@@ -779,6 +955,9 @@ if(typeof document!=='undefined'){
     $('stat-pop').textContent=fmt(world.population());
     $('stat-cult').textContent=fmt(world.cultivatorTotal());
     $('stat-qi').textContent=world.qi.toFixed(2)+'×'+(world.qi>1.35?' 濃郁':world.qi<0.7?' 稀薄':'');
+    const inv=world.inventoryTotals();
+    $('stat-pills').textContent=fmt(Math.floor(inv.pills));
+    $('stat-artifacts').textContent=fmt(Math.floor(inv.artifacts));
     $('stat-merit').textContent=Math.floor(world.merit);
 
     const cur=world.realmCounts();
@@ -796,19 +975,39 @@ if(typeof document!=='undefined'){
     const top=world.leaderboard(10);
     $('leaderboard').innerHTML=top.length?top.map(a=>{
       const sect=a.sectId?world.sectById(a.sectId):null;
-      return `<li><b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+      return `<li>${a.chosen?'⭐':''}<b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
         <span class="meta">${a.age}歲 · ${a.root?a.root.label:''}${a.body?' · '+a.body.name:''}${sect?' · '+sect.name:' · 散修'}</span></li>`;
     }).join(''):'<li class="meta">尚無修士，等待靈根覺醒…</li>';
 
     const sects=[...world.sects].sort((a,b)=>b.prestige-a.prestige).slice(0,12);
+    const champion=world.lastTournament&&world.lastTournament.results[0]
+      ?world.lastTournament.results[0].name:null;
     $('sect-list').innerHTML=sects.length?sects.map(s=>
-      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span> <span class="meta">[${s.alignment}]</span>
-       <span class="meta">領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年</span></li>`
+      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="meta">[${s.alignment}]</span>
+       <span class="meta">領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
+
+    const chosen=world.livingChosen();
+    $('chosen-list').innerHTML=(chosen.length?chosen.map(a=>{
+      const sect=a.sectId?world.sectById(a.sectId):null;
+      return `<li>⭐<b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+       <span class="meta">${a.age}歲 · ${a.root?a.root.label:''}${a.body?' · '+a.body.name:''}${sect?' · '+sect.name:' · 散修'}</span></li>`;
+    }).join(''):'<li class="meta">當世無氣運之子，天命未至。</li>')
+      +`<li class="meta">歷代共 ${world.stats.chosenBorn} 人${world.chosenHistory.length?'，上一位 '+world.chosenHistory[0].name+' 止步【'+REALMS[world.chosenHistory[0].peak].name+'】':''}</li>`;
+    const tourney=world.lastTournament;
+    $('tournament-meta').textContent=tourney
+      ?`第 ${world.stats.tournaments} 屆 · 第 ${tourney.year} 年`:'每 50 年一屆，尚未舉辦';
+    $('tournament-list').innerHTML=tourney?tourney.results.map((r,i)=>
+      `<li>${i===0?'🏆':''}<b>${r.name}</b> <span class="meta">戰力${r.score}${r.strongest?' · 領軍 '+r.strongest+'（'+REALMS[r.peakRealm].name+'）':''}</span></li>`
+    ).join(''):'<li class="meta">宗門林立之後，大比自會開啟。</li>';
+    const st=world.stats;
+    $('secret-stats').textContent=st.secretRuns
+      ?`🌀 秘境探索 ${st.secretRuns} 次 · 入內 ${fmt(st.secretEntrants)} 人 · 隕落 ${st.secretDeaths} · 得機緣 ${fmt(st.secretFortunes)} · 帶出法寶 ${st.secretArtifacts} 件、丹藥 ${st.secretPills} 枚`
+      :'🌀 秘境尚未開啟。';
     const prod=world.prodigies(5);
     const prodEl=$('prodigy-list');
     if(prodEl)prodEl.innerHTML=prod.length?prod.map(a=>
-      `<li><b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+      `<li>${a.chosen?'⭐':''}<b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
        <span class="meta">僅${a.age}歲 · ${a.root?a.root.label:''}${a.profession?' · '+a.profession:''}${a.pet?' · 靈獸'+a.pet:''}</span></li>`
     ).join(''):'<li class="meta">天驕未出，靜待風雲。</li>';
 

@@ -17,6 +17,8 @@
     <div class="stat"><span class="stat-label">凡人人口</span><span class="stat-value" id="stat-pop">0</span></div>
     <div class="stat"><span class="stat-label">修士總數</span><span class="stat-value" id="stat-cult">0</span></div>
     <div class="stat"><span class="stat-label">天地靈氣</span><span class="stat-value" id="stat-qi">—</span></div>
+    <div class="stat"><span class="stat-label">💊 丹藥庫存</span><span class="stat-value" id="stat-pills">0</span></div>
+    <div class="stat"><span class="stat-label">⚔ 法寶庫存</span><span class="stat-value" id="stat-artifacts">0</span></div>
     <div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div>
   </div>
 </header>
@@ -68,8 +70,16 @@
       <ol id="prodigy-list" class="leaderboard"></ol>
     </section>
     <section class="panel">
-      <h2>宗門勢力 <small>領地 · 弟子 · 最強者</small></h2>
+      <h2>宗門勢力 <small>領地 · 弟子 · 丹藥法寶 · 最強者</small></h2>
       <ul id="sect-list" class="sect-list"></ul>
+    </section>
+    <section class="panel">
+      <h2>風雲際會 <small>氣運之子 · 宗門大比 · 秘境</small></h2>
+      <h3 class="subhead">⭐ 氣運之子</h3>
+      <ul id="chosen-list" class="sect-list"></ul>
+      <h3 class="subhead">🏆 宗門大比 <small id="tournament-meta">每 50 年一屆</small></h3>
+      <ol id="tournament-list" class="leaderboard"></ol>
+      <p class="meta-line" id="secret-stats">秘境尚未開啟。</p>
     </section>
     <section class="panel log-panel">
       <h2>天地大事記</h2>
