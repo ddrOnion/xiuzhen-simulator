@@ -720,15 +720,91 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   }
   this.legacyTechnique(a); // 傳承玉簡入宗門藏經閣或遺落江湖
   }
+  /* 宗門關係單一狀態模型：任一宗門對同時只能是 同盟 / 中立 / 結仇（血仇）其一。
+     交戰為瞬時事件（開戰前檢查非同盟）；背盟是唯一「同盟→血仇」的顯式轉換。 */
+  allianceBetween(aId,bId){
+  return this.alliances.find(al=>(al.a===aId&&al.b===bId)||(al.a===bId&&al.b===aId))||null;
+  }
+  relationBetween(aId,bId){ // 'ally' | 'blood' | 'grudge' | 'neutral'
+  if(!aId||!bId||aId===bId)return 'neutral';
+  if(this.allianceBetween(aId,bId))return 'ally';
+  const pair=this.grudges.filter(g=>
+  (g.holderSectId===aId&&g.targetSectId===bId)||(g.holderSectId===bId&&g.targetSectId===aId));
+  if(pair.some(g=>g.blood))return 'blood';
+  return pair.length?'grudge':'neutral';
+  }
+  dissolveAlliance(aId,bId,reason){
+  const al=this.allianceBetween(aId,bId);if(!al)return false;
+  this.alliances.splice(this.alliances.indexOf(al),1);
+  const a=this.sectById(aId),b=this.sectById(bId);
+  if(a&&b)this.log(`盟約破裂！【${a.name}】與【${b.name}】同盟就此解除（${reason||'恩怨難平'}）。`,'major');
+  return true;
+  }
+  clearGrudgesBetween(aId,bId){
+  const before=this.grudges.length;
+  this.grudges=this.grudges.filter(g=>!(
+  (g.holderSectId===aId&&g.targetSectId===bId)||(g.holderSectId===bId&&g.targetSectId===aId)));
+  return before-this.grudges.length;
+  }
+  cleanupRelations(){ // 清除自指/重複/已滅宗門殘留/超上限，並裁決同盟+仇恨衝突（存檔載入與每年呼叫，成本低）
+  const alive=new Set(this.sects.map(x=>x.id));
+  const seen=new Set();
+  this.alliances=(this.alliances||[]).filter(al=>{
+  if(!al||al.a===al.b||!alive.has(al.a)||!alive.has(al.b))return false;
+  const k=[al.a,al.b].sort((x,y)=>x-y).join('-');
+  if(seen.has(k))return false;seen.add(k);return true;});
+  // 同盟上限 3：超額保留盟約強度最高者
+  this.alliances.sort((x,y)=>(y.strength||0)-(x.strength||0));
+  const deg=new Map();
+  this.alliances=this.alliances.filter(al=>{
+  const da=deg.get(al.a)||0,db=deg.get(al.b)||0;
+  if(da>=3||db>=3)return false;
+  deg.set(al.a,da+1);deg.set(al.b,db+1);return true;});
+  const gseen=new Set();
+  this.grudges=(this.grudges||[]).filter(g=>{
+  if(!g||!Number.isFinite(g.intensity)||g.intensity<=0)return false;
+  if(g.holderSectId&&!alive.has(g.holderSectId))return false;
+  if(g.targetSectId&&!alive.has(g.targetSectId))return false;
+  if(g.holderSectId&&g.holderSectId===g.targetSectId)return false;
+  if(g.key){if(gseen.has(g.key))return false;gseen.add(g.key);}
+  return true;});
+  // 衝突裁決：血仇/深仇 → 解除同盟；小怨 → 盟約吸收（扣盟約強度、移除仇恨紀錄）
+  for(const al of [...this.alliances]){
+  const pair=this.grudges.filter(g=>
+  (g.holderSectId===al.a&&g.targetSectId===al.b)||(g.holderSectId===al.b&&g.targetSectId===al.a));
+  if(!pair.length)continue;
+  const total=pair.reduce((sum,g)=>sum+g.intensity,0);
+  if(pair.some(g=>g.blood)||total>=30)this.dissolveAlliance(al.a,al.b,'血仇/深仇難平');
+  else{al.strength=Math.max(0,(al.strength||50)-total);this.clearGrudgesBetween(al.a,al.b);}
+  }
+  }
   addGrudge(holder,target,intensity,reason,blood){
   if(!holder||!target)return;
-  if(holder.sectId&&target.sectId&&holder.sectId===target.sectId)return;
+  // 身分正規化：具名個體（有 id）為個人恩怨，不冒充宗門；只有 {sectId} 純參照才是宗門恩怨
+  const holderSectId=holder.id?null:(holder.sectId||null);
+  const targetSectId=target.id?null:(target.sectId||null);
+  if(holderSectId&&targetSectId&&holderSectId===targetSectId)return;
   if(holder.id&&target.id&&holder.id===target.id)return;
-  const key=(holder.sectId?'s'+holder.sectId:'a'+holder.id)+'>'+(target.sectId?'s'+target.sectId:'a'+target.id);
+  if(holder.id&&targetSectId&&holder.sectId===targetSectId)return; // 不仇視自家宗門
+  if(target.id&&holderSectId&&target.sectId===holderSectId)return; // 宗門不仇視自家弟子（門規處置，個人仇另計）
+  // 宗門對宗門：若為同盟，小怨由盟約吸收（扣強度）；血仇/深仇先解除同盟再結仇，絕不同時並存
+  if(holderSectId&&targetSectId){
+  const al=this.allianceBetween(holderSectId,targetSectId);
+  if(al){
+  if(!blood&&intensity<30){
+  al.strength=Math.max(0,(al.strength||50)-intensity*0.8);
+  if(al.strength>=12)return null; // 盟約尚存，摩擦化解，不留仇恨紀錄
+  this.dissolveAlliance(holderSectId,targetSectId,'盟友屢生摩擦，盟約名存實亡');
+  }else{
+  this.dissolveAlliance(holderSectId,targetSectId,blood?'盟友下殺手，血仇難平':'盟友相殘，深仇結下');
+  }
+  }
+  }
+  const key=(holderSectId?'s'+holderSectId:'a'+holder.id)+'>'+(targetSectId?'s'+targetSectId:'a'+target.id);
   let g=this.grudges.find(x=>x.key===key);
   if(!g){
-  g={key,holderSectId:holder.sectId||null,holderName:holder.sectId?this.sectName(holder.sectId):holder.name,
-  targetSectId:target.sectId||null,targetName:target.sectId?this.sectName(target.sectId):target.name,
+  g={key,holderSectId,holderName:holderSectId?this.sectName(holderSectId):holder.name,
+  targetSectId,targetName:targetSectId?this.sectName(targetSectId):target.name,
   targetAgentId:target.id||null,intensity:0,reason,since:this.year,blood:false};
   this.grudges.push(g);this.stats.grudgesFormed++;
   }
@@ -762,6 +838,12 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   }
   formAlliance(a,b,reason){
   if(!a||!b||a.id===b.id)return false;
+  if(!this.sectById(a.id)||!this.sectById(b.id))return false; // 已滅宗門不可結盟
+  const pairGrudges=this.grudges.filter(g=>
+  (g.holderSectId===a.id&&g.targetSectId===b.id)||(g.holderSectId===b.id&&g.targetSectId===a.id));
+  if(pairGrudges.some(g=>g.blood)||pairGrudges.reduce((sum,g)=>sum+g.intensity,0)>=25)
+  return false; // 血仇/深仇須先賠償/聯姻化解，不可帶仇結盟
+  this.clearGrudgesBetween(a.id,b.id); // 小怨隨結盟一筆勾銷
   if(this.alliesOf(a.id).length>=3||this.alliesOf(b.id).length>=3)return false;
   if(this.alliances.some(al=>(al.a===a.id&&al.b===b.id)||(al.a===b.id&&al.b===a.id)))return false;
   this.alliances.push({a:a.id,b:b.id,since:this.year,reason,strength:this.ri(40,80)});
@@ -784,7 +866,8 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   const blood=victim.realm>=5||victim.chosen||
   (victim.sectId&&this.sectById(victim.sectId)&&this.sectById(victim.sectId).founder===victim.name);
   // 宗門結仇
-  if(victim.sectId)this.addGrudge({sectId:victim.sectId},killer,
+  if(victim.sectId)this.addGrudge({sectId:victim.sectId},
+  killer.sectId&&killer.sectId!==victim.sectId?{sectId:killer.sectId}:killer,
   18+victim.realm*7,`${victim.name}被${killer.name}擊殺（${reason}）`,blood);
   // 道侶 / 師徒 / 家族親友結仇
   const kin=(victim.partnerId||victim.masterId||victim.family||victim.realm>=3)
@@ -809,6 +892,8 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   fight(attacker,defender,reason,opts){
   opts=opts||{};
   if(!attacker||!defender||!attacker.alive||!defender.alive||attacker.id===defender.id)return null;
+  if(attacker.sectId&&defender.sectId&&attacker.sectId!==defender.sectId
+  &&this.allianceBetween(attacker.sectId,defender.sectId)&&!opts.betrayal)return 'allied'; // 盟友不可相殘（背盟為顯式事件）
   this.stats.battles++;
   const ap=this.combatPower(attacker),dp=this.combatPower(defender);
   const diff=ap-dp;
@@ -820,7 +905,7 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   defender.progress=Math.max(0,defender.progress-0.3);
   this.log(`${this.agentLabel(attacker)}欲${reason}，${this.agentLabel(defender)}危在旦夕，長老${dSect.strongest.name}及時趕到護道，逼退強敵！`,'major');
   this.addGrudge(defender,attacker,22,`遭${attacker.name}襲擊（${reason}）`,false);
-  if(defender.sectId)this.addGrudge({sectId:defender.sectId},attacker,16,`${defender.name}遭襲`,false);
+  if(defender.sectId)this.addGrudge({sectId:defender.sectId},attacker.sectId&&attacker.sectId!==defender.sectId?{sectId:attacker.sectId}:attacker,16,`${defender.name}遭襲`,false);
   return 'rescued';
   }
   let killP=0.16+diff*0.035;
@@ -873,10 +958,11 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   if(defender.realm>=4||attacker.realm>=4)
   this.log(`${this.agentLabel(attacker)}與${this.agentLabel(defender)}因${reason}激戰，${defender.name}重傷遁走，此仇記下了。`,'bad');
   this.addGrudge(defender,attacker,26,`遭${attacker.name}重傷（${reason}）`,false);
-  if(defender.sectId)this.addGrudge({sectId:defender.sectId},attacker,14,`${defender.name}遭重傷`,false);
+  if(defender.sectId)this.addGrudge({sectId:defender.sectId},attacker.sectId&&attacker.sectId!==defender.sectId?{sectId:attacker.sectId}:attacker,14,`${defender.name}遭重傷`,false);
   return 'wounded';
   }
   relationsYear(){
+  this.cleanupRelations(); // 每年裁決關係衝突、清已滅宗門殘留
   // 轉世重修者降生
   for(const q of [...this.reincarnationQueue]){
   if(this.year>=q.at){
@@ -894,7 +980,9 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   if(g.intensity<=0){this.grudges.splice(this.grudges.indexOf(g),1);continue}
   const hs=g.holderSectId?this.sectById(g.holderSectId):null;
   const ts=g.targetSectId?this.sectById(g.targetSectId):null;
-  if(hs&&ts&&!g.blood&&g.intensity<72&&this.chance(0.02+Math.min(0.03,(ts.wealth||0)/900000))){
+  if(hs&&ts&&!g.blood&&g.intensity<72
+  &&!this.grudges.some(x=>x.blood&&((x.holderSectId===hs.id&&x.targetSectId===ts.id)||(x.holderSectId===ts.id&&x.targetSectId===hs.id)))
+  &&this.chance(0.02+Math.min(0.03,(ts.wealth||0)/900000))){
 if(this.chance(0.5)){
 const pay=Math.min(ts.pills||0,this.ri(15,60));
 const stones=Math.min(ts.wealth||0,Math.round(this.ri(120,650)*this.market.priceIndex));
@@ -904,9 +992,12 @@ this.log('【'+ts.name+'】送上丹藥 '+pay+' 枚、靈石 '+stones.toLocaleSt
 }else{
 this.stats.marriages++;
 this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親，兩宗弟子結為道侶，宿怨漸消。','good');
+  this.clearGrudgesBetween(hs.id,ts.id); // 先清雙向宿怨，再結盟
   this.formAlliance(hs,ts,'聯姻之好');
   }
-  this.grudges.splice(this.grudges.indexOf(g),1);
+  if(this.grudges.includes(g))this.grudges.splice(this.grudges.indexOf(g),1);
+  if(this.grudges.some(x=>(x.holderSectId===hs.id&&x.targetSectId===ts.id)||(x.holderSectId===ts.id&&x.targetSectId===hs.id)))
+  this.clearGrudgesBetween(hs.id,ts.id); // 賠償亦一次結清雙向恩怨
   }
   }
   // 同盟形成：共同仇家 / 同陣營 / 貿易往來；背盟奪寶
@@ -963,7 +1054,8 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親，兩宗弟子結為
   }
   if(!defender){
   const pool=fighters.filter(a=>a.id!==attacker.id&&Math.abs(a.realm-attacker.realm)<=2&&
-  (!a.sectId||a.sectId!==attacker.sectId));
+  (!a.sectId||a.sectId!==attacker.sectId)&&
+  !(attacker.sectId&&a.sectId&&this.allianceBetween(attacker.sectId,a.sectId)));
   if(!pool.length)continue;
   defender=this.pick(pool);
   reason=aSect&&aSect.evil&&this.chance(0.55)?'殺人奪寶'
@@ -1347,6 +1439,7 @@ this.sects.reduce((sum,s)=>sum+(s.techniqueBonus||0)*s.disciples,0)/discTotal*0.
       if(s.members===0){this.loseSectTechniques(s,s.destroyedBy?'遭滅門':'傳承斷絕');
 for(const idx of s.territory)this.tiles[idx].sectId=null;
         this.alliances=this.alliances.filter(al=>al.a!==s.id&&al.b!==s.id);
+        this.grudges=this.grudges.filter(g=>g.holderSectId!==s.id&&g.targetSectId!==s.id); // 已滅宗門恩怨隨山門消散（倖存者個人血仇另計）
         this.log(s.destroyedBy
           ?`【${s.name}】遭【${s.destroyedBy}】滅門，山門焚毀，倖存弟子遁走江湖，立誓復仇！`
           :`【${s.name}】傳承斷絕，領地重歸無主，消散於歲月長河。`,'major');return false}
@@ -1356,22 +1449,26 @@ for(const idx of s.territory)this.tiles[idx].sectId=null;
     if(this.sects.length>=2&&this.chance(Math.min(0.14,0.045*this.calamityMult('war')))){
       let a=this.pick(this.sects);let b=this.pick(this.sects);
       // 宿怨深重者優先開戰（結仇引發宗門戰/正魔大戰升級）
-      const hot=this.grudges.filter(g=>g.holderSectId&&g.targetSectId&&g.intensity>=45);
+      const hot=this.grudges.filter(g=>g.holderSectId&&g.targetSectId&&g.intensity>=45
+        &&!this.allianceBetween(g.holderSectId,g.targetSectId));
       if(hot.length&&this.chance(0.65)){
         const g=this.pick(hot);
         const ga=this.sectById(g.holderSectId),gb=this.sectById(g.targetSectId);
         if(ga&&gb){a=ga;b=gb;this.stats.warsTriggered++;}
       }
-      if(a!==b){
+      if(a!==b&&this.allianceBetween(a.id,b.id))b=null; // 同盟不開戰（背盟另為事件）
+      if(a&&b&&a!==b){
         const righteousVsEvil=a.evil!==b.evil;
         this.log(righteousVsEvil
           ?`正魔大戰爆發！【${a.name}】與【${b.name}】血戰於${this.pick(this.villages).name}外。`
           :`【${a.name}】與【${b.name}】為爭奪靈石礦脈開戰。`,'major');
-        const allyBonus=s=>this.alliesOf(s.id).reduce((sum,al)=>sum+this.sectStrength(al)*0.35,0);
-        const aAllies=this.alliesOf(a.id),bAllies=this.alliesOf(b.id);
+        // 同時為雙方盟友者左右為難、保持中立，不兩邊出兵
+        const aAllies=this.alliesOf(a.id).filter(s=>s.id!==b.id&&!this.allianceBetween(s.id,b.id));
+        const bAllies=this.alliesOf(b.id).filter(s=>s.id!==a.id&&!this.allianceBetween(s.id,a.id));
+        const allyBonus=(s,allies)=>allies.reduce((sum,al)=>sum+this.sectStrength(al)*0.35,0);
         if(aAllies.length)this.log(`【${a.name}】盟友${aAllies.map(s=>'【'+s.name+'】').join('')}依約出兵相助！`,'major');
         if(bAllies.length)this.log(`【${b.name}】盟友${bAllies.map(s=>'【'+s.name+'】').join('')}依約出兵相助！`,'major');
-        const winner=this.sectStrength(a)+allyBonus(a)>=this.sectStrength(b)+allyBonus(b)?a:b;
+        const winner=this.sectStrength(a)+allyBonus(a,aAllies)>=this.sectStrength(b)+allyBonus(b,bAllies)?a:b;
         const loser=winner===a?b:a;
         const spoils=[...loser.territory]
           .sort((x,y)=>Math.hypot(this.tiles[x].x-winner.x,this.tiles[x].y-winner.y)
@@ -1433,7 +1530,9 @@ this.log('戰火波及藏經閣，《'+burned.name+'》焚毀失傳。','bad');
       .sort((a,b)=>b.score-a.score);
     const fameGain=[30,15,8];
     scored.slice(0,3).forEach((r,i)=>{r.sect.fame=(r.sect.fame||0)+fameGain[i]});
-    const winner=scored[0].sect, last=scored[scored.length-1].sect;
+    const winner=scored[0].sect;
+    const last=[...scored].reverse().map(r=>r.sect)
+      .find(s=>s!==winner&&!this.allianceBetween(winner.id,s.id))||winner; // 大比領地不取自盟友
     winner.tournamentWins=(winner.tournamentWins||0)+1;
     winner.pills=(winner.pills||0)+25; winner.artifacts=(winner.artifacts||0)+8;
 winner.wealth=(winner.wealth||0)+Math.round(420*this.market.priceIndex); // 坊市贊助靈石
@@ -1912,6 +2011,7 @@ if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 
       }
       w._sectMap=new Map(w.sects.map(s=>[s.id,s]));
       w._land=null; // landTiles() 惰性重建
+      w.cleanupRelations(); // 舊存檔可能含同盟+仇恨衝突/已滅宗門殘留，載入即裁決
       return w;
     }catch(e){return null;}
   }

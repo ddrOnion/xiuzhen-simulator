@@ -220,4 +220,56 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     '飛升/量劫觸發後世界繼續 tick 不崩潰');
   console.log('飛升/量劫機制觸發測試通過（飛升入榜、宗門影響、仙緣、預兆→爆發→渡過、干預化解）');
 }
+
+// 宗門關係不變量：任一宗門對不可同時為同盟與仇敵（單一關係狀態模型）
+{
+  const sectIds = new Set(world.sects.map(s => s.id));
+  const pairKey = (a, b) => [a, b].sort((x, y) => x - y).join('-');
+  const allyPairs = new Set();
+  for (const al of world.alliances) {
+    assert(al.a !== al.b, '同盟不可自指');
+    assert(sectIds.has(al.a) && sectIds.has(al.b), '同盟不指向已滅宗門');
+    assert(!allyPairs.has(pairKey(al.a, al.b)), '同盟無重複對');
+    allyPairs.add(pairKey(al.a, al.b));
+    assert(world.grudgeBetween(al.a, al.b) === 0,
+      `同盟與仇恨不可並存（${world.sectName(al.a)}-${world.sectName(al.b)}）`);
+    assert(world.relationBetween(al.a, al.b) === 'ally'
+      && world.relationBetween(al.b, al.a) === 'ally', '同盟關係對稱');
+    const allies = world.alliesOf(al.a).map(x => x.id);
+    const enemies = world.enemiesOf(al.a).map(x => x.id);
+    assert(!enemies.includes(al.b) && allies.includes(al.b), 'UI 盟友/仇敵標籤不重疊');
+  }
+  for (const s of world.sects)
+    assert(world.alliesOf(s.id).length <= 3, `同盟上限 3（${s.name}）`);
+  const grudgeKeys = new Set();
+  for (const g of world.grudges) {
+    if (g.holderSectId) assert(sectIds.has(g.holderSectId), '仇恨持有方非已滅宗門');
+    if (g.targetSectId) assert(sectIds.has(g.targetSectId), '仇恨目標非已滅宗門');
+    assert(!(g.holderSectId && g.holderSectId === g.targetSectId), '仇恨不可自指宗門');
+    if (g.key) { assert(!grudgeKeys.has(g.key), '仇恨無重複 key'); grudgeKeys.add(g.key); }
+    if (g.holderSectId && g.targetSectId)
+      assert(!allyPairs.has(pairKey(g.holderSectId, g.targetSectId)), '仇敵對不可同時為同盟');
+  }
+  // 機制探針：帶血仇不可結盟；盟友相殘先破盟再結仇；小怨由盟約吸收
+  const probe = new World('relation-probe');
+  for (let y = 0; y < 300 && probe.sects.length < 2; y++) probe.tick();
+  if (probe.sects.length >= 2) {
+    const [x, y] = probe.sects;
+    probe.clearGrudgesBetween(x.id, y.id);
+    probe.dissolveAlliance(x.id, y.id, '測試');
+    probe.addGrudge({ sectId: x.id }, { sectId: y.id }, 80, '測試血仇', true);
+    assert(probe.formAlliance(x, y, '測試') === false, '血仇未解不可結盟');
+    probe.clearGrudgesBetween(x.id, y.id);
+    assert(probe.formAlliance(x, y, '測試') === true, '化解後可結盟');
+    probe.addGrudge({ sectId: x.id }, { sectId: y.id }, 10, '測試小摩擦', false);
+    assert(probe.allianceBetween(x.id, y.id) && probe.grudgeBetween(x.id, y.id) === 0,
+      '盟友小怨由盟約吸收，不留仇恨');
+    probe.addGrudge({ sectId: y.id }, { sectId: x.id }, 80, '測試盟友下殺手', true);
+    assert(!probe.allianceBetween(x.id, y.id) && probe.grudgeBetween(x.id, y.id) > 0,
+      '盟友血仇先破盟再結仇，不並存');
+    assert(probe.relationBetween(x.id, y.id) === 'blood'
+      && probe.relationBetween(y.id, x.id) === 'blood', '血仇關係對稱判定');
+  }
+  console.log(`關係不變量通過（同盟現存${world.alliances.length} 仇恨現存${world.grudges.length} 無同盟+仇敵並存）`);
+}
 console.log('ALL ASSERTIONS PASSED');
