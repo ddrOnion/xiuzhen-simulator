@@ -98,3 +98,5 @@ footer strong{color:var(--gold2)}
 .rank-badge.rank-1{background:#3ec6a7}
 .rank-badge.rank-2{background:#c77dff}
 .rank-badge.rank-3{background:#ffd60a;box-shadow:0 0 8px rgba(255,214,10,.55)}
+
+#family-stats{border-top:none;padding-top:0;margin:0 0 8px}

@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -59,6 +59,19 @@ console.log(`量劫: 已渡過${st.calamities}次 化解${st.calamitiesAverted}�
     +` 護宗大陣: 無陣${arrDist[0]} Lv1-3:${arrDist[1]} Lv4-6:${arrDist[2]} Lv7+:${arrDist[3]}`
     +` 最高${rs.topArray?rs.topArray.name+' Lv.'+(rs.topArray.arrayLevel||0).toFixed(1):'無'}`
     +` 告破${st.arrayBroken} 夜襲擊退${st.arrayRaidsRepelled}`);
+}
+
+{
+  const fs = world.familyStats();
+  console.log(`道侶兒女: 現存道侶${fs.coupleCount}對 世家${fs.clans.length}家 在世子嗣${fs.livingChildren}人`
+    + `（結緣${st.partnerFormed} 和離${st.partnerDivorces} 反目${st.partnerFeuds} 殉情${st.partnerMartyrdom}`
+    + ` 復仇${st.partnerRevenge} 封心${st.heartSealed} 再結新緣${st.partnerRemarried}）`
+    + ` 生子${st.childrenBorn} 凡人子嗣${st.mortalChildrenBorn} 子嗣覺醒${st.childrenAwakened} 天才${st.geniusChildren}`
+    + ` 護短${st.parentProtect} 栽培${st.parentInvest} 叛逆${st.childRebels} 入魔${st.childDemon} 繼承${st.inheritanceEvents}`
+    + ` 世家形成${st.clansFormed} 晉升${st.clanRises} 跌落${st.clanDeclines} 滅族${st.clansExtinct}`
+    + ` 療傷${st.partnerHeals} 護道${st.partnerRescues}`);
+  console.log('世家榜:', fs.clans.slice(0,5).map(c=>`${c.name}[${CLAN_TIERS[c.tier].name}] 族人${c.members} 修士${c.cultivators} ${c.stance}`).join('；') || '無');
+  console.log('著名道侶:', fs.couples.slice(0,3).map(c=>`${c.a.name}♥${c.b.name}(感情${Math.round(c.bond)},${c.origin||''})`).join('；') || '無');
 }
 
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
@@ -538,6 +551,153 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     +'；大陣告破'+st.arrayBroken+' 夜襲擊退'+st.arrayRaidsRepelled
     +'；夜襲擊退率 無陣'+(repel0*100).toFixed(1)+'% Lv8 '+(repel8*100).toFixed(1)+'%'
     +'；暗殺擊殺率 無陣'+(killNoArray*100).toFixed(1)+'% Lv10 '+(killArray*100).toFixed(1)+'%）');
+}
+
+
+// 道侶兒女與修真世家：結緣/生育/覺醒/世家/和離殉情復仇、人口上限、舊存檔預設、探針
+{
+  const fs = world.familyStats();
+  const byId = new Map(world.agents.map(a => [a.id, a]));
+  // 道侶關係對稱、感情有界、無自指/失效參照
+  for (const a of world.agents) {
+    if (!a.alive || !a.partnerId) continue;
+    const mate = byId.get(a.partnerId);
+    assert(mate && mate.alive && mate.partnerId === a.id,
+      `道侶關係對稱且指向在世者（${a.name}）`);
+    assert(a.partnerId !== a.id, '道侶不可自指');
+    assert(Number.isFinite(a.partnerBond) && a.partnerBond >= 0 && a.partnerBond <= 100,
+      '感情值有界（0..100）');
+    assert(!(a.parentIds || []).includes(a.partnerId), '道侶非父母');
+  }
+  assert(fs.coupleCount === world.agents.filter(a => a.alive && a.partnerId).length / 2,
+    '道侶對數統計一致');
+  assert(world.agents.filter(a => a.alive).length < 900,
+    `具名個體總量受控（在世${world.agents.filter(a => a.alive).length}，生育未致人口爆炸）`);
+  assert(fs.clans.every(c => Number.isInteger(c.tier) && c.tier >= 0 && c.tier < CLAN_TIERS.length
+    && Number.isFinite(c.score) && c.members >= 1 && c.stance),
+    '世家品階/實力/關係合法');
+  if (years >= 1000) {
+    assert(st.partnerFormed > 50, `道侶結緣機制有觸發（歷代${st.partnerFormed}對）`);
+    assert(fs.coupleCount > 0, `當世有道侶（${fs.coupleCount}對）`);
+    assert(st.childrenBorn > 20, `道侶生育機制有觸發（生子${st.childrenBorn}人）`);
+    assert(st.childrenAwakened > 20, `子嗣覺醒機制有觸發（覺醒${st.childrenAwakened}人）`);
+    assert(st.clansFormed > 0, `修真世家形成機制有觸發（歷代${st.clansFormed}家，現存${fs.clans.length}家）`);
+    assert(st.partnerDivorces + st.partnerFeuds > 0,
+      `和離/反目事件有發生（和離${st.partnerDivorces} 反目${st.partnerFeuds}）`);
+    assert(st.partnerMartyrdom > 0, `殉情/相隨坐化事件有發生（${st.partnerMartyrdom}次）`);
+    assert(st.partnerRevenge > 0, `道侶復仇事件有發生（${st.partnerRevenge}次）`);
+    assert(st.heartSealed > 0 && st.partnerRemarried > 0,
+      `封心絕情與再結新緣有發生（封心${st.heartSealed} 再結${st.partnerRemarried}）`);
+    assert(st.parentProtect + st.parentInvest > 0,
+      `親子事件有發生（護短${st.parentProtect} 栽培${st.parentInvest}）`);
+    assert(st.inheritanceEvents > 0, `子女繼承遺產有發生（${st.inheritanceEvents}次）`);
+  }
+  // 生育率：境界越高越難孕育（函式單調，感情/子女數另計）
+  assert(FERTILITY_BY_REALM[2] > FERTILITY_BY_REALM[4]
+    && FERTILITY_BY_REALM[4] > FERTILITY_BY_REALM[7]
+    && FERTILITY_BY_REALM[7] > FERTILITY_BY_REALM[10],
+    '生育率隨境界上升而下降');
+  // 機制探針：結緣途徑、子嗣繼承、和離/反目、道侶隕落處置、世家聚合
+  const probe = new World('family-probe');
+  for (let y = 0; y < 120; y++) probe.tick();
+  const mkCult = (realm, rootMult) => {
+    const a = probe.makeMortal(probe.villages[0], 80);
+    a.realm = realm; a.peak = realm; a.luck = 1.2;
+    a.root = { grade: '雙靈根', element: '火', mult: rootMult, label: '火系雙靈根' };
+    probe.agents.push(a); return a;
+  };
+  const pa = mkCult(4, 1.8), pb = mkCult(4, 1.6);
+  assert(probe.formPartner(pa, pb, '秘境共患難') === true
+    && pa.partnerId === pb.id && pb.partnerId === pa.id && pa.partnerBond > 0,
+    '道侶結緣（秘境共患難）雙向建立');
+  assert(probe.formPartner(pa, mkCult(4, 1.2), '江湖偶遇') === false,
+    '已有道侶者不可再結緣');
+  const child = probe.birthChild(pa, pb);
+  assert(child.parentIds.includes(pa.id) && child.parentIds.includes(pb.id)
+    && child.familyId === (pa.familyId || pa.id) && child.familySurname === pa.familySurname
+    && pa.childrenCount >= 1 && pb.childrenCount >= 1,
+    '子嗣繼承姓氏/血脈/雙親關係');
+  assert(!child.root || (Number.isFinite(child.root.mult)
+    && child.root.mult >= 0.45 && child.root.mult <= 4.2),
+    '子嗣靈根繼承有界');
+  // 高境界父母子嗣天賦平均優於低境界（同靈根條件各擲 300 次）
+  const avgRoot = (realm) => {
+    const x = mkCult(realm, 1.25), y = mkCult(realm, 1.25);
+    let sum = 0; for (let i = 0; i < 300; i++) sum += probe.rollChildRoot(x, y).mult;
+    x.alive = false; y.alive = false; return sum / 300;
+  };
+  assert(avgRoot(7) > avgRoot(2), '高境界父母子嗣靈根天賦平均更佳');
+  // 和離與反目
+  const divBefore = probe.stats.partnerDivorces;
+  probe.dissolvePartner(pa, pb, 'divorce');
+  assert(!pa.partnerId && !pb.partnerId && probe.stats.partnerDivorces === divBefore + 1,
+    '和離解除道侶關係');
+  pa.mourningUntil = 0; pb.mourningUntil = 0;
+  assert(probe.formPartner(pa, pb, '江湖偶遇') === true, '守喪期後可再結緣');
+  const feudBefore = probe.stats.partnerFeuds;
+  probe.dissolvePartner(pa, pb, 'feud');
+  assert(probe.stats.partnerFeuds === feudBefore + 1
+    && probe.grudges.some(g => g.holderName === pa.name && g.targetName === pb.name),
+    '反目成仇結下個人仇恨');
+  // 道侶隕落：倖存者關係清除、子女繼承、復仇標記
+  const pc = mkCult(5, 2.0), pd = mkCult(5, 1.8);
+  pc.technique = { name: '探針真經', grade: 4, since: probe.year };
+  probe.formPartner(pc, pd, '青梅竹馬');
+  const heir = probe.birthChild(pc, pd);
+  heir.realm = 2; heir.peak = 2; heir.age = 30;
+  const killer = mkCult(5, 1.5);
+  probe.kill(pc, '被探針擊殺', true, { cat: 'killed', killer });
+  probe.onViolentDeath(pc, killer, '探針');
+  assert(!pd.partnerId && pd.formerPartnerName === pc.name,
+    '道侶隕落後倖存者關係清除並記前道侶');
+  assert(heir.parentIds.includes(pc.id) && probe.stats.inheritanceEvents > 0,
+    '子女繼承遺產事件觸發');
+  assert(probe.grudges.some(g => g.holderName === pd.name || g.holderName === heir.name),
+    '道侶/子女為亡者結仇復仇');
+  // 世家聚合：同血脈多代成員形成世家
+  const famId = 987654;
+  for (let i = 0; i < 5; i++) {
+    const m = mkCult(i === 0 ? 5 : 2 + (i % 2), 1.4);
+    m.familyId = famId; m.familySurname = '探'; m.family = '探氏';
+    m.generation = i < 2 ? 1 : 2;
+    m.parentIds = i < 2 ? [] : [famId];
+    m.childrenCount = i < 2 ? 3 : 0;
+  }
+  probe.updateClans(new Map(probe.agents.map(a => [a.id, a])));
+  assert(probe.clans.some(c => String(c.id) === String(famId) && c.members >= 5),
+    '同血脈多代成員聚合為修真世家');
+  // 存檔 round-trip：道侶/世家一致
+  const restored = World.deserialize(world.toSaveString());
+  assert(restored.familyStats().coupleCount === fs.coupleCount
+    && restored.clans.length === world.clans.length,
+    'round-trip 道侶對數/世家數一致');
+  // 舊存檔（無家族欄位）載入預設與續演
+  const oldData = JSON.parse(world.toSaveString());
+  delete oldData.clans; delete oldData.lastSecretYear;
+  for (const a of oldData.agents) {
+    for (const k of ['partnerId','partnerName','partnerSince','partnerBond','partnerOrigin',
+      'formerPartnerName','widowedYear','mourningUntil','heartSealed','injuredUntil',
+      'parentIds','parentNames','childrenIds','childrenCount','familyId','familySurname',
+      'family','generation','birthYear','clanTier','clanName','homeSectId','rebelled'])
+      delete a[k];
+  }
+  for (const k of Object.keys(oldData.stats))
+    if (/^(partner|children|child|parent|clan|heartSealed|oldCouple|dualCultivation|inheritance|geniusChildren|mortalChildren)/.test(k))
+      delete oldData.stats[k];
+  const oldLoaded = World.deserialize(JSON.stringify(oldData));
+  assert(oldLoaded, '舊存檔（無家族欄位）可載入');
+  assert(oldLoaded.agents.every(a => Array.isArray(a.parentIds)
+    && Array.isArray(a.childrenIds) && Number.isFinite(a.partnerBond)),
+    '舊存檔家族欄位預設補齊');
+  assert(Array.isArray(oldLoaded.clans), '舊存檔世家欄位預設為陣列');
+  for (let y = 0; y < 30; y++) oldLoaded.tick();
+  assert(Number.isFinite(oldLoaded.familyStats().coupleCount),
+    '舊存檔載入後續演家族系統正常');
+  console.log('道侶兒女通過（現存道侶' + fs.coupleCount + '對 世家' + fs.clans.length + '家'
+    + '；結緣' + st.partnerFormed + ' 和離' + st.partnerDivorces + ' 反目' + st.partnerFeuds
+    + ' 殉情' + st.partnerMartyrdom + ' 復仇' + st.partnerRevenge
+    + '；生子' + st.childrenBorn + ' 覺醒' + st.childrenAwakened + ' 天才' + st.geniusChildren
+    + '；世家形成' + st.clansFormed + ' 滅族' + st.clansExtinct + '）');
 }
 
 
