@@ -76,3 +76,7 @@ footer strong{color:var(--gold2)}
 .meta-line{color:var(--muted);font-size:12.5px;line-height:1.6;margin:10px 0 0;border-top:1px dashed var(--line);padding-top:8px}
 .leaderboard .realm-tag{border-radius:4px;padding:0 6px;font-size:12px;color:#0b0f14;font-weight:700}
 .sect-list .realm-tag{border-radius:4px;padding:0 6px;font-size:12px;color:#0b0f14;font-weight:700}
+
+.fallen-list li{margin-bottom:7px}
+.fallen-cause{color:#ffb3ab;font-size:12.5px;line-height:1.5;margin-left:2px}
+#death-cause-stats{border-top:none;padding-top:0;margin:0 0 8px}

@@ -82,6 +82,16 @@ const SECT_SUF = ['宗','門','派','教','谷','山','島','宮','殿','閣','�
 const SECT_COLORS=['#e9c46a','#3ec6a7','#5a8dee','#c77dff','#f4a261','#7fb069','#ff5d8f','#4cc9f0','#e76f51','#a7f07a','#ffd60a','#90caf9','#ce93d8','#80cbc4','#ffab91','#b39ddb'];
 const PROFESSIONS=['煉丹師','煉器師','陣法師','符師','御獸師','靈植師'];
 const DYNASTIES=['大夏','大周','大秦','大漢','大唐','大宋','大明','大燕','大楚','大齊','大魏','大晉'];
+const DEATH_CAUSES={
+  killed:{icon:'⚔',label:'被擊殺'},revenge:{icon:'🗡',label:'仇家尋仇'},
+  assassination:{icon:'🌑',label:'暗殺'},war:{icon:'🏯',label:'宗門大戰'},
+  tribulation:{icon:'⚡',label:'渡劫失敗'},lifespan:{icon:'🕯',label:'壽元耗盡'},
+  sitting:{icon:'🧘',label:'坐化'},deviation:{icon:'🔥',label:'走火入魔/心魔'},
+  secret:{icon:'🌀',label:'秘境隕落'},beast:{icon:'🐺',label:'妖獸/獸潮'},
+  possession:{icon:'👻',label:'奪舍'},selfdetonate:{icon:'💥',label:'自爆兵解'},
+  breakthrough:{icon:'🩸',label:'衝關反噬'},heaven:{icon:'🌩',label:'天道雷劫'},
+  unknown:{icon:'❓',label:'死因不明'},
+};
 const EVIL_SECTS = ['血煞教','合歡宗','萬毒門','幽冥教','天魔宗','屍傀宗','噬魂殿','血河派'];
 
 /* ============ 隨機數（種子化） ============ */
@@ -118,9 +128,18 @@ class World{
     this.lastTournament=null;         // 最近一屆宗門大比名次
     this.lastChosenYear=0;            // 上一位氣運之子降生年份（保底機制用）
     this.chosenHistory=[];            // 歷代氣運之子（上限 12 筆）
+    this.fallen=[];               // 隕落榜：強者殞落紀錄（上限 50，依境界/年代）
+    this.deathCauses={};          // 死因分佈統計
+    this.grudges=[];              // 恩怨錄：結仇紀錄
+    this.alliances=[];            // 宗門同盟
+    this.bounties=[];             // 追殺令/懸賞榜
+    this.reincarnationQueue=[];   // 轉世重修待降生
     this.stats={pillsProduced:0,artifactsProduced:0,pillsConsumed:0,artifactsConsumed:0,
       tournaments:0,chosenBorn:0,secretRuns:0,secretEntrants:0,secretDeaths:0,
-      secretFortunes:0,secretArtifacts:0,secretPills:0};
+      secretFortunes:0,secretArtifacts:0,secretPills:0,
+      battles:0,killsByCultivator:0,grudgesFormed:0,alliancesFormed:0,betrayals:0,
+      warsTriggered:0,sectsDestroyed:0,reincarnations:0,bountiesIssued:0,
+      assassinations:0,rescues:0,compensations:0,marriages:0};
     this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
@@ -128,8 +147,8 @@ class World{
   ri(a,b){return a+Math.floor(this.rng()*(b-a+1))}
   pick(arr){return arr[Math.floor(this.rng()*arr.length)]}
   chance(p){return this.rng()<p}
-  log(text,kind){this.events.unshift({year:this.year,text,kind:kind||''});
-    if(this.events.length>300)this.events.length=300;}
+  log(text,kind){this.events.push({year:this.year,text,kind:kind||''});
+    if(this.events.length>900)this.events.splice(0,450);} // 舊→新，UI 反序顯示
 
   generateLand(){
     const elev=fbm(this.rng), moist=fbm(this.rng), temp=fbm(this.rng);
@@ -251,7 +270,7 @@ class World{
   }
 
   /* ============ 每年推進 ============ */
-  sectById(id){return this.sects.find(s=>s.id===id)}
+  sectById(id){if(this._sectMap&&this._sectMap.has(id))return this._sectMap.get(id);return this.sects.find(s=>s.id===id)}
   livingCultivators(){return this.agents.filter(a=>a.alive&&a.realm>=1)}
   population(){return this.villages.reduce((s,v)=>s+v.pop,0)}
 
@@ -265,12 +284,12 @@ class World{
 
     // 村莊人口（聚合層）
     for(const v of this.villages){
-      v.capacity*=1.0003; // 城鎮緩慢擴張，人口上限隨世紀成長
+      v.capacity*=1.00045; // 城鎮緩慢擴張，人口上限隨世紀成長
       const growth=v.pop*0.011*(1-v.pop/v.capacity)*(0.7+this.qi*0.3)*this.dynasty.prosperity;
       v.pop=Math.max(80,Math.round(v.pop+growth+(this.rng()-0.5)*v.pop*0.01));
     }
     // 出生（具名個體，總量受控）
-    const named=this.agents.filter(a=>a.alive).length;
+    const named=this.agents.length; // 近似具名總量（效能）
     if(named<620){
       const births=Math.min(14,Math.round(this.population()/9000)+this.ri(0,5));
       for(let i=0;i<births;i++)this.agents.push(this.makeMortal(this.pick(this.villages),0));
@@ -281,8 +300,9 @@ class World{
       a.age++;
       if(a.realm===0)this.mortalYear(a);else this.cultivatorYear(a);
     }
-    this.agents=this.agents.filter(a=>a.alive||a.realm>=4); // 高階修士留名青史
+    if(this.year%5===0)this.agents=this.agents.filter(a=>a.alive||a.realm>=8); // 渡劫以上留名青史（其餘強者見隕落榜）
     this.poolYear();
+    this.relationsYear(); // 戰鬥/結仇/同盟/尋仇/追殺令
     this.sectYear();
     if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.chosenYear();
@@ -294,7 +314,7 @@ class World{
   poolYear(){
     const territory=this.sects.reduce((sum,s)=>sum+(s.territory?s.territory.size:0),0);
     const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400); // 宗門招收弟子/測靈根
-    const inflow=this.population()*0.00010*this.qi*recruit*this.dynasty.prosperity;
+    const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity;
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
       // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
@@ -308,7 +328,7 @@ class World{
     flow(3,0.00028,0.0042); // 金丹
     flow(4,0.00012,0.0016); // 元嬰（聚合層止於此，化神以上皆具名）
     // 金丹池溢出轉化為具名精英（偶爾有無名金丹嶄露頭角）
-    if(this.pool[3]>60&&this.agents.length<1400&&this.chance(0.25)){
+    if(this.pool[3]>60&&this.agents.length<1050&&this.chance(0.25)){
       const v=this.pick(this.villages);const a=this.makeMortal(v,this.ri(60,220));
       a.realm=3;a.peak=3;a.root=this.rollRoot();this.pool[3]--;
       this.agents.push(a);
@@ -331,7 +351,7 @@ class World{
     }
   }
   mortalYear(a){
-    if(a.age>58&&this.chance((a.age-58)/38))return this.kill(a,'壽終正寢');
+    if(a.age>58&&this.chance((a.age-58)/38))return this.kill(a,'壽終正寢',false,{cat:'lifespan'});
     if(a.pendingAwaken&&a.age>=6){a.pendingAwaken=false;const r=a.root;this.awaken(a,true);a.root=r;
       this.log(`${a.name} 出身修真家族，幼年便覺醒${r.label}。`,'good');return;}
     if(a.age>=5&&a.age<=42){
@@ -367,17 +387,17 @@ class World{
     const realm=REALMS[a.realm];
     // 壽元
     if(a.age>realm.life*0.92&&this.chance(0.10+(a.age/realm.life-0.92)*2)){
-      return this.kill(a,'壽元耗盡，坐化而去',a.realm>=4);
+      return this.kill(a,'壽元耗盡，坐化而去',a.realm>=4,{cat:a.realm>=6?'sitting':'lifespan'});
     }
     // 走火入魔 / 心魔
     if(this.chance(0.0016)){
-      if(this.chance(0.35))return this.kill(a,'走火入魔，爆體而亡',a.realm>=3);
+      if(this.chance(0.35))return this.kill(a,'走火入魔，爆體而亡',a.realm>=3,{cat:'deviation'});
       a.progress=Math.max(0,a.progress-0.4);
       if(a.realm>=4)this.log(`${a.name} 心魔入侵，閉關三年方才壓制。`,'bad');
     }
     // 奪舍（高階老怪對低階下手，罕見）
     if(a.realm<=2&&this.chance(0.00035)){
-      return this.kill(a,'遭老怪奪舍，神魂俱滅',true);
+      return this.kill(a,'遭老怪奪舍，神魂俱滅',true,{cat:'possession'});
     }
     // 遷移：尋靈地 / 入宗門
     if(this.chance(0.05))this.wander(a);
@@ -392,7 +412,12 @@ class World{
       this.log(`${a.name} 收服靈獸【${a.pet}】為夥伴，戰力大增。`,'good');
     }
     // 道侶與修真家族：子嗣繼承靈根機率大增
-    if(a.realm>=2&&a.age>24&&this.agents.length<1400&&this.chance(0.004)){
+    if(a.realm>=2&&!a.partnerId&&this.chance(0.006)){
+      const mate=this.agents.find(p=>p.alive&&p.id!==a.id&&p.realm>=2&&!p.partnerId&&Math.abs(p.realm-a.realm)<=2);
+      if(mate){a.partnerId=mate.id;mate.partnerId=a.id;a.partnerName=mate.name;mate.partnerName=a.name;
+        if(a.realm>=4)this.log(`${a.name} 與 ${mate.name} 結為道侶，雙修共進，羨煞旁人。`,'good');}
+    }
+    if(a.realm>=2&&a.age>24&&this.agents.length<1050&&this.chance(0.0028)){
       const v=this.pick(this.villages);
       const child=this.makeMortal(v,0);
       child.name=a.name[0]+this.pick(GIVEN); child.family=a.name+'家';
@@ -450,7 +475,7 @@ class World{
         let tribDeath=Math.max(0.02,0.30-to*0.018-(a.luck-1)*0.08);
         if(a.chosen)tribDeath*=0.45; // 天道眷顧，雷劫亦留一線生機
         if(this.chance(tribDeath)){
-          return this.kill(a,`渡${REALMS[to].name}天劫失敗，形神俱滅`,true);
+          return this.kill(a,`渡${REALMS[to].name}天劫失敗，形神俱滅`,true,{cat:'tribulation'});
         }
       }
       a.realm=to;a.peak=Math.max(a.peak,to);
@@ -472,14 +497,15 @@ class World{
       if(a.sectId){const s=this.sectById(a.sectId);if(s&&a.realm>s.peakRealm)s.peakRealm=a.realm;}
     }else{
       a.progress=0.25;
-      if(this.chance(0.06))return this.kill(a,`衝擊${REALMS[to].name}失敗，反噬而亡`,a.realm>=4);
+      if(this.chance(0.06))return this.kill(a,`衝擊${REALMS[to].name}失敗，反噬而亡`,a.realm>=4,{cat:'breakthrough'});
       if(a.realm>=5)this.log(`${a.name} 衝擊${REALMS[to].name}失敗，元氣大傷。`,'bad');
     }
   }
 
-  kill(a,cause,notable){
+  kill(a,cause,notable,opts){
     if(!a.alive)return;
     a.alive=false;this.totalDeaths++;
+    this.recordFallen(a,cause,opts);
     if(a.sectId){const s=this.sectById(a.sectId);if(s)s.members=Math.max(0,s.members-1)}
     if(a.chosen){
       this.chosenHistory.unshift({name:a.name,born:a.bornYear,died:this.year,peak:a.peak,cause});
@@ -519,7 +545,7 @@ class World{
       territory:new Set(),radius:2,disciples:0,professions:0,resources:0,resByType:{},
       pills:12,artifacts:4,pillBonus:0,artifactBonus:0,alchemists:0,forgers:0,
       fame:0,tournamentWins:0};
-    this.sects.push(sect);
+    this.sects.push(sect);if(this._sectMap)this._sectMap.set(sect.id,sect);
     founder.sectId=sect.id;
     this.claimTerritory(sect,2,true);
     this.log(`${founder.chosen?'氣運之子 ':''}${founder.name} 於${TERRAINS[home.type].name}${home.resource?'（'+RESOURCES[home.resource].name+'）':''}開宗立派，創立【${name}】（${sect.alignment}）！`,'major');
@@ -558,9 +584,12 @@ class World{
       for(const idx of outer){this.tiles[idx].sectId=null;s.territory.delete(idx)}
       s.radius=Math.max(2,(s.radius||2)-1);
     }
-    s.resByType={};s.resources=0;
-    for(const idx of s.territory){const r=this.tiles[idx].resource;
-      if(r){s.resources++;s.resByType[r]=(s.resByType[r]||0)+1}}
+    if(s._resCacheSize!==s.territory.size||this.year%10===0){
+      s._resCacheSize=s.territory.size;
+      s.resByType={};s.resources=0;
+      for(const idx of s.territory){const r=this.tiles[idx].resource;
+        if(r){s.resources++;s.resByType[r]=(s.resByType[r]||0)+1}}
+    }
   }
   /* 丹藥與法寶：職業弟子＋領地資源產出，弟子消耗、庫存衰減、加成有上限 */
   sectSupplyYear(s){
@@ -597,24 +626,324 @@ class World{
     if(!candidates.length)return;
     const s=this.pick(candidates);
     a.sectId=s.id;s.members++;a.x=s.x;a.y=s.y;
+    if(!a.masterId&&s.strongest&&s.strongest.alive&&s.strongest.id!==a.id&&s.strongest.realm>a.realm){
+      a.masterId=s.strongest.id;a.masterName=s.strongest.name; // 拜入師門
+    }
+  }
+
+  /* ============ 隕落榜 / 結仇 / 同盟 / 戰鬥 ============ */
+  sectName(id){const s=id?this.sectById(id):null;return s?s.name:'散修'}
+  agentLabel(a){return a?(a.sectId?'【'+this.sectName(a.sectId)+'】':'')+a.name+'（'+REALMS[a.realm].name+'）':'無名強者'}
+  recordFallen(a,cause,opts){
+  opts=opts||{};
+  const cat=opts.cat||'unknown';
+  if(!(a.realm>=3||a.peak>=3||a.chosen))return;
+  this.deathCauses[cat]=(this.deathCauses[cat]||0)+1;
+  const sect=a.sectId?this.sectById(a.sectId):null;
+  const entry={name:a.name,realm:a.realm,peak:a.peak,age:a.age,year:this.year,
+  sect:sect?sect.name:'散修',cause,cat,chosen:!!a.chosen,
+  killer:opts.killer?opts.killer.name:null,
+  killerSect:opts.killer?(opts.killer.sectId?this.sectName(opts.killer.sectId):'散修'):null,
+  killerRealm:opts.killer?opts.killer.realm:null,
+  lastWords:this.pick(['大道無情……','若有來世，必報此仇！','吾道不孤，後人自有來者。','長生路上，終究倒在半途。','莫忘師門，莫負道心。','天不假年，奈何！'])};
+  this.fallen.push(entry);
+  this.fallen.sort((x,y)=>y.realm-x.realm||y.year-x.year||y.age-x.age);
+  if(this.fallen.length>50)this.fallen.length=50;
+  if(sect&&a.realm>=4)
+  this.log(`魂燈殿中，${a.name} 的魂燈驟然熄滅，門中長老默然良久。`,'bad');
+  if(a.realm>=6&&this.chance(0.06)){
+  this.reincarnationQueue.push({name:a.name,peak:a.peak,at:this.year+this.ri(18,90)});
+  this.log(`${a.name} 一縷殘魂遁入輪迴，似留有前世記憶碎片，轉世重修之機緣已種下。`,'major');
+  }
+  if(a.realm>=5&&this.chance(0.35))
+  this.log(`${a.name} 隕落前留下一枚傳承玉簡：「${entry.lastWords}」`,'major');
+  }
+  addGrudge(holder,target,intensity,reason,blood){
+  if(!holder||!target)return;
+  if(holder.sectId&&target.sectId&&holder.sectId===target.sectId)return;
+  if(holder.id&&target.id&&holder.id===target.id)return;
+  const key=(holder.sectId?'s'+holder.sectId:'a'+holder.id)+'>'+(target.sectId?'s'+target.sectId:'a'+target.id);
+  let g=this.grudges.find(x=>x.key===key);
+  if(!g){
+  g={key,holderSectId:holder.sectId||null,holderName:holder.sectId?this.sectName(holder.sectId):holder.name,
+  targetSectId:target.sectId||null,targetName:target.sectId?this.sectName(target.sectId):target.name,
+  targetAgentId:target.id||null,intensity:0,reason,since:this.year,blood:false};
+  this.grudges.push(g);this.stats.grudgesFormed++;
+  }
+  g.intensity=Math.min(100,g.intensity+intensity);
+  g.reason=reason;g.lastYear=this.year;
+  if(blood)g.blood=true;
+  if(this.grudges.length>140){
+  this.grudges.sort((a,b)=>b.intensity-a.intensity);
+  this.grudges.length=140;
+  }
+  return g;
+  }
+  grudgeBetween(sectA,sectB){
+  return this.grudges.filter(g=>
+  (g.holderSectId===sectA&&g.targetSectId===sectB)||
+  (g.holderSectId===sectB&&g.targetSectId===sectA))
+  .reduce((s,g)=>s+g.intensity,0);
+  }
+  alliesOf(sectId){
+  return this.alliances.filter(al=>al.a===sectId||al.b===sectId)
+  .map(al=>this.sectById(al.a===sectId?al.b:al.a)).filter(Boolean);
+  }
+  enemiesOf(sectId){
+  const ids=new Set();
+  for(const g of this.grudges){
+  if(g.intensity<25)continue;
+  if(g.holderSectId===sectId&&g.targetSectId)ids.add(g.targetSectId);
+  if(g.targetSectId===sectId&&g.holderSectId)ids.add(g.holderSectId);
+  }
+  return [...ids].map(id=>this.sectById(id)).filter(Boolean);
+  }
+  formAlliance(a,b,reason){
+  if(!a||!b||a.id===b.id)return false;
+  if(this.alliesOf(a.id).length>=3||this.alliesOf(b.id).length>=3)return false;
+  if(this.alliances.some(al=>(al.a===a.id&&al.b===b.id)||(al.a===b.id&&al.b===a.id)))return false;
+  this.alliances.push({a:a.id,b:b.id,since:this.year,reason,strength:this.ri(40,80)});
+  this.stats.alliancesFormed++;
+  this.log(`與結為同盟（${reason}），互為犄角，共禦外敵。`,'major');
+  return true;
+  }
+  issueBounty(killer,victim){
+  if(!killer||!killer.alive||this.bounties.some(b=>b.targetId===killer.id))return;
+  const reward=20+killer.realm*30;
+  this.bounties.push({targetId:killer.id,name:killer.name,realm:killer.realm,
+  sect:killer.sectId?this.sectName(killer.sectId):'散修',reward,
+  by:victim.sectId?this.sectName(victim.sectId):victim.name+'親友',since:this.year});
+  if(this.bounties.length>20)this.bounties.shift();
+  this.stats.bountiesIssued++;
+  this.log(`追殺令出！${victim.sectId?'':victim.name+'親友'}懸賞 ${reward} 靈石，追殺 ${this.agentLabel(killer)}，生死不論。`,'major');
+  }
+  onViolentDeath(victim,killer,reason){
+  if(!killer)return;
+  const blood=victim.realm>=5||victim.chosen||
+  (victim.sectId&&this.sectById(victim.sectId)&&this.sectById(victim.sectId).founder===victim.name);
+  // 宗門結仇
+  if(victim.sectId)this.addGrudge({sectId:victim.sectId},killer,
+  18+victim.realm*7,`${victim.name}被${killer.name}擊殺（${reason}）`,blood);
+  // 道侶 / 師徒 / 家族親友結仇
+  const kin=(victim.partnerId||victim.masterId||victim.family||victim.realm>=3)
+    ?this.agents.filter(p=>p.alive&&p.id!==victim.id&&p.id!==killer.id&&(
+  (victim.family&&p.family===victim.family))):[];
+  for(const p of kin.slice(0,4)){
+  this.addGrudge(p,killer,45,`${p.id===victim.partnerId?'道侶':p.masterId===victim.id?'師尊':p.id===victim.masterId?'弟子':'族人'}${victim.name}被${killer.name}擊殺`,true);
+  p.avengerOf=victim.name;p.luck=Math.min(2.6,p.luck+0.1);
+  }
+  if(kin.length)this.log(`${victim.name} 的${kin.map(p=>p.name).join('、')}立下血誓：此仇不共戴天，必尋${killer.name}雪恨！`,'major');
+  const vSect=victim.sectId?this.sectById(victim.sectId):null;
+  const kSect=killer.sectId?this.sectById(killer.sectId):null;
+  if(vSect&&(!kSect||kSect.evil)&&!vSect.evil)this.issueBounty(killer,victim);
+  else if(!vSect&&victim.realm>=4)this.issueBounty(killer,victim);
+  }
+  combatPower(a){
+  const s=a.sectId?this.sectById(a.sectId):null;
+  return a.realm*10+a.progress*6+(a.luck-1)*5+(a.pet?2:0)+(a.chosen?6:0)
+  +(s?(s.artifactBonus||0)*18:0)+(a.body?3:0)+this.rng()*7;
+  }
+  fight(attacker,defender,reason,opts){
+  opts=opts||{};
+  if(!attacker||!defender||!attacker.alive||!defender.alive||attacker.id===defender.id)return null;
+  this.stats.battles++;
+  const ap=this.combatPower(attacker),dp=this.combatPower(defender);
+  const diff=ap-dp;
+  // 護道救援：守方宗門有更強長老在側
+  const dSect=defender.sectId?this.sectById(defender.sectId):null;
+  if(dSect&&dSect.strongest&&dSect.strongest.id!==defender.id&&
+  dSect.strongest.realm>attacker.realm&&this.chance(0.25)){
+  this.stats.rescues++;
+  defender.progress=Math.max(0,defender.progress-0.3);
+  this.log(`${this.agentLabel(attacker)}欲${reason}，${this.agentLabel(defender)}危在旦夕，長老${dSect.strongest.name}及時趕到護道，逼退強敵！`,'major');
+  this.addGrudge(defender,attacker,22,`遭${attacker.name}襲擊（${reason}）`,false);
+  if(defender.sectId)this.addGrudge({sectId:defender.sectId},attacker,16,`${defender.name}遭襲`,false);
+  return 'rescued';
+  }
+  let killP=0.16+diff*0.035;
+  if(opts.assassination)killP+=0.18;
+  if(defender.realm-attacker.realm>=2)killP*=Math.pow(0.15,defender.realm-attacker.realm-1); // 越階擊殺極難
+  if(defender.chosen)killP*=0.4;
+  killP=Math.max(0.002,Math.min(0.78,killP));
+  const counterP=Math.max(0.01,Math.min(0.4,0.10-diff*0.028));
+  if(this.chance(killP)){
+  // 守方自爆/兵解：高階修士寧死不辱
+  if(defender.realm>=4&&this.chance(0.10)){
+  attacker.progress=Math.max(0,attacker.progress-0.7);
+  attacker.luck=Math.max(0.4,attacker.luck-0.15);
+  this.log(`${defender.name} 自知不敵，悍然自爆元嬰，與${attacker.name}兩敗俱傷！`,'major');
+  this.kill(defender,`與${this.agentLabel(attacker)}激戰中自爆兵解（${reason}）`,true,
+  {cat:'selfdetonate',killer:attacker});
+  this.onViolentDeath(defender,attacker,reason);
+  return 'selfdetonate';
+  }
+  attacker.kills=(attacker.kills||0)+1;
+  this.stats.killsByCultivator++;
+  // 殺人奪寶：掠奪丹藥法寶與氣運
+  const aSect=attacker.sectId?this.sectById(attacker.sectId):null;
+  if(aSect&&dSect){
+  const lootP=Math.min(dSect.pills||0,this.ri(3,18)),lootA=Math.min(dSect.artifacts||0,this.ri(0,6));
+  dSect.pills-=lootP;dSect.artifacts-=lootA;
+  aSect.pills=(aSect.pills||0)+lootP;aSect.artifacts=(aSect.artifacts||0)+lootA;
+  }
+  attacker.luck=Math.min(2.7,attacker.luck+0.05);
+  attacker.progress+=0.12;
+  const cat=opts.assassination?'assassination':opts.revenge?'revenge':'killed';
+  this.log(`${this.agentLabel(attacker)}於${reason}中擊殺${this.agentLabel(defender)}！${attacker.sectId&&this.sectById(attacker.sectId)&&this.sectById(attacker.sectId).evil?'魔威赫赫，正道震怒。':''}`,'major');
+  this.kill(defender,`被${this.agentLabel(attacker)}擊殺（${reason}）`,true,{cat,killer:attacker});
+  this.onViolentDeath(defender,attacker,reason);
+  this.bounties=this.bounties.filter(b=>b.targetId!==defender.id);
+  return 'killed';
+  }
+  if(this.chance(counterP)){
+  defender.kills=(defender.kills||0)+1;
+  this.stats.killsByCultivator++;
+  this.log(`${this.agentLabel(defender)}絕地反殺，擊斃來犯的${this.agentLabel(attacker)}（${reason}）！`,'major');
+  this.kill(attacker,`被${this.agentLabel(defender)}反殺（${reason}）`,true,
+  {cat:opts.revenge?'revenge':'killed',killer:defender});
+  this.onViolentDeath(attacker,defender,reason);
+  return 'counterkill';
+  }
+  // 重傷遁走：修為受損，結下仇怨
+  defender.progress=Math.max(0,defender.progress-0.45);
+  defender.luck=Math.max(0.4,defender.luck-0.05);
+  if(defender.realm>=4||attacker.realm>=4)
+  this.log(`${this.agentLabel(attacker)}與${this.agentLabel(defender)}因${reason}激戰，${defender.name}重傷遁走，此仇記下了。`,'bad');
+  this.addGrudge(defender,attacker,26,`遭${attacker.name}重傷（${reason}）`,false);
+  if(defender.sectId)this.addGrudge({sectId:defender.sectId},attacker,14,`${defender.name}遭重傷`,false);
+  return 'wounded';
+  }
+  relationsYear(){
+  // 轉世重修者降生
+  for(const q of [...this.reincarnationQueue]){
+  if(this.year>=q.at){
+  this.reincarnationQueue.splice(this.reincarnationQueue.indexOf(q),1);
+  const v=this.pick(this.villages);const a=this.makeMortal(v,6);
+  a.name=q.name;a.reincarnated=true;a.luck=1.9;
+  a.root={grade:'天靈根',element:this.pick(ROOT_ELEMENTS),mult:2.7,label:'天靈根'};
+  a.pendingAwaken=true;this.agents.push(a);this.stats.reincarnations++;
+  this.log(`轉世重修！${q.name} 帶著前世記憶碎片重生於${v.name}，修行一日千里。`,'major');
+  }
+  }
+  // 仇怨隨歲月淡忘（血仇衰減極慢）；賠償/聯姻化解
+  for(const g of [...this.grudges]){
+  g.intensity-=g.blood?0.25:1.1;
+  if(g.intensity<=0){this.grudges.splice(this.grudges.indexOf(g),1);continue}
+  const hs=g.holderSectId?this.sectById(g.holderSectId):null;
+  const ts=g.targetSectId?this.sectById(g.targetSectId):null;
+  if(hs&&ts&&!g.blood&&g.intensity<72&&this.chance(0.02)){
+  if(this.chance(0.5)){
+  const pay=Math.min(ts.pills||0,this.ri(15,60));
+  ts.pills-=pay;hs.pills=(hs.pills||0)+pay;this.stats.compensations++;
+  this.log(`送上丹藥 ${pay} 枚賠償，勉強化干戈為玉帛。`,'good');
+  }else{
+  this.stats.marriages++;
+  this.log(`與聯姻結親，兩宗弟子結為道侶，宿怨漸消。`,'good');
+  this.formAlliance(hs,ts,'聯姻之好');
+  }
+  this.grudges.splice(this.grudges.indexOf(g),1);
+  }
+  }
+  // 同盟形成：共同仇家 / 同陣營 / 貿易往來；背盟奪寶
+  if(this.sects.length>=2&&this.chance(0.055)){
+  const a=this.pick(this.sects),b=this.pick(this.sects);
+  if(a!==b){
+  const sharedEnemy=this.grudges.some(g=>g.targetSectId&&
+  ((g.holderSectId===a.id)||(g.holderSectId===b.id))&&
+  this.grudges.some(h=>h.targetSectId===g.targetSectId&&h.holderSectId!==g.holderSectId));
+  if(sharedEnemy)this.formAlliance(a,b,'共同仇家');
+  else if(a.alignment===b.alignment&&a.alignment!=='中立'&&this.chance(0.6))
+  this.formAlliance(a,b,a.alignment==='魔道'?'魔道同氣連枝':'正道同氣連枝');
+  else if(this.chance(0.3))this.formAlliance(a,b,'坊市貿易往來');
+  }
+  }
+  for(const al of [...this.alliances]){
+  const a=this.sectById(al.a),b=this.sectById(al.b);
+  if(!a||!b){this.alliances.splice(this.alliances.indexOf(al),1);continue}
+  al.strength=Math.max(0,al.strength+(this.rng()-0.515)*2);
+  if(al.strength<12&&this.chance(0.25)){
+  this.alliances.splice(this.alliances.indexOf(al),1);
+  const betrayer=this.sectStrength(a)<this.sectStrength(b)?a:b;
+  const victim=betrayer===a?b:a;
+  this.stats.betrayals++;
+  const loot=Math.min(victim.pills||0,this.ri(10,50));
+  victim.pills-=loot;betrayer.pills=(betrayer.pills||0)+loot;
+  this.log(`背盟！為奪寶物撕毀盟約，夜襲，掠走丹藥 ${loot} 枚，天下譁然。`,'major');
+  this.addGrudge({sectId:victim.id},{sectId:betrayer.id},70,'背盟夜襲奪寶',true);
+  }
+  }
+  // 日常衝突：爭奪資源/天材地寶/殺人奪寶/護道
+  const fighters=this.agents.filter(a=>a.alive&&a.realm>=2);
+  const attempts=1;
+  for(let i=0;i<attempts;i++){
+  if(fighters.length<2||!this.chance(0.38))continue;
+  const attacker=this.pick(fighters);
+  const aSect=attacker.sectId?this.sectById(attacker.sectId):null;
+  // 魔道修士更嗜殺人奪寶；有仇家者優先尋仇；有追殺令者被獵殺
+  let defender=null,reason=null,opts={};
+  const bounty=this.bounties.length&&this.chance(0.35)?this.pick(this.bounties):null;
+  if(bounty){
+  defender=this.agents.find(a=>a.alive&&a.id===bounty.targetId);
+  if(defender&&defender.id!==attacker.id){reason='追殺令懸賞';opts={revenge:true}}
+  else defender=null;
+  }
+  if(!defender){
+  const myGrudge=this.grudges.find(g=>g.intensity>=35&&
+  (g.holderSectId===attacker.sectId||g.holderName===attacker.name));
+  if(myGrudge&&this.chance(0.6)){
+  defender=this.agents.find(a=>a.alive&&a.id===myGrudge.targetAgentId)
+  ||fighters.find(a=>a.sectId===myGrudge.targetSectId&&a.id!==attacker.id);
+  if(defender){reason='尋仇雪恨';opts={revenge:true}}
+  }
+  }
+  if(!defender){
+  const pool=fighters.filter(a=>a.id!==attacker.id&&Math.abs(a.realm-attacker.realm)<=2&&
+  (!a.sectId||a.sectId!==attacker.sectId));
+  if(!pool.length)continue;
+  defender=this.pick(pool);
+  reason=aSect&&aSect.evil&&this.chance(0.55)?'殺人奪寶'
+  :this.pick(['爭奪天材地寶','爭奪靈石礦脈','秘境爭奪','坊市衝突','護道之爭','爭奪古修傳承']);
+  if(this.chance(0.10)){reason='暗殺伏擊';opts={assassination:true};this.stats.assassinations++}
+  }
+  if(defender&&defender.alive)this.fight(attacker,defender,reason,opts);
+  }
+  // 散修殺手組織接懸賞暗殺
+  if(this.bounties.length&&this.chance(0.05)){
+  const bounty=this.pick(this.bounties);
+  const target=this.agents.find(a=>a.alive&&a.id===bounty.targetId);
+  const assassins=fighters.filter(a=>!a.sectId&&a.realm>=3&&a.id!==bounty.targetId);
+  if(target&&assassins.length){
+  this.stats.assassinations++;
+  this.log(`散修殺手組織「影樓」接下追殺令，派出殺手夜襲 ${this.agentLabel(target)}！`,'major');
+  this.fight(this.pick(assassins),target,'影樓暗殺',{assassination:true,revenge:true});
+  }
+  }
+  this.bounties=this.bounties.filter(b=>this.agents.some(a=>a.alive&&a.id===b.targetId));
   }
 
   sectYear(){
+    this._sectMap=new Map(this.sects.map(s=>[s.id,s]));
     const bySect={};
     for(const a of this.agents)if(a.alive&&a.sectId)(bySect[a.sectId]=bySect[a.sectId]||[]).push(a);
     for(const s of this.sects){
       const members=bySect[s.id]||[];
       s.members=members.length;
-      s.prestige=members.reduce((sum,a)=>sum+a.realm*a.realm,0);
-      s.peakRealm=members.reduce((m,a)=>Math.max(m,a.realm),0);
-      s.professions=members.filter(a=>a.profession).length;
-      s.alchemists=members.filter(a=>a.profession==='煉丹師').length;
-      s.forgers=members.filter(a=>a.profession==='煉器師').length;
-      members.sort((a,b)=>b.realm-a.realm||b.progress-a.progress);
-      s.strongest=members[0]||null;
-      // 大比戰力：最強者＋前三精英＋年輕天驕（境界/年齡）
-      s.eliteScore=members.slice(0,3).reduce((sum,a)=>sum+a.realm*a.realm,0)
-        +members.filter(a=>a.realm>=2).reduce((sum,a)=>sum+Math.min(6,a.realm/Math.max(20,a.age)*60),0);
+      // 單趟聚合（效能）：聲望/最高境界/職業/最強者/前三精英/天驕分
+      let prestige=0,peak=0,prof=0,alch=0,forg=0,elite=0,prodigy=0;
+      const top=[0,0,0];let strongest=null;
+      for(const a of members){
+        const rr=a.realm*a.realm;prestige+=rr;
+        if(a.realm>peak)peak=a.realm;
+        if(a.profession){prof++;if(a.profession==='煉丹師')alch++;else if(a.profession==='煉器師')forg++;}
+        if(!strongest||a.realm>strongest.realm||(a.realm===strongest.realm&&a.progress>strongest.progress))strongest=a;
+        if(rr>top[0]){top[2]=top[1];top[1]=top[0];top[0]=rr}
+        else if(rr>top[1]){top[2]=top[1];top[1]=rr}
+        else if(rr>top[2])top[2]=rr;
+        if(a.realm>=2)prodigy+=Math.min(6,a.realm/Math.max(20,a.age)*60);
+      }
+      s.prestige=prestige;s.peakRealm=peak;s.professions=prof;
+      s.alchemists=alch;s.forgers=forg;s.strongest=strongest;
+      s.eliteScore=top[0]+top[1]+top[2]+prodigy; // 大比戰力
       s.fame=(s.fame||0)*0.98; // 大比聲望逐年淡忘
     }
     // 聚合弟子依宗門實力分配（其餘為散修）
@@ -622,26 +951,39 @@ class World{
     const weights=this.sects.map(s=>Math.max(1,s.prestige)+s.territory.size*2);
     const wSum=weights.reduce((a,b)=>a+b,0)||1;
     this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
-    for(const s of this.sects)this.expandSect(s);
-    for(const s of this.sects)this.sectSupplyYear(s);
+    for(const s of this.sects){this.expandSect(s);this.sectSupplyYear(s)}
     // 全天下供給加成（依弟子數加權，供聚合弟子池使用，上限 0.15）
     const discTotal=this.sects.reduce((sum,s)=>sum+s.disciples,0);
     this.supplyBonus=discTotal?Math.min(0.15,
       this.sects.reduce((sum,s)=>sum+(s.pillBonus+s.artifactBonus*0.5)*s.disciples,0)/discTotal):0;
     this.sects=this.sects.filter(s=>{
       if(s.members===0){for(const idx of s.territory)this.tiles[idx].sectId=null;
-        this.log(`【${s.name}】傳承斷絕，領地重歸無主，消散於歲月長河。`,'bad');return false}
+        this.alliances=this.alliances.filter(al=>al.a!==s.id&&al.b!==s.id);
+        this.log(s.destroyedBy
+          ?`【${s.name}】遭【${s.destroyedBy}】滅門，山門焚毀，倖存弟子遁走江湖，立誓復仇！`
+          :`【${s.name}】傳承斷絕，領地重歸無主，消散於歲月長河。`,'major');return false}
       return true;
     });
     // 正魔大戰 / 宗門戰爭
-    if(this.sects.length>=2&&this.chance(0.035)){
-      const a=this.pick(this.sects);let b=this.pick(this.sects);
+    if(this.sects.length>=2&&this.chance(0.045)){
+      let a=this.pick(this.sects);let b=this.pick(this.sects);
+      // 宿怨深重者優先開戰（結仇引發宗門戰/正魔大戰升級）
+      const hot=this.grudges.filter(g=>g.holderSectId&&g.targetSectId&&g.intensity>=45);
+      if(hot.length&&this.chance(0.65)){
+        const g=this.pick(hot);
+        const ga=this.sectById(g.holderSectId),gb=this.sectById(g.targetSectId);
+        if(ga&&gb){a=ga;b=gb;this.stats.warsTriggered++;}
+      }
       if(a!==b){
         const righteousVsEvil=a.evil!==b.evil;
         this.log(righteousVsEvil
           ?`正魔大戰爆發！【${a.name}】與【${b.name}】血戰於${this.pick(this.villages).name}外。`
           :`【${a.name}】與【${b.name}】為爭奪靈石礦脈開戰。`,'major');
-        const winner=this.sectStrength(a)>=this.sectStrength(b)?a:b;
+        const allyBonus=s=>this.alliesOf(s.id).reduce((sum,al)=>sum+this.sectStrength(al)*0.35,0);
+        const aAllies=this.alliesOf(a.id),bAllies=this.alliesOf(b.id);
+        if(aAllies.length)this.log(`【${a.name}】盟友${aAllies.map(s=>'【'+s.name+'】').join('')}依約出兵相助！`,'major');
+        if(bAllies.length)this.log(`【${b.name}】盟友${bAllies.map(s=>'【'+s.name+'】').join('')}依約出兵相助！`,'major');
+        const winner=this.sectStrength(a)+allyBonus(a)>=this.sectStrength(b)+allyBonus(b)?a:b;
         const loser=winner===a?b:a;
         const spoils=[...loser.territory]
           .sort((x,y)=>Math.hypot(this.tiles[x].x-winner.x,this.tiles[x].y-winner.y)
@@ -651,9 +993,25 @@ class World{
         this.maxTerritory=Math.max(this.maxTerritory,winner.territory.size);
         if(spoils.length)this.log(`【${winner.name}】大勝，奪取【${loser.name}】${spoils.length} 格領地與資源。`,'major');
         for(const s of [a,b]){
+          const foe=s===a?b:a;
           for(const m of this.agents.filter(p=>p.alive&&p.sectId===s.id)){
-            if(this.chance(0.10))this.kill(m,'隕落於宗門大戰',m.realm>=4);
+            if(this.chance(0.045)){
+              const killer=foe.strongest&&foe.strongest.alive?foe.strongest:null;
+              this.kill(m,`隕落於與【${foe.name}】的宗門大戰${killer?'，死於'+killer.name+'之手':''}`,
+                m.realm>=4,{cat:'war',killer});
+              if(killer)this.onViolentDeath(m,killer,'宗門大戰');
+            }
           }
+        }
+        // 滅門：敗者元氣大傷且實力懸殊
+        const loserAlive=this.agents.filter(p=>p.alive&&p.sectId===loser.id);
+        if((loserAlive.length<=2||loser.territory.size<40)&&this.sectStrength(winner)>this.sectStrength(loser)*1.6&&this.chance(0.30)){
+          loser.destroyedBy=winner.name;this.stats.sectsDestroyed++;
+          for(const m of loserAlive){
+            m.sectId=null;m.avengerOf=loser.name;
+            this.addGrudge(m,{sectId:winner.id},85,`宗門【${loser.name}】遭【${winner.name}】滅門`,true);
+          }
+          this.log(`滅門之禍！【${winner.name}】攻破【${loser.name}】山門，倖存者淪為復仇散修，血仇就此結下。`,'major');
         }
       }
     }
@@ -665,7 +1023,7 @@ class World{
     if(contenders.length<2)return;
     const scored=contenders.map(s=>({sect:s,
       score:(s.eliteScore||0)+s.peakRealm*8+Math.log10(s.disciples+10)*6
-        +Math.min(10,(s.artifacts||0)*0.05)+(this.rng()-0.5)*36})) // 臨場發揮
+        +Math.min(10,(s.artifacts||0)*0.05)+this.alliesOf(s.id).length*3+(this.rng()-0.5)*36})) // 臨場發揮＋盟友助陣
       .sort((a,b)=>b.score-a.score);
     const fameGain=[30,15,8];
     scored.slice(0,3).forEach((r,i)=>{r.sect.fame=(r.sect.fame||0)+fameGain[i]});
@@ -691,7 +1049,7 @@ class World{
 
   /* 氣運之子：極稀有主角型人物，同時代最多 2 人；450 年無人降生則天道保底 */
   chosenYear(){
-    const alive=this.agents.filter(a=>a.alive&&a.chosen).length;
+    let alive=0;for(const a of this.agents)if(a.alive&&a.chosen&&++alive>=2)break;
     if(alive>=2||this.year<20)return;
     const p=alive===0?0.0025:0.0008;
     if(!this.chance(p)&&this.year-this.lastChosenYear<450)return;
@@ -724,7 +1082,7 @@ class World{
       v.pop=Math.max(60,v.pop-loss);
       this.log(`獸潮來襲！${v.name}遭妖獸圍攻，凡人死傷 ${loss.toLocaleString()} 人。`,'bad');
       for(const a of this.agents.filter(p=>p.alive&&p.realm<=1&&p.villageId===v.id)){
-        if(this.chance(0.08))this.kill(a,'死於獸潮',a.realm>=1);
+        if(this.chance(0.08))this.kill(a,'死於獸潮，葬身妖獸之口',a.realm>=1,{cat:'beast'});
       }
     }else if(r<0.066){ // 坊市拍賣
       this.log(`${this.pick(this.villages).name}坊市舉辦拍賣會，壓軸之物為${this.pick(['築基丹','結金丹','元嬰丹','千年靈藥','極品靈器','古寶殘片','異火子火','天階功法殘卷'])}。`,'good');
@@ -765,7 +1123,7 @@ class World{
       const deathP=a.chosen?0.02:Math.max(0.03,0.15-a.realm*0.012-(a.luck-1)*0.03);
       if(this.chance(deathP)){
         deaths++;this.stats.secretDeaths++;
-        this.kill(a,'隕落於秘境探索',a.realm>=3);
+        this.kill(a,'隕落於秘境探索，屍骨無存',a.realm>=3,{cat:'secret'});
         continue;
       }
       fortunes++;this.stats.secretFortunes++;
@@ -783,6 +1141,12 @@ class World{
         if(sect)sect.pills=(sect.pills||0)+got;else a.progress+=0.15;
       }
       if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 機緣觸發突破
+    }
+    // 秘境內為寶物大打出手
+    const aliveEntrants=entrants.filter(a=>a.alive&&a.realm>=2);
+    if(aliveEntrants.length>=2&&this.chance(0.5)){
+      const x=this.pick(aliveEntrants),y=this.pick(aliveEntrants);
+      if(x.id!==y.id)this.fight(x,y,'秘境奪寶');
     }
     // 無名弟子亦有入秘境者：小幅影響聚合池（築基弟子隕落/得機緣結丹）
     const poolDeaths=Math.floor(Math.min(this.pool[2],this.ri(0,14)));
@@ -837,7 +1201,7 @@ class World{
       if(pool.length){
         const a=pool[0];
         this.log(`天道降下九重雷劫，劈向當世最強者 ${a.name}（${REALMS[a.realm].name}）！`,'major');
-        if(this.chance(0.45))this.kill(a,'隕落於天道雷劫',true);
+        if(this.chance(0.45))this.kill(a,'隕落於天道九重雷劫',true,{cat:'heaven'});
         else{a.progress+=0.6;a.luck=Math.min(2.6,a.luck+0.2);
           this.log(`${a.name} 硬扛雷劫不死，肉身與道心皆受淬煉！`,'good');}
       }
@@ -863,7 +1227,7 @@ class World{
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,W,H};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,W,H};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -984,7 +1348,7 @@ if(typeof document!=='undefined'){
       ?world.lastTournament.results[0].name:null;
     $('sect-list').innerHTML=sects.length?sects.map(s=>
       `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="meta">[${s.alignment}]</span>
-       <span class="meta">領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年</span></li>`
+       <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
 
     const chosen=world.livingChosen();
@@ -1011,7 +1375,38 @@ if(typeof document!=='undefined'){
        <span class="meta">僅${a.age}歲 · ${a.root?a.root.label:''}${a.profession?' · '+a.profession:''}${a.pet?' · 靈獸'+a.pet:''}</span></li>`
     ).join(''):'<li class="meta">天驕未出，靜待風雲。</li>';
 
-    $('event-log').innerHTML=world.events.slice(0,80).map(e=>
+    const fallenEl=$('fallen-list');
+    if(fallenEl){
+      const dc=Object.entries(world.deathCauses).sort((a,b)=>b[1]-a[1]);
+      $('death-cause-stats').textContent=dc.length
+        ?'死因分佈：'+dc.map(([k,v])=>(DEATH_CAUSES[k]?DEATH_CAUSES[k].icon+' '+DEATH_CAUSES[k].label:k)+' '+v).join(' · ')
+        :'尚無強者隕落。';
+      fallenEl.innerHTML=world.fallen.length?world.fallen.slice(0,15).map(f=>
+        `<li>${f.chosen?'⭐':''}<b>${f.name}</b> <span class="realm-tag" style="background:${REALMS[f.realm].color}">${REALMS[f.realm].name}</span>
+         <span class="meta">第${f.year}年 · 享年${f.age}歲 · ${f.sect}</span>
+         <div class="fallen-cause">${DEATH_CAUSES[f.cat]?DEATH_CAUSES[f.cat].icon:''} ${f.cause}</div></li>`
+      ).join(''):'<li class="meta">尚無金丹以上強者隕落。</li>';
+    }
+    const grudgeEl=$('grudge-list');
+    if(grudgeEl){
+      const top=[...world.grudges].sort((a,b)=>b.intensity-a.intensity).slice(0,10);
+      grudgeEl.innerHTML=top.length?top.map(g=>
+        `<li>${g.blood?'🩸':''}<b>${g.holderName}</b> ⚔ <b>${g.targetName}</b>
+         <span class="meta">仇恨${Math.round(g.intensity)} · ${g.reason}（始於第${g.since}年）</span></li>`
+      ).join(''):'<li class="meta">天下暫無深仇大恨。</li>';
+      const alEl=$('alliance-list');
+      if(alEl)alEl.innerHTML=world.alliances.length?world.alliances.slice(0,10).map(al=>{
+        const a=world.sectById(al.a),b=world.sectById(al.b);
+        return a&&b?`<li>🤝 <b>${a.name}</b> — <b>${b.name}</b> <span class="meta">${al.reason} · 結盟於第${al.since}年 · 盟約強度${Math.round(al.strength)}</span></li>`:'';
+      }).join(''):'<li class="meta">尚無宗門同盟。</li>';
+      const bEl=$('bounty-list');
+      if(bEl)bEl.innerHTML=world.bounties.length?world.bounties.slice(0,8).map(b=>
+        `<li>🎯 <b>${b.name}</b> <span class="realm-tag" style="background:${REALMS[b.realm].color}">${REALMS[b.realm].name}</span>
+         <span class="meta">${b.sect} · 懸賞${b.reward}靈石 · ${b.by}發布（第${b.since}年）</span></li>`
+      ).join(''):'<li class="meta">追殺令上暫無名字。</li>';
+    }
+
+    $('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
       `<li class="${e.kind}"><span class="yr">第${e.year}年</span>${e.text}</li>`).join('');
 
     document.querySelectorAll('.intervention').forEach(btn=>{
