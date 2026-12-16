@@ -79,6 +79,9 @@ const VILLAGE_PRE = ['青石','白雲','臨江','望海','落霞','聽松','歸�
 const VILLAGE_SUF = ['鎮','村','城','港','集','坊','莊','寨','堡','原','澤','洲','灣','浦','津','渡','橋','驛','市','鄉','縣','郡','州','府'];
 const SECT_PRE = ['青雲','天劍','丹霞','萬獸','玄天','太虛','凌霄','紫霄','碧霄','玉虛','碧遊','八景','兜率','廣寒','瑤池','五莊','火雲','首陽','崑崙','終南','華山','嵩山','泰山','衡山','恆山','峨眉','青城','武當','少林','蜀山','瓊華','天墉','幽都','酆都','冥府','天庭','雷部','斗部','星宿','無量','無邊','無上','無極','無始','無生','無為','清虛','靈虛','玉清','上清','太清','三清','四御','五老','六司','七元','八極','九曜','十都','百花','千秋','萬古','億年','兆載','京華','垓下','秭歸','穰侯','溝渠','澗溪','瀍洛','伊洛','渭涇','漢淮','江河','湖海','山川','日月','星辰','風雲','雷電','雨雪','冰霜','霧露','煙霞','虹霓','霓虹','彩虹','長虹','飛虹','垂虹','斷虹','殘虹','晚虹','朝虹','暮虹'];
 const SECT_SUF = ['宗','門','派','教','谷','山','島','宮','殿','閣','樓','堂','院','寺','觀','庵','洞','府','莊','堡','城','寨','幫','會','盟'];
+const SECT_COLORS=['#e9c46a','#3ec6a7','#5a8dee','#c77dff','#f4a261','#7fb069','#ff5d8f','#4cc9f0','#e76f51','#a7f07a','#ffd60a','#90caf9','#ce93d8','#80cbc4','#ffab91','#b39ddb'];
+const PROFESSIONS=['煉丹師','煉器師','陣法師','符師','御獸師','靈植師'];
+const DYNASTIES=['大夏','大周','大秦','大漢','大唐','大宋','大明','大燕','大楚','大齊','大魏','大晉'];
 const EVIL_SECTS = ['血煞教','合歡宗','萬毒門','幽冥教','天魔宗','屍傀宗','噬魂殿','血河派'];
 
 /* ============ 隨機數（種子化） ============ */
@@ -108,6 +111,9 @@ class World{
     this.events=[]; this.nextId=1; this.nextSectId=1;
     this.cumulative=REALMS.map(()=>0);   // 歷代累計登臨各境界人數
     this.totalAwakened=0; this.totalDeaths=0;
+    this.pool=REALMS.map(()=>0); // 聚合層：無名弟子（煉氣/築基/金丹），形成金字塔底座
+    this.dynasty={name:this.pick(DYNASTIES),since:0,prosperity:1};
+    this.maxTerritory=0;
     this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
@@ -252,7 +258,8 @@ class World{
 
     // 村莊人口（聚合層）
     for(const v of this.villages){
-      const growth=v.pop*0.011*(1-v.pop/v.capacity)*(0.7+this.qi*0.3);
+      v.capacity*=1.0003; // 城鎮緩慢擴張，人口上限隨世紀成長
+      const growth=v.pop*0.011*(1-v.pop/v.capacity)*(0.7+this.qi*0.3)*this.dynasty.prosperity;
       v.pop=Math.max(80,Math.round(v.pop+growth+(this.rng()-0.5)*v.pop*0.01));
     }
     // 出生（具名個體，總量受控）
@@ -268,12 +275,55 @@ class World{
       if(a.realm===0)this.mortalYear(a);else this.cultivatorYear(a);
     }
     this.agents=this.agents.filter(a=>a.alive||a.realm>=4); // 高階修士留名青史
+    this.poolYear();
     this.sectYear();
+    this.dynastyYear();
     this.worldEvents();
   }
 
+  /* 聚合弟子池：凡人測靈根→煉氣大軍，逐級淘汰形成金字塔 */
+  poolYear(){
+    const territory=this.sects.reduce((sum,s)=>sum+(s.territory?s.territory.size:0),0);
+    const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400); // 宗門招收弟子/測靈根
+    const inflow=this.population()*0.00010*this.qi*recruit*this.dynasty.prosperity;
+    this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
+    const flow=(from,upRate,deathRate)=>{
+      const up=this.pool[from]*upRate*(0.7+this.qi*0.3);
+      const dead=this.pool[from]*deathRate;
+      this.pool[from]-=up+dead; this.pool[from+1]+=up;
+      this.cumulative[from+1]+=Math.round(up);
+    };
+    flow(1,0.0026,0.016);  // 煉氣：多數終老或放棄，極少築基
+    flow(2,0.0016,0.0075); // 築基
+    flow(3,0.00028,0.0042); // 金丹
+    flow(4,0.00012,0.0016); // 元嬰（聚合層止於此，化神以上皆具名）
+    // 金丹池溢出轉化為具名精英（偶爾有無名金丹嶄露頭角）
+    if(this.pool[3]>60&&this.agents.length<1400&&this.chance(0.25)){
+      const v=this.pick(this.villages);const a=this.makeMortal(v,this.ri(60,220));
+      a.realm=3;a.peak=3;a.root=this.rollRoot();this.pool[3]--;
+      this.agents.push(a);
+      this.log(`散修 ${a.name} 結丹成功，名動一方。`,'good');
+    }
+    for(let i=1;i<=4;i++)this.pool[i]=Math.max(0,this.pool[i]);
+  }
+  cultivatorTotal(){return this.livingCultivators().length+Math.round(this.pool[1]+this.pool[2]+this.pool[3]+this.pool[4])}
+  dynastyYear(){
+    const age=this.year-this.dynasty.since;
+    if(age>140&&this.chance(0.004+(age-140)*0.00004)){
+      const old=this.dynasty.name;
+      let name=this.pick(DYNASTIES); if(name===old)name=this.pick(DYNASTIES);
+      this.dynasty={name,since:this.year,prosperity:0.82};
+      for(const v of this.villages)v.pop=Math.max(60,Math.round(v.pop*0.93));
+      this.log(`凡人王朝更迭：${old}氣數已盡，${name}立國，天下初定、百廢待興。`,'major');
+    }else{
+      this.dynasty.prosperity=Math.max(0.8,Math.min(1.25,this.dynasty.prosperity+(this.rng()-0.47)*0.01));
+      if(this.chance(0.004))this.log(`${this.dynasty.name}國力${this.dynasty.prosperity>1.05?'鼎盛，萬國來朝':'衰微，邊患四起'}，凡人${this.dynasty.prosperity>1.05?'安居樂業，靈根覺醒者漸多':'流離失所'}。`,this.dynasty.prosperity>1.05?'good':'bad');
+    }
+  }
   mortalYear(a){
     if(a.age>58&&this.chance((a.age-58)/38))return this.kill(a,'壽終正寢');
+    if(a.pendingAwaken&&a.age>=6){a.pendingAwaken=false;const r=a.root;this.awaken(a,true);a.root=r;
+      this.log(`${a.name} 出身修真家族，幼年便覺醒${r.label}。`,'good');return;}
     if(a.age>=5&&a.age<=42){
       const nearSpirit=this.tile(a.x,a.y)&&['spiritMt','bamboo','forest'].includes(this.tile(a.x,a.y).type);
       let p=0.0038*this.qi*a.luck*(nearSpirit?1.7:1);
@@ -285,7 +335,11 @@ class World{
 
   cultivationRate(a){
     let r=(a.root?a.root.mult:1)*(a.body?a.body.mult:1)*a.luck*this.qi;
-    if(a.sectId)r*=1.55;
+    if(a.sectId){r*=1.55;const s=this.sectById(a.sectId);
+      if(s&&s.professions)r*=1+Math.min(0.35,s.professions*0.05);
+      const tt=this.tile(a.x,a.y);
+      if(tt&&tt.sectId===a.sectId&&tt.resource)r*=1.3; // 宗門領地內的資源加成
+    }
     const t=this.tile(a.x,a.y);
     if(t){
       if(t.type==='spiritMt')r*=1.45;
@@ -316,6 +370,27 @@ class World{
     // 遷移：尋靈地 / 入宗門
     if(this.chance(0.05))this.wander(a);
     if(!a.sectId&&this.sects.length&&this.chance(0.06))this.joinSect(a);
+    if(a.realm>=2&&!a.profession&&this.chance(0.01)){
+      a.profession=this.pick(PROFESSIONS);
+      if(a.realm>=3)this.log(`${a.name} 兼修${a.profession}之道，小有所成。`,'good');
+    }
+    if(a.realm>=2&&!a.pet&&this.chance(0.002)){
+      a.pet=this.pick(['赤焰虎','青鸞幼鳥','玄龜','九尾靈狐','雷鷹','碧水蛟','尋寶鼠']);
+      a.luck=Math.min(2.4,a.luck+0.08);
+      this.log(`${a.name} 收服靈獸【${a.pet}】為夥伴，戰力大增。`,'good');
+    }
+    // 道侶與修真家族：子嗣繼承靈根機率大增
+    if(a.realm>=2&&a.age>24&&this.agents.length<1400&&this.chance(0.004)){
+      const v=this.pick(this.villages);
+      const child=this.makeMortal(v,0);
+      child.name=a.name[0]+this.pick(GIVEN); child.family=a.name+'家';
+      this.agents.push(child);
+      if(this.chance(0.55)){child.root=this.rollRoot();
+        if(child.root.mult<1.2)child.root.mult=1.2;
+        child.pendingAwaken=true;
+      }
+      if(a.realm>=4)this.log(`${a.name} 與道侶喜得子嗣 ${child.name}，修真家族再添血脈。`,'good');
+    }
 
     if(a.realm>=REALMS.length-1)return; // 混元聖人，與天同壽
     a.progress+=this.cultivationRate(a)/REALMS[a.realm].years;
@@ -379,19 +454,74 @@ class World{
     if(notable||a.realm>=5){
       this.log(`${a.name}（${REALMS[a.realm].name}，享年${a.age}歲）${cause}。`,'bad');
     }
+    if(a.realm>=6&&this.chance(0.6)){
+      const t=this.tile(a.x,a.y);
+      if(t&&t.type!=='ocean'&&!t.resource){
+        t.resource=this.chance(0.5)?'ruin':'paradise';
+        this.log(`${a.name} 坐化之地化為${RESOURCES[t.resource].name}，留待後世有緣人。`,'major');
+      }
+    }
   }
 
   foundSect(founder){
     const evil=this.chance(0.22);
     const name=evil?this.pick(EVIL_SECTS):this.pick(SECT_PRE)+this.pick(SECT_SUF);
     if(this.sects.some(s=>s.name===name))return;
-    const home=this.tile(founder.x,founder.y);
-    const sect={id:this.nextSectId++,name,evil,founder:founder.name,founded:this.year,
-      x:founder.x,y:founder.y,members:1,peakRealm:founder.realm,prestige:founder.realm*10};
+    // 強者擇靈地開宗：搜尋資源豐富、靈氣濃郁之地為山門
+    let home=this.tile(founder.x,founder.y),bestScore=-1;
+    for(let i=0;i<260;i++){
+      const t=this.pick(this.landTiles());
+      if(t.type==='ocean'||t.sectId)continue;
+      const score=this.tileScore(t)*3+(t.resource?2.2:0)+this.rng()*1.2
+        -Math.hypot(t.x-founder.x,t.y-founder.y)*0.015;
+      if(score>bestScore){bestScore=score;home=t}
+    }
+    founder.x=home.x;founder.y=home.y;
+    const sect={id:this.nextSectId++,name,evil,
+      alignment:evil?'魔道':(this.chance(0.3)?'中立':'正道'),
+      color:SECT_COLORS[(this.nextSectId-2)%SECT_COLORS.length],
+      founder:founder.name,founded:this.year,
+      x:home.x,y:home.y,members:1,peakRealm:founder.realm,prestige:founder.realm*10,
+      territory:new Set(),radius:2,disciples:0,professions:0,resources:0};
     this.sects.push(sect);
     founder.sectId=sect.id;
-    if(home)home.sectId=sect.id;
-    this.log(`${founder.name} 於${home?TERRAINS[home.type].name:'荒野'}開宗立派，創立【${name}】${evil?'（魔道）':''}！`,'major');
+    this.claimTerritory(sect,2,true);
+    this.log(`${founder.name} 於${TERRAINS[home.type].name}${home.resource?'（'+RESOURCES[home.resource].name+'）':''}開宗立派，創立【${name}】（${sect.alignment}）！`,'major');
+  }
+  sectStrength(s){
+    return s.peakRealm*2.2+Math.log10((s.prestige||0)+10)*2+Math.log10((s.disciples||0)+10)*1.6+s.resources*0.5;
+  }
+  claimTerritory(sect,radius,force){
+    for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
+      if(Math.hypot(dx,dy)>radius+0.4)continue;
+      const t=this.tile(sect.x+dx,sect.y+dy);
+      if(!t||t.type==='ocean')continue;
+      if(t.sectId&&t.sectId!==sect.id&&!force){
+        const other=this.sectById(t.sectId);
+        if(other&&this.sectStrength(other)>=this.sectStrength(sect))continue;
+        if(other)other.territory.delete(t.y*W+t.x);
+      }
+      t.sectId=sect.id;sect.territory.add(t.y*W+t.x);
+    }
+    sect.radius=Math.max(sect.radius||0,radius);
+    this.maxTerritory=Math.max(this.maxTerritory,sect.territory.size);
+  }
+  expandSect(s){
+    const target=Math.min(9,2+Math.floor(this.sectStrength(s)/4.2));
+    if(target>(s.radius||2)&&this.chance(0.5)){
+      const before=s.territory.size;
+      this.claimTerritory(s,(s.radius||2)+1,false);
+      if(s.territory.size>before+6&&this.chance(0.4))
+        this.log(`【${s.name}】勢力擴張，領地已達 ${s.territory.size} 格，門下弟子遍布一方。`,'good');
+    }else if(s.peakRealm<=2&&s.territory.size>24&&this.chance(0.3)){
+      // 衰弱宗門領地收縮
+      const outer=[...s.territory].sort((a,b)=>{
+        const ta=this.tiles[a],tb=this.tiles[b];
+        return Math.hypot(tb.x-s.x,tb.y-s.y)-Math.hypot(ta.x-s.x,ta.y-s.y);}).slice(0,6);
+      for(const idx of outer){this.tiles[idx].sectId=null;s.territory.delete(idx)}
+      s.radius=Math.max(2,(s.radius||2)-1);
+    }
+    s.resources=[...s.territory].filter(idx=>this.tiles[idx].resource).length;
   }
   joinSect(a){
     const candidates=this.sects.filter(s=>s.members<400);
@@ -401,14 +531,25 @@ class World{
   }
 
   sectYear(){
+    const bySect={};
+    for(const a of this.agents)if(a.alive&&a.sectId)(bySect[a.sectId]=bySect[a.sectId]||[]).push(a);
     for(const s of this.sects){
-      const members=this.agents.filter(a=>a.alive&&a.sectId===s.id);
+      const members=bySect[s.id]||[];
       s.members=members.length;
       s.prestige=members.reduce((sum,a)=>sum+a.realm*a.realm,0);
       s.peakRealm=members.reduce((m,a)=>Math.max(m,a.realm),0);
+      s.professions=members.filter(a=>a.profession).length;
+      s.strongest=members.sort((a,b)=>b.realm-a.realm)[0]||null;
     }
+    // 聚合弟子依宗門實力分配（其餘為散修）
+    const poolTotal=this.pool[1]+this.pool[2];
+    const weights=this.sects.map(s=>Math.max(1,s.prestige)+s.territory.size*2);
+    const wSum=weights.reduce((a,b)=>a+b,0)||1;
+    this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
+    for(const s of this.sects)this.expandSect(s);
     this.sects=this.sects.filter(s=>{
-      if(s.members===0){this.log(`【${s.name}】傳承斷絕，消散於歲月長河。`,'bad');return false}
+      if(s.members===0){for(const idx of s.territory)this.tiles[idx].sectId=null;
+        this.log(`【${s.name}】傳承斷絕，領地重歸無主，消散於歲月長河。`,'bad');return false}
       return true;
     });
     // 正魔大戰 / 宗門戰爭
@@ -419,6 +560,15 @@ class World{
         this.log(righteousVsEvil
           ?`正魔大戰爆發！【${a.name}】與【${b.name}】血戰於${this.pick(this.villages).name}外。`
           :`【${a.name}】與【${b.name}】為爭奪靈石礦脈開戰。`,'major');
+        const winner=this.sectStrength(a)>=this.sectStrength(b)?a:b;
+        const loser=winner===a?b:a;
+        const spoils=[...loser.territory]
+          .sort((x,y)=>Math.hypot(this.tiles[x].x-winner.x,this.tiles[x].y-winner.y)
+                        -Math.hypot(this.tiles[y].x-winner.x,this.tiles[y].y-winner.y))
+          .slice(0,this.ri(3,10));
+        for(const idx of spoils){loser.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id}
+        this.maxTerritory=Math.max(this.maxTerritory,winner.territory.size);
+        if(spoils.length)this.log(`【${winner.name}】大勝，奪取【${loser.name}】${spoils.length} 格領地與資源。`,'major');
         for(const s of [a,b]){
           for(const m of this.agents.filter(p=>p.alive&&p.sectId===s.id)){
             if(this.chance(0.10))this.kill(m,'隕落於宗門大戰',m.realm>=4);
@@ -452,6 +602,16 @@ class World{
       const up=this.chance(0.55);
       this.qi=Math.max(0.45,Math.min(2.1,this.qi+(up?0.22:-0.18)));
       this.log(up?'靈氣潮汐上漲，天地靈氣愈發濃郁，覺醒靈根者大增。':'靈氣退潮，修真界進入寒冬，突破愈發艱難。',up?'good':'bad');
+    }else if(r<0.082){ // 靈脈枯竭 / 新生
+      const resTiles=this.tiles.filter(t=>t.resource);
+      if(resTiles.length&&this.chance(0.5)){
+        const t=this.pick(resTiles);const old=RESOURCES[t.resource].name;t.resource=null;
+        this.log(`${old}靈氣耗盡，化為凡土。`,'bad');
+      }else{
+        const t=this.pick(this.landTiles());
+        if(t&&!t.resource){t.resource=this.pick(['spiritMine','spring','herb','paradise']);
+          this.log(`地底靈脈湧動，${TERRAINS[t.type].name}新生成【${RESOURCES[t.resource].name}】！`,'good');}
+      }
     }else if(r<0.086){ // 天材地寶出世
       this.log(`${this.pick(['九葉靈芝','萬年參王','菩提子','悟道茶樹','蟠桃','人參果','玄天仙藤'])}出世，異香飄百里，引來群修爭奪！`,'major');
       this.secretRealmRewards(3);
@@ -512,7 +672,12 @@ class World{
   realmCounts(){
     const cur=REALMS.map(()=>0);
     for(const a of this.agents)if(a.alive)cur[a.realm]++;
+    for(let i=1;i<=4;i++)cur[i]+=Math.round(this.pool[i]);
     return cur;
+  }
+  prodigies(n){ // 天驕榜：年輕高境界
+    return this.livingCultivators().filter(a=>a.realm>=2)
+      .sort((a,b)=>(b.realm/Math.max(20,b.age))-(a.realm/Math.max(20,a.age))).slice(0,n||5);
   }
   leaderboard(n){
     return this.livingCultivators()
@@ -575,6 +740,12 @@ if(typeof document!=='undefined'){
         ctx.shadowBlur=0;
       }
     }
+    // 宗門領地（半透明勢力色塊）
+    for(const s of world.sects){
+      ctx.globalAlpha=0.30;ctx.fillStyle=s.color;
+      for(const idx of s.territory){const t=world.tiles[idx];ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE)}
+      ctx.globalAlpha=1;
+    }
     // 村莊（像素小屋）
     for(const v of world.villages){
       const x=v.x*TILE,y=v.y*TILE;
@@ -585,7 +756,7 @@ if(typeof document!=='undefined'){
     // 宗門駐地
     for(const s of world.sects){
       const x=s.x*TILE,y=s.y*TILE;
-      ctx.strokeStyle=s.evil?'#ff5a4e':'#d4af37';ctx.lineWidth=1;
+      ctx.strokeStyle=s.color;ctx.lineWidth=1.6;
       ctx.strokeRect(x+0.5,y+0.5,7,7);
     }
     // 修士光點
@@ -606,7 +777,7 @@ if(typeof document!=='undefined'){
   function renderPanels(){
     $('stat-year').textContent='第 '+fmt(world.year)+' 年';
     $('stat-pop').textContent=fmt(world.population());
-    $('stat-cult').textContent=fmt(world.livingCultivators().length);
+    $('stat-cult').textContent=fmt(world.cultivatorTotal());
     $('stat-qi').textContent=world.qi.toFixed(2)+'×'+(world.qi>1.35?' 濃郁':world.qi<0.7?' 稀薄':'');
     $('stat-merit').textContent=Math.floor(world.merit);
 
@@ -631,9 +802,15 @@ if(typeof document!=='undefined'){
 
     const sects=[...world.sects].sort((a,b)=>b.prestige-a.prestige).slice(0,12);
     $('sect-list').innerHTML=sects.length?sects.map(s=>
-      `<li><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>
-       <span class="meta">弟子${s.members} · 最高${REALMS[s.peakRealm].name} · 創於${s.founded}年</span></li>`
+      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span> <span class="meta">[${s.alignment}]</span>
+       <span class="meta">領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
+    const prod=world.prodigies(5);
+    const prodEl=$('prodigy-list');
+    if(prodEl)prodEl.innerHTML=prod.length?prod.map(a=>
+      `<li><b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+       <span class="meta">僅${a.age}歲 · ${a.root?a.root.label:''}${a.profession?' · '+a.profession:''}${a.pet?' · 靈獸'+a.pet:''}</span></li>`
+    ).join(''):'<li class="meta">天驕未出，靜待風雲。</li>';
 
     $('event-log').innerHTML=world.events.slice(0,80).map(e=>
       `<li class="${e.kind}"><span class="yr">第${e.year}年</span>${e.text}</li>`).join('');
@@ -650,7 +827,7 @@ if(typeof document!=='undefined'){
       `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
     const resHtml=Object.entries(RESOURCES).map(([k,r])=>
       `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
-    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml;
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地，顏色對應宗門勢力榜</span>';
   }
 
   function refresh(){draw();renderPanels()}
@@ -700,7 +877,7 @@ if(typeof document!=='undefined'){
     let html=`<b>${TERRAINS[t.type].name}</b>`;
     if(t.resource)html+=`<br><span style="color:${RESOURCES[t.resource].color}">${RESOURCES[t.resource].icon} ${RESOURCES[t.resource].name}</span><br>${RESOURCES[t.resource].desc}`;
     if(t.village)html+=`<br>🏠 ${t.village.name}（人口 ${fmt(t.village.pop)}）`;
-    if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br>☯ ${s.name} 駐地（弟子 ${s.members}）`;}
+    if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br><span style="color:${s.color}">⬢ ${s.name} 領地</span>（${s.alignment} · 弟子 ${fmt(s.disciples)} · 領地 ${s.territory.size} 格）`;}
     const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
       .sort((a,b)=>b.realm-a.realm).slice(0,4);
     for(const a of here)html+=`<br>· ${a.name}（${REALMS[a.realm].name}，${a.age}歲）`;
