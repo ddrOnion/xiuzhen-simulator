@@ -1,0 +1,715 @@
+'use strict';
+/* 修真大陸模擬器 — 天道視角
+   純 vanilla JS，無建置步驟。模擬核心與 UI 分離，Node 可直接 require 做測試。 */
+
+/* ============ 常數：修真界要素 ============ */
+const W = 96, H = 64, TILE = 8;
+
+const REALMS = [
+  { name: '凡人',     life: 80,      years: 0,      rate: 0,    color: '#8a8a7a' },
+  { name: '煉氣期',   life: 140,     years: 26,     rate: 0.74, color: '#7fb069' },
+  { name: '築基期',   life: 280,     years: 62,     rate: 0.62, color: '#3ec6a7' },
+  { name: '金丹期',   life: 600,     years: 145,    rate: 0.52, color: '#e9c46a' },
+  { name: '元嬰期',   life: 1200,    years: 310,    rate: 0.44, color: '#f4a261' },
+  { name: '化神期',   life: 2400,    years: 620,    rate: 0.37, color: '#e76f51' },
+  { name: '煉虛期',   life: 4500,    years: 1150,   rate: 0.31, color: '#c77dff' },
+  { name: '合體期',   life: 8500,    years: 2100,   rate: 0.26, color: '#9d4edd' },
+  { name: '大乘期',   life: 16000,   years: 3700,   rate: 0.22, color: '#5a8dee' },
+  { name: '渡劫期',   life: 32000,   years: 6200,   rate: 0.18, color: '#4361ee' },
+  { name: '真仙',     life: 90000,   years: 10500,  rate: 0.15, color: '#4cc9f0' },
+  { name: '金仙',     life: 220000,  years: 18500,  rate: 0.12, color: '#ffd60a' },
+  { name: '太乙金仙', life: 550000,  years: 32000,  rate: 0.10, color: '#ffb703' },
+  { name: '大羅金仙', life: 1400000, years: 54000,  rate: 0.08, color: '#fb8500' },
+  { name: '準聖',     life: 4000000, years: 95000,  rate: 0.06, color: '#ff5d8f' },
+  { name: '聖人',     life: 12000000,years: 160000, rate: 0.045,color: '#f72585' },
+  { name: '混元聖人', life: Infinity,years: 0,      rate: 0,    color: '#ffffff' },
+];
+const TRIBULATION_FROM = 3; // 金丹起突破引天劫
+
+const ROOT_ELEMENTS = ['金', '木', '水', '火', '土'];
+const MUTANT_ELEMENTS = ['雷', '冰', '風', '暗', '光'];
+const ROOT_GRADES = [
+  { name: '雜靈根', mult: 0.55, weight: 46 },
+  { name: '三靈根', mult: 0.85, weight: 27 },
+  { name: '雙靈根', mult: 1.25, weight: 15 },
+  { name: '地靈根', mult: 1.8,  weight: 7.5 },
+  { name: '天靈根', mult: 2.7,  weight: 3.2 },
+  { name: '變異靈根', mult: 2.3, weight: 1.25 },
+  { name: '混沌靈根', mult: 4.2, weight: 0.05 },
+];
+const SPECIAL_BODIES = [
+  { name: '先天道體', mult: 2.2 }, { name: '荒古聖體', mult: 2.6 },
+  { name: '九陰之體', mult: 2.0 }, { name: '純陽之體', mult: 2.0 },
+  { name: '劍骨', mult: 1.9 }, { name: '藥靈之體', mult: 1.7 },
+  { name: '天生媚骨', mult: 1.5 }, { name: '厄難毒體', mult: 1.8 },
+];
+
+const TERRAINS = {
+  ocean:    { name: '無垠海域', color: '#12456b', deep: '#0a2e3f' },
+  lake:     { name: '靈湖',     color: '#2a7fa8' },
+  beach:    { name: '海濱',     color: '#d9c48f' },
+  plains:   { name: '平原',     color: '#7fae56' },
+  forest:   { name: '古木林',   color: '#3d7a44' },
+  bamboo:   { name: '竹海',     color: '#5da85f' },
+  desert:   { name: '荒漠',     color: '#d9a960' },
+  hill:     { name: '丘陵',     color: '#8f9a5b' },
+  mountain: { name: '峻嶺',     color: '#7d7d84' },
+  spiritMt: { name: '靈脈山',   color: '#4f8f7b' },
+  snow:     { name: '雪山',     color: '#e8f0f2' },
+  volcano:  { name: '火山',     color: '#8a4a3a' },
+};
+
+const RESOURCES = {
+  spiritMine: { name: '靈石礦脈', icon: '◆', color: '#7df9ff', desc: '蘊藏靈石，宗門必爭之地' },
+  herb:       { name: '靈草藥園', icon: '❀', color: '#a7f07a', desc: '靈草遍地，煉丹師的天堂' },
+  spring:     { name: '靈泉',     icon: '◎', color: '#6ee7ff', desc: '泉水含靈氣，洗髓伐毛' },
+  paradise:   { name: '洞天福地', icon: '✦', color: '#ffe98a', desc: '靈氣濃郁十倍，開宗立派之基' },
+  secret:     { name: '秘境入口', icon: '🌀', color: '#c77dff', desc: '古修秘境，機緣與殺機並存' },
+  beast:      { name: '妖獸巢穴', icon: '爪', color: '#ff8a5c', desc: '妖獸盤踞，內丹與材料之源' },
+  ruin:       { name: '古修遺跡', icon: '碑', color: '#d8c9a3', desc: '上古修士洞府遺跡，藏有傳承' },
+  treasure:   { name: '天材地寶', icon: '芝', color: '#ffb3d9', desc: '九葉靈芝、萬年參王之屬' },
+  flame:      { name: '異火',     icon: '炎', color: '#ff6b35', desc: '天地異火，煉丹師夢寐以求' },
+  swordTomb:  { name: '劍冢',     icon: '劍', color: '#cfd8dc', desc: '萬劍埋骨之地，劍修朝聖之所' },
+  dragonVein: { name: '龍脈',     icon: '龍', color: '#ffd60a', desc: '大地龍脈匯聚，氣運所鍾' },
+};
+
+const SURNAMES = '李王張劉陳楊黃周吳徐孫胡朱高林何郭馬羅梁宋鄭謝韓唐馮于董蕭程曹袁鄧許傅沈曾彭呂蘇盧蔣蔡賈丁魏薛葉閻余潘杜戴夏鍾汪田任姜范方石姚譚廖鄒熊金陸郝孔白崔康毛邱秦江史顧侯邵孟龍萬段雷錢湯尹黎易常武莫賀賴龔文'.split('');
+const GIVEN = ['青雲','長生','無極','子軒','若雪','天行','慕白','靈兒','玄機','清風','明月','劍心','紫霞','浩然','一塵','歸塵','問天','凌霄','扶搖','聽雨','望舒','懷瑾','景行','未央','長安','南柯','北冥','東籬','臨淵','觀海','聽濤','拾光','半夏','青黛','白芷','蒼朮','茯苓','當歸','遠志','重樓','雪見','景天','龍葵','紫萱','天河','菱紗','夢璃','紫英','屠蘇','晴雪','少恭','蘭生','襄鈴','紅玉','千觴','巽芳','白澤','青鸞','麒麟','鳳凰','玄武','朱雀','白虎','青龍','燭龍','應龍','貔貅','畢方','重明','九尾','塗山','青丘','杜若','蘼蕪','江離','秋蘭','木蘭','宿莽','申椒','菌桂','芙蓉','菡萏','芰荷','薜荔','女蘿','石蘭','杜衡','芳芷','幽蘭','空谷','孤峰','懸崖','深淵','幽谷','寒潭','碧落','黃泉','九霄','雲端','桃源','仙境','瑤池','蟠桃','玉膏','石髓','金液','玉液','瓊漿','甘露','醴泉','靈泉','弱水','冥河','忘川','三生','輪迴','因果','宿命','天命','氣運','功德','造化','天機','大道','天道','劍道','丹道','無為','無欲','無求','無爭','清虛','太虛','玄虛','靈虛','玉虛','碧虛','紫虛','青虛','白虛','金虛','銀虛','銅虛','鐵虛','錫虛'];
+const VILLAGE_PRE = ['青石','白雲','臨江','望海','落霞','聽松','歸雁','寒山','碧水','金沙','玉泉','桃源','杏花','梨花','梅嶺','竹溪','楓林','蘆葦','漁港','鹽田','茶山','藥谷','劍門','丹陽','雲夢','洞庭','瀟湘','滄浪','汨羅','湘江','漢水','淮河','濟水','渭河','涇河','洛水','伊水','澗水','瀍水','穀水','洛邑','周南','召南','邶風','鄘風','衛風','王風','鄭風','齊風','魏風','唐風','秦風','陳風','檜風','曹風','豳風','小雅','大雅','周頌','魯頌','商頌','離騷','九歌','天問','九章','遠遊','卜居','漁父','九辯','招魂','大招','惜誓','招隱'];
+const VILLAGE_SUF = ['鎮','村','城','港','集','坊','莊','寨','堡','原','澤','洲','灣','浦','津','渡','橋','驛','市','鄉','縣','郡','州','府'];
+const SECT_PRE = ['青雲','天劍','丹霞','萬獸','玄天','太虛','凌霄','紫霄','碧霄','玉虛','碧遊','八景','兜率','廣寒','瑤池','五莊','火雲','首陽','崑崙','終南','華山','嵩山','泰山','衡山','恆山','峨眉','青城','武當','少林','蜀山','瓊華','天墉','幽都','酆都','冥府','天庭','雷部','斗部','星宿','無量','無邊','無上','無極','無始','無生','無為','清虛','靈虛','玉清','上清','太清','三清','四御','五老','六司','七元','八極','九曜','十都','百花','千秋','萬古','億年','兆載','京華','垓下','秭歸','穰侯','溝渠','澗溪','瀍洛','伊洛','渭涇','漢淮','江河','湖海','山川','日月','星辰','風雲','雷電','雨雪','冰霜','霧露','煙霞','虹霓','霓虹','彩虹','長虹','飛虹','垂虹','斷虹','殘虹','晚虹','朝虹','暮虹'];
+const SECT_SUF = ['宗','門','派','教','谷','山','島','宮','殿','閣','樓','堂','院','寺','觀','庵','洞','府','莊','堡','城','寨','幫','會','盟'];
+const EVIL_SECTS = ['血煞教','合歡宗','萬毒門','幽冥教','天魔宗','屍傀宗','噬魂殿','血河派'];
+
+/* ============ 隨機數（種子化） ============ */
+function hashSeed(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+
+/* ============ 世界生成 ============ */
+function makeNoise(rng, gw, gh){
+  const g=[];for(let i=0;i<gw*gh;i++)g.push(rng());
+  return (x,y)=>{
+    const fx=x/W*(gw-1), fy=y/H*(gh-1);
+    const x0=Math.floor(fx), y0=Math.floor(fy), tx=fx-x0, ty=fy-y0;
+    const sx=tx*tx*(3-2*tx), sy=ty*ty*(3-2*ty);
+    const v=(xx,yy)=>g[Math.min(gh-1,yy)*gw+Math.min(gw-1,xx)];
+    return v(x0,y0)*(1-sx)*(1-sy)+v(x0+1,y0)*sx*(1-sy)+v(x0,y0+1)*(1-sx)*sy+v(x0+1,y0+1)*sx*sy;
+  };
+}
+function fbm(rng){const n1=makeNoise(rng,7,5),n2=makeNoise(rng,14,10),n3=makeNoise(rng,28,19);
+  return (x,y)=>n1(x,y)*0.55+n2(x,y)*0.3+n3(x,y)*0.15;}
+
+class World{
+  constructor(seed){
+    this.seed=String(seed);
+    this.rng=mulberry32(hashSeed(this.seed));
+    this.year=0; this.qi=1.0; this.qiTrend=0; this.merit=60;
+    this.tiles=[]; this.villages=[]; this.agents=[]; this.sects=[];
+    this.events=[]; this.nextId=1; this.nextSectId=1;
+    this.cumulative=REALMS.map(()=>0);   // 歷代累計登臨各境界人數
+    this.totalAwakened=0; this.totalDeaths=0;
+    this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
+    this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
+  }
+  rand(){return this.rng()}
+  ri(a,b){return a+Math.floor(this.rng()*(b-a+1))}
+  pick(arr){return arr[Math.floor(this.rng()*arr.length)]}
+  chance(p){return this.rng()<p}
+  log(text,kind){this.events.unshift({year:this.year,text,kind:kind||''});
+    if(this.events.length>300)this.events.length=300;}
+
+  generateLand(){
+    const elev=fbm(this.rng), moist=fbm(this.rng), temp=fbm(this.rng);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      const dx=(x-W/2)/(W/2), dy=(y-H/2)/(H/2);
+      const edge=Math.sqrt(dx*dx+dy*dy);
+      let e=elev(x,y)*1.25-edge*0.55+0.08;
+      const m=moist(x,y), t=temp(x,y)-Math.abs(dy)*0.35;
+      let type;
+      if(e<0.30)type='ocean';
+      else if(e<0.345)type=m>0.72?'lake':'beach';
+      else if(e>0.86)type=t<0.42?'snow':(this.chance(0.16)?'volcano':'mountain');
+      else if(e>0.74)type=this.chance(0.42)?'spiritMt':'mountain';
+      else if(e>0.63)type='hill';
+      else if(m<0.30&&t>0.55)type='desert';
+      else if(m>0.68)type=this.chance(0.4)?'bamboo':'forest';
+      else if(m>0.50)type='forest';
+      else type='plains';
+      this.tiles.push({x,y,type,elev:e,moist:m,resource:null,village:null,sectId:null,qiBoost:0});
+    }
+    // 河流：自高山向海刻一條水道（簡易）
+    for(let r=0;r<5;r++){
+      let starts=this.tiles.filter(t=>t.elev>0.78);
+      if(!starts.length)break;
+      let cur=this.pick(starts);
+      for(let step=0;step<90;step++){
+        if(cur.type==='ocean')break;
+        if(cur.elev<0.55&&cur.type!=='mountain'&&cur.type!=='spiritMt')cur.type='lake';
+        const nbs=this.neighbors(cur).sort((a,b)=>a.elev-b.elev);
+        const nxt=nbs[0];
+        if(!nxt||nxt.elev>=cur.elev&&this.chance(0.7))break;
+        cur=nxt;
+      }
+    }
+  }
+  tile(x,y){return (x<0||y<0||x>=W||y>=H)?null:this.tiles[y*W+x]}
+  neighbors(t){return [[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>this.tile(t.x+dx,t.y+dy)).filter(Boolean)}
+  landTiles(){if(!this._land)this._land=this.tiles.filter(t=>t.type!=='ocean');return this._land}
+
+  placeResources(){
+    const place=(key,count,predicate)=>{
+      let pool=this.tiles.filter(t=>!t.resource&&predicate(t));
+      for(let i=0;i<count&&pool.length;i++){
+        const idx=Math.floor(this.rng()*pool.length);
+        pool[idx].resource=key; pool.splice(idx,1);
+      }
+    };
+    const land=t=>t.type!=='ocean'&&t.type!=='lake';
+    place('spiritMine',26,t=>['mountain','spiritMt','hill'].includes(t.type));
+    place('herb',24,t=>['forest','bamboo','plains'].includes(t.type));
+    place('spring',14,t=>land(t)&&t.moist>0.55);
+    place('paradise',7,t=>['spiritMt','forest','bamboo'].includes(t.type));
+    place('secret',9,land);
+    place('beast',20,t=>['forest','mountain','desert','bamboo'].includes(t.type));
+    place('ruin',12,land);
+    place('treasure',8,t=>land(t)&&t.moist>0.45);
+    place('flame',4,t=>t.type==='volcano'||t.type==='desert');
+    place('swordTomb',4,t=>['mountain','hill','desert'].includes(t.type));
+    place('dragonVein',3,t=>t.type==='spiritMt');
+  }
+  resourceCounts(){const c={};for(const t of this.tiles)if(t.resource)c[t.resource]=(c[t.resource]||0)+1;return c}
+
+  placeVillages(){
+    const pool=this.tiles.filter(t=>['plains','forest','beach','hill','bamboo'].includes(t.type)&&!t.resource);
+    const usedNames=new Set();
+    for(let i=0;i<30&&pool.length;i++){
+      let best=null,bestScore=-1;
+      for(let k=0;k<24;k++){
+        const t=this.pick(pool);
+        const dMin=this.villages.reduce((m,v)=>Math.min(m,Math.hypot(v.x-t.x,v.y-t.y)),999);
+        const score=dMin+this.rng()*6+(t.type==='plains'?3:0);
+        if(score>bestScore){bestScore=score;best=t}
+      }
+      if(!best)break;
+      let name;do{name=this.pick(VILLAGE_PRE)+this.pick(VILLAGE_SUF)}while(usedNames.has(name));
+      usedNames.add(name);
+      const pop=this.ri(600,9000);
+      const v={id:this.nextId++,name,x:best.x,y:best.y,pop,capacity:pop*this.ri(3,7)};
+      best.village=v; this.villages.push(v);
+    }
+  }
+  newName(){return this.pick(SURNAMES)+this.pick(GIVEN)}
+  seedPeople(){
+    for(const v of this.villages){
+      const n=Math.max(6,Math.round(v.pop/450));
+      for(let i=0;i<n;i++)this.agents.push(this.makeMortal(v,this.ri(1,62)));
+    }
+    // 開局已有少數散修
+    for(let i=0;i<14;i++){
+      const a=this.pick(this.agents.filter(p=>p.age>16&&p.age<50));
+      if(a)this.awaken(a,true);
+    }
+  }
+  makeMortal(village,age){
+    return {id:this.nextId++,name:this.newName(),age:age||0,realm:0,progress:0,
+      root:null,body:null,luck:0.5+this.rng()*1.3,sectId:null,
+      x:village.x,y:village.y,villageId:village.id,alive:true,peak:0};
+  }
+  rollRoot(){
+    const total=ROOT_GRADES.reduce((s,g)=>s+g.weight,0);
+    let r=this.rng()*total,grade=ROOT_GRADES[0];
+    for(const g of ROOT_GRADES){r-=g.weight;if(r<=0){grade=g;break}}
+    const element=grade.name==='變異靈根'?this.pick(MUTANT_ELEMENTS)
+      :grade.name==='混沌靈根'?'混沌':this.pick(ROOT_ELEMENTS);
+    return {grade:grade.name,element,mult:grade.mult,
+      label:(grade.name==='雜靈根'||grade.name==='三靈根'||grade.name==='雙靈根')
+        ?element+'系'+grade.name:element+grade.name.replace('靈根','')+'靈根'};
+  }
+  awaken(a,silent){
+    a.realm=1;a.progress=0;a.root=this.rollRoot();a.peak=1;
+    if(this.chance(0.012))a.body=this.pick(SPECIAL_BODIES);
+    this.cumulative[1]++;this.totalAwakened++;
+    const notable=a.root.mult>=1.8||a.body;
+    if(!silent&&(notable||this.chance(0.12))){
+      this.log(`${a.name}（${a.age}歲）覺醒${a.root.label}${a.body?'，身具'+a.body.name:''}，踏入煉氣期。`,
+        notable?'good':'');
+    }
+    return a;
+  }
+
+  /* ============ 每年推進 ============ */
+  sectById(id){return this.sects.find(s=>s.id===id)}
+  livingCultivators(){return this.agents.filter(a=>a.alive&&a.realm>=1)}
+  population(){return this.villages.reduce((s,v)=>s+v.pop,0)}
+
+  tick(){
+    this.year++;
+    // 靈氣潮汐
+    this.qiTrend+=(this.rng()-0.5)*0.012;
+    this.qiTrend*=0.985;
+    this.qi=Math.max(0.45,Math.min(2.1,this.qi+this.qiTrend+(1.0-this.qi)*0.004+Math.sin(this.year/180)*0.0016));
+    this.merit=Math.min(200,this.merit+2);
+
+    // 村莊人口（聚合層）
+    for(const v of this.villages){
+      const growth=v.pop*0.011*(1-v.pop/v.capacity)*(0.7+this.qi*0.3);
+      v.pop=Math.max(80,Math.round(v.pop+growth+(this.rng()-0.5)*v.pop*0.01));
+    }
+    // 出生（具名個體，總量受控）
+    const named=this.agents.filter(a=>a.alive).length;
+    if(named<620){
+      const births=Math.min(14,Math.round(this.population()/9000)+this.ri(0,5));
+      for(let i=0;i<births;i++)this.agents.push(this.makeMortal(this.pick(this.villages),0));
+    }
+
+    for(const a of this.agents){
+      if(!a.alive)continue;
+      a.age++;
+      if(a.realm===0)this.mortalYear(a);else this.cultivatorYear(a);
+    }
+    this.agents=this.agents.filter(a=>a.alive||a.realm>=4); // 高階修士留名青史
+    this.sectYear();
+    this.worldEvents();
+  }
+
+  mortalYear(a){
+    if(a.age>58&&this.chance((a.age-58)/38))return this.kill(a,'壽終正寢');
+    if(a.age>=5&&a.age<=42){
+      const nearSpirit=this.tile(a.x,a.y)&&['spiritMt','bamboo','forest'].includes(this.tile(a.x,a.y).type);
+      let p=0.0038*this.qi*a.luck*(nearSpirit?1.7:1);
+      if(a.age>26)p*=0.35;
+      if(this.chance(p))this.awaken(a);
+    }
+    if(this.chance(0.03)){const v=this.pick(this.villages);a.x=v.x;a.y=v.y;a.villageId=v.id;}
+  }
+
+  cultivationRate(a){
+    let r=(a.root?a.root.mult:1)*(a.body?a.body.mult:1)*a.luck*this.qi;
+    if(a.sectId)r*=1.55;
+    const t=this.tile(a.x,a.y);
+    if(t){
+      if(t.type==='spiritMt')r*=1.45;
+      if(t.resource==='paradise')r*=1.8;
+      if(t.resource==='dragonVein')r*=2.0;
+      if(t.resource==='spring'||t.resource==='herb')r*=1.25;
+      if(t.qiBoost>0)r*=1+t.qiBoost;
+    }
+    return r*0.30; // 整體節奏校準：多重加成疊加後仍需漫長歲月
+  }
+
+  cultivatorYear(a){
+    const realm=REALMS[a.realm];
+    // 壽元
+    if(a.age>realm.life*0.92&&this.chance(0.10+(a.age/realm.life-0.92)*2)){
+      return this.kill(a,'壽元耗盡，坐化而去',a.realm>=4);
+    }
+    // 走火入魔 / 心魔
+    if(this.chance(0.0016)){
+      if(this.chance(0.35))return this.kill(a,'走火入魔，爆體而亡',a.realm>=3);
+      a.progress=Math.max(0,a.progress-0.4);
+      if(a.realm>=4)this.log(`${a.name} 心魔入侵，閉關三年方才壓制。`,'bad');
+    }
+    // 奪舍（高階老怪對低階下手，罕見）
+    if(a.realm<=2&&this.chance(0.00035)){
+      return this.kill(a,'遭老怪奪舍，神魂俱滅',true);
+    }
+    // 遷移：尋靈地 / 入宗門
+    if(this.chance(0.05))this.wander(a);
+    if(!a.sectId&&this.sects.length&&this.chance(0.06))this.joinSect(a);
+
+    if(a.realm>=REALMS.length-1)return; // 混元聖人，與天同壽
+    a.progress+=this.cultivationRate(a)/REALMS[a.realm].years;
+    if(a.progress>=1)this.attemptBreakthrough(a);
+  }
+
+  wander(a){
+    // 傾向移往靈氣濃郁/有資源之地
+    let best=this.tile(a.x,a.y),bestScore=this.tileScore(best);
+    for(let i=0;i<8;i++){
+      const t=this.pick(this.landTiles());
+      const s=this.tileScore(t)+this.rng()*0.6;
+      if(s>bestScore){bestScore=s;best=t}
+    }
+    if(best){a.x=best.x;a.y=best.y}
+  }
+  tileScore(t){
+    if(!t)return -9;
+    let s=t.type==='spiritMt'?1.2:t.type==='forest'||t.type==='bamboo'?0.5:0.1;
+    if(t.resource)s+=['paradise','dragonVein'].includes(t.resource)?1.6:0.7;
+    return s;
+  }
+
+  attemptBreakthrough(a){
+    const from=a.realm,to=a.realm+1;
+    let p=REALMS[from].rate*(0.72+a.luck*0.28)*(a.root?Math.min(1.35,0.65+a.root.mult*0.28):1);
+    if(a.sectId)p*=1.12;
+    if(a.body)p*=1.15;
+    p=Math.min(0.97,p);
+    a.progress=0;
+    if(this.chance(p)){
+      // 天劫
+      if(to>=TRIBULATION_FROM){
+        const tribDeath=Math.max(0.02,0.30-to*0.018-(a.luck-1)*0.08);
+        if(this.chance(tribDeath)){
+          return this.kill(a,`渡${REALMS[to].name}天劫失敗，形神俱滅`,true);
+        }
+      }
+      a.realm=to;a.peak=Math.max(a.peak,to);
+      this.cumulative[to]++;
+      this.merit=Math.min(200,this.merit+to*1.5);
+      if(to>=3){
+        const omen=to>=10?'天地異象，紫氣東來三萬里！':to>=7?'天降甘霖，地湧金蓮。':to>=5?'風雲變色，靈氣成漩。':'';
+        this.log(`${a.name} 突破至【${REALMS[to].name}】！${omen}`,to>=5?'major':'good');
+      }else if(this.chance(0.25)){
+        this.log(`${a.name} 築基成功，壽元大增。`,'good');
+      }
+      // 開宗立派
+      if(to>=3&&!a.sectId&&this.sects.length<48&&this.chance(0.38))this.foundSect(a);
+      if(a.sectId){const s=this.sectById(a.sectId);if(s&&a.realm>s.peakRealm)s.peakRealm=a.realm;}
+    }else{
+      a.progress=0.25;
+      if(this.chance(0.06))return this.kill(a,`衝擊${REALMS[to].name}失敗，反噬而亡`,a.realm>=4);
+      if(a.realm>=5)this.log(`${a.name} 衝擊${REALMS[to].name}失敗，元氣大傷。`,'bad');
+    }
+  }
+
+  kill(a,cause,notable){
+    a.alive=false;this.totalDeaths++;
+    if(a.sectId){const s=this.sectById(a.sectId);if(s)s.members=Math.max(0,s.members-1)}
+    if(notable||a.realm>=5){
+      this.log(`${a.name}（${REALMS[a.realm].name}，享年${a.age}歲）${cause}。`,'bad');
+    }
+  }
+
+  foundSect(founder){
+    const evil=this.chance(0.22);
+    const name=evil?this.pick(EVIL_SECTS):this.pick(SECT_PRE)+this.pick(SECT_SUF);
+    if(this.sects.some(s=>s.name===name))return;
+    const home=this.tile(founder.x,founder.y);
+    const sect={id:this.nextSectId++,name,evil,founder:founder.name,founded:this.year,
+      x:founder.x,y:founder.y,members:1,peakRealm:founder.realm,prestige:founder.realm*10};
+    this.sects.push(sect);
+    founder.sectId=sect.id;
+    if(home)home.sectId=sect.id;
+    this.log(`${founder.name} 於${home?TERRAINS[home.type].name:'荒野'}開宗立派，創立【${name}】${evil?'（魔道）':''}！`,'major');
+  }
+  joinSect(a){
+    const candidates=this.sects.filter(s=>s.members<400);
+    if(!candidates.length)return;
+    const s=this.pick(candidates);
+    a.sectId=s.id;s.members++;a.x=s.x;a.y=s.y;
+  }
+
+  sectYear(){
+    for(const s of this.sects){
+      const members=this.agents.filter(a=>a.alive&&a.sectId===s.id);
+      s.members=members.length;
+      s.prestige=members.reduce((sum,a)=>sum+a.realm*a.realm,0);
+      s.peakRealm=members.reduce((m,a)=>Math.max(m,a.realm),0);
+    }
+    this.sects=this.sects.filter(s=>{
+      if(s.members===0){this.log(`【${s.name}】傳承斷絕，消散於歲月長河。`,'bad');return false}
+      return true;
+    });
+    // 正魔大戰 / 宗門戰爭
+    if(this.sects.length>=2&&this.chance(0.035)){
+      const a=this.pick(this.sects);let b=this.pick(this.sects);
+      if(a!==b){
+        const righteousVsEvil=a.evil!==b.evil;
+        this.log(righteousVsEvil
+          ?`正魔大戰爆發！【${a.name}】與【${b.name}】血戰於${this.pick(this.villages).name}外。`
+          :`【${a.name}】與【${b.name}】為爭奪靈石礦脈開戰。`,'major');
+        for(const s of [a,b]){
+          for(const m of this.agents.filter(p=>p.alive&&p.sectId===s.id)){
+            if(this.chance(0.10))this.kill(m,'隕落於宗門大戰',m.realm>=4);
+          }
+        }
+      }
+    }
+  }
+
+  worldEvents(){
+    const r=this.rng();
+    if(r<0.030){ // 秘境開啟
+      const spots=this.tiles.filter(t=>t.resource==='secret');
+      if(spots.length){
+        const t=this.pick(spots);
+        this.log(`秘境開啟！${TERRAINS[t.type].name}上空出現空間裂縫，各路修士蜂擁而至。`,'major');
+        this.secretRealmRewards(6);
+      }
+    }else if(r<0.048){ // 獸潮
+      const v=this.pick(this.villages);
+      const loss=Math.round(v.pop*this.ri(3,14)/100);
+      v.pop=Math.max(60,v.pop-loss);
+      this.log(`獸潮來襲！${v.name}遭妖獸圍攻，凡人死傷 ${loss.toLocaleString()} 人。`,'bad');
+      for(const a of this.agents.filter(p=>p.alive&&p.realm<=1&&p.villageId===v.id)){
+        if(this.chance(0.08))this.kill(a,'死於獸潮',a.realm>=1);
+      }
+    }else if(r<0.066){ // 坊市拍賣
+      this.log(`${this.pick(this.villages).name}坊市舉辦拍賣會，壓軸之物為${this.pick(['築基丹','結金丹','元嬰丹','千年靈藥','極品靈器','古寶殘片','異火子火','天階功法殘卷'])}。`,'good');
+      this.secretRealmRewards(2);
+    }else if(r<0.078){ // 靈氣潮汐異動
+      const up=this.chance(0.55);
+      this.qi=Math.max(0.45,Math.min(2.1,this.qi+(up?0.22:-0.18)));
+      this.log(up?'靈氣潮汐上漲，天地靈氣愈發濃郁，覺醒靈根者大增。':'靈氣退潮，修真界進入寒冬，突破愈發艱難。',up?'good':'bad');
+    }else if(r<0.086){ // 天材地寶出世
+      this.log(`${this.pick(['九葉靈芝','萬年參王','菩提子','悟道茶樹','蟠桃','人參果','玄天仙藤'])}出世，異香飄百里，引來群修爭奪！`,'major');
+      this.secretRealmRewards(3);
+    }
+  }
+  secretRealmRewards(n){
+    const pool=this.livingCultivators();
+    for(let i=0;i<n&&pool.length;i++){
+      const a=this.pick(pool);
+      if(this.chance(0.16)){this.kill(a,'隕落於秘境爭奪',a.realm>=3);continue}
+      a.progress+=0.35+this.rng()*0.5;
+      a.luck=Math.min(2.4,a.luck+0.06);
+      if(this.chance(0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 直接觸發突破判定
+    }
+  }
+
+  /* ============ 天道干預 ============ */
+  intervene(action){
+    const costs={rain:30,secret:50,chance:40,revival:80,tribulation:60};
+    const cost=costs[action];
+    if(cost===undefined||this.merit<cost)return false;
+    this.merit-=cost;
+    if(action==='rain'){
+      this.qi=Math.min(2.1,this.qi+0.3);
+      let n=0;
+      for(const a of this.agents)if(a.alive&&a.realm===0&&a.age>=5&&a.age<=35&&this.chance(0.10)){this.awaken(a);n++}
+      this.log(`天道降下靈雨，甘霖遍灑大陸，${n} 名凡人當場覺醒靈根！`,'major');
+    }else if(action==='secret'){
+      this.log('天道開啟上古秘境，霞光萬道，機緣現世！','major');
+      this.secretRealmRewards(12);
+    }else if(action==='chance'){
+      const pool=this.agents.filter(a=>a.alive&&a.realm<=1&&a.age>=8);
+      if(pool.length){
+        const a=this.pick(pool);
+        if(a.realm===0)this.awaken(a,true);
+        a.root={grade:'天靈根',element:'混沌',mult:3.4,label:'混沌天靈根'};
+        if(!a.body)a.body=this.pick(SPECIAL_BODIES);
+        a.luck=2.3;a.progress=0.9;
+        this.log(`天道賜下機緣！${a.name} 獲上古傳承，靈根蛻變為混沌天靈根，身具${a.body.name}！`,'major');
+      }
+    }else if(action==='revival'){
+      this.qi=Math.min(2.1,this.qi+0.55);this.qiTrend+=0.01;
+      for(const t of this.tiles)if(t.type==='spiritMt')t.qiBoost=Math.min(1,(t.qiBoost||0)+0.4);
+      this.log('靈氣復甦！大陸靈脈齊鳴，修真黃金大世降臨！','major');
+    }else if(action==='tribulation'){
+      const pool=this.livingCultivators().sort((a,b)=>b.realm-a.realm||b.age-a.age);
+      if(pool.length){
+        const a=pool[0];
+        this.log(`天道降下九重雷劫，劈向當世最強者 ${a.name}（${REALMS[a.realm].name}）！`,'major');
+        if(this.chance(0.45))this.kill(a,'隕落於天道雷劫',true);
+        else{a.progress+=0.6;a.luck=Math.min(2.6,a.luck+0.2);
+          this.log(`${a.name} 硬扛雷劫不死，肉身與道心皆受淬煉！`,'good');}
+      }
+    }
+    return true;
+  }
+
+  realmCounts(){
+    const cur=REALMS.map(()=>0);
+    for(const a of this.agents)if(a.alive)cur[a.realm]++;
+    return cur;
+  }
+  leaderboard(n){
+    return this.livingCultivators()
+      .sort((a,b)=>b.realm-a.realm||b.progress-a.progress||b.age-a.age).slice(0,n||10);
+  }
+}
+
+/* ============ Node 測試匯出 ============ */
+if(typeof module!=='undefined'&&module.exports){
+  module.exports={World,REALMS,TERRAINS,RESOURCES,W,H};
+}
+
+/* ============ 瀏覽器 UI ============ */
+if(typeof document!=='undefined'){
+  const $=id=>document.getElementById(id);
+  const canvas=$('map'),ctx=canvas.getContext('2d');
+  let world=new World(new Date().toISOString().slice(0,10));
+  let speed=1,paused=false,timer=null;
+
+  $('seed-input').value=world.seed;
+
+  function shade(hex,amt){
+    const n=parseInt(hex.slice(1),16);
+    let r=(n>>16)+amt,g=((n>>8)&255)+amt,b=(n&255)+amt;
+    r=Math.max(0,Math.min(255,r));g=Math.max(0,Math.min(255,g));b=Math.max(0,Math.min(255,b));
+    return `rgb(${r},${g},${b})`;
+  }
+  // 預先產生每格的像素噪點，讓點陣風更豐富
+  let speckle=[];
+  function buildSpeckle(){
+    const rng=mulberry32(hashSeed(world.seed+'-px'));
+    speckle=world.tiles.map(()=>Array.from({length:6},()=>({x:Math.floor(rng()*7),y:Math.floor(rng()*7),d:rng()<0.5?-14:14})));
+  }
+  buildSpeckle();
+
+  function draw(){
+    for(const t of world.tiles){
+      const base=TERRAINS[t.type];
+      ctx.fillStyle=t.type==='ocean'&&t.elev<0.20?base.deep:base.color;
+      ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);
+      for(const s of speckle[t.y*W+t.x]){
+        ctx.fillStyle=shade(base.color,s.d);
+        ctx.fillRect(t.x*TILE+s.x,t.y*TILE+s.y,1,1);
+      }
+      if(t.type==='mountain'||t.type==='spiritMt'||t.type==='snow'||t.type==='volcano'){
+        ctx.fillStyle=t.type==='snow'?'#ffffff':t.type==='volcano'?'#ff6b35':t.type==='spiritMt'?'#b8ffe9':'#c9c9d1';
+        ctx.fillRect(t.x*TILE+3,t.y*TILE+1,2,2);
+        ctx.fillRect(t.x*TILE+2,t.y*TILE+3,4,2);
+      }
+      if(t.type==='forest'||t.type==='bamboo'){
+        ctx.fillStyle=t.type==='forest'?'#26532e':'#3f7d43';
+        ctx.fillRect(t.x*TILE+1,t.y*TILE+2,2,3);ctx.fillRect(t.x*TILE+5,t.y*TILE+4,2,3);
+      }
+      if(t.resource){
+        const r=RESOURCES[t.resource];
+        ctx.fillStyle=r.color;
+        ctx.font='bold 7px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.shadowColor=r.color;ctx.shadowBlur=4;
+        ctx.fillText(r.icon,t.x*TILE+4,t.y*TILE+4.5);
+        ctx.shadowBlur=0;
+      }
+    }
+    // 村莊（像素小屋）
+    for(const v of world.villages){
+      const x=v.x*TILE,y=v.y*TILE;
+      ctx.fillStyle='#5b3a22';ctx.fillRect(x+1,y+4,6,4);
+      ctx.fillStyle='#a33b2e';ctx.fillRect(x,y+2,8,2);ctx.fillRect(x+2,y+1,4,1);
+      ctx.fillStyle='#ffd98a';ctx.fillRect(x+3,y+5,2,2);
+    }
+    // 宗門駐地
+    for(const s of world.sects){
+      const x=s.x*TILE,y=s.y*TILE;
+      ctx.strokeStyle=s.evil?'#ff5a4e':'#d4af37';ctx.lineWidth=1;
+      ctx.strokeRect(x+0.5,y+0.5,7,7);
+    }
+    // 修士光點
+    for(const a of world.agents){
+      if(!a.alive||a.realm<1)continue;
+      const jx=((a.id*37)%5)-2,jy=((a.id*53)%5)-2;
+      const x=a.x*TILE+4+jx*0.7,y=a.y*TILE+4+jy*0.7;
+      const size=a.realm>=10?3:a.realm>=6?2.4:a.realm>=3?1.8:1.2;
+      ctx.fillStyle=REALMS[a.realm].color;
+      ctx.shadowColor=REALMS[a.realm].color;
+      ctx.shadowBlur=a.realm>=6?9:a.realm>=3?5:2;
+      ctx.beginPath();ctx.arc(x,y,size,0,Math.PI*2);ctx.fill();
+      ctx.shadowBlur=0;
+    }
+  }
+
+  function fmt(n){return n.toLocaleString('zh-TW')}
+  function renderPanels(){
+    $('stat-year').textContent='第 '+fmt(world.year)+' 年';
+    $('stat-pop').textContent=fmt(world.population());
+    $('stat-cult').textContent=fmt(world.livingCultivators().length);
+    $('stat-qi').textContent=world.qi.toFixed(2)+'×'+(world.qi>1.35?' 濃郁':world.qi<0.7?' 稀薄':'');
+    $('stat-merit').textContent=Math.floor(world.merit);
+
+    const cur=world.realmCounts();
+    const maxLog=Math.log10(Math.max(10,...world.cumulative));
+    $('realm-chart').innerHTML=REALMS.slice(1).map((r,i)=>{
+      const idx=i+1;
+      const pct=world.cumulative[idx]?Math.max(2,Math.log10(world.cumulative[idx]+1)/maxLog*100):0;
+      return `<div class="realm-row${idx>=10?' top':''}">
+        <span class="realm-name" style="color:${r.color}">${r.name}</span>
+        <span class="realm-bar-bg"><span class="realm-bar" style="display:block;width:${pct}%;background:${r.color}"></span></span>
+        <span class="realm-counts">現存 <b>${cur[idx]}</b> · 累計 <b>${fmt(world.cumulative[idx])}</b></span>
+      </div>`;
+    }).join('');
+
+    const top=world.leaderboard(10);
+    $('leaderboard').innerHTML=top.length?top.map(a=>{
+      const sect=a.sectId?world.sectById(a.sectId):null;
+      return `<li><b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+        <span class="meta">${a.age}歲 · ${a.root?a.root.label:''}${a.body?' · '+a.body.name:''}${sect?' · '+sect.name:' · 散修'}</span></li>`;
+    }).join(''):'<li class="meta">尚無修士，等待靈根覺醒…</li>';
+
+    const sects=[...world.sects].sort((a,b)=>b.prestige-a.prestige).slice(0,12);
+    $('sect-list').innerHTML=sects.length?sects.map(s=>
+      `<li><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>
+       <span class="meta">弟子${s.members} · 最高${REALMS[s.peakRealm].name} · 創於${s.founded}年</span></li>`
+    ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
+
+    $('event-log').innerHTML=world.events.slice(0,80).map(e=>
+      `<li class="${e.kind}"><span class="yr">第${e.year}年</span>${e.text}</li>`).join('');
+
+    document.querySelectorAll('.intervention').forEach(btn=>{
+      const costs={rain:30,secret:50,chance:40,revival:80,tribulation:60};
+      btn.disabled=world.merit<costs[btn.dataset.action];
+    });
+  }
+
+  function renderLegend(){
+    const counts=world.resourceCounts();
+    const terrainHtml=Object.values(TERRAINS).map(t=>
+      `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
+    const resHtml=Object.entries(RESOURCES).map(([k,r])=>
+      `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml;
+  }
+
+  function refresh(){draw();renderPanels()}
+  function step(n){for(let i=0;i<n;i++)world.tick();refresh()}
+  function schedule(){
+    clearInterval(timer);
+    if(paused)return;
+    timer=setInterval(()=>step(speed===20?4:1),speed===1?650:speed===5?180:60);
+  }
+
+  $('btn-pause').onclick=()=>{
+    paused=!paused;
+    $('btn-pause').textContent=paused?'▶ 繼續':'⏸ 暫停';
+    schedule();
+  };
+  document.querySelectorAll('.speed-btn').forEach(btn=>{
+    btn.onclick=()=>{
+      speed=Number(btn.dataset.speed);paused=false;
+      $('btn-pause').textContent='⏸ 暫停';
+      document.querySelectorAll('.speed-btn').forEach(b=>b.classList.toggle('active',b===btn));
+      schedule();
+    };
+  });
+  document.querySelector('.speed-btn[data-speed="1"]').classList.add('active');
+  $('btn-step').onclick=()=>step(1);
+
+  function regen(seed){
+    world=new World(seed);
+    $('seed-input').value=world.seed;
+    buildSpeckle();renderLegend();refresh();
+  }
+  $('btn-regen').onclick=()=>regen($('seed-input').value.trim()||'天道');
+  $('btn-random-seed').onclick=()=>regen(Math.random().toString(36).slice(2,9));
+
+  document.querySelectorAll('.intervention').forEach(btn=>{
+    btn.onclick=()=>{if(world.intervene(btn.dataset.action))refresh()};
+  });
+
+  // 地圖懸停資訊
+  const tooltip=$('tile-tooltip');
+  canvas.addEventListener('mousemove',ev=>{
+    const rect=canvas.getBoundingClientRect();
+    const x=Math.floor((ev.clientX-rect.left)/rect.width*W);
+    const y=Math.floor((ev.clientY-rect.top)/rect.height*H);
+    const t=world.tile(x,y);
+    if(!t){tooltip.hidden=true;return}
+    let html=`<b>${TERRAINS[t.type].name}</b>`;
+    if(t.resource)html+=`<br><span style="color:${RESOURCES[t.resource].color}">${RESOURCES[t.resource].icon} ${RESOURCES[t.resource].name}</span><br>${RESOURCES[t.resource].desc}`;
+    if(t.village)html+=`<br>🏠 ${t.village.name}（人口 ${fmt(t.village.pop)}）`;
+    if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br>☯ ${s.name} 駐地（弟子 ${s.members}）`;}
+    const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
+      .sort((a,b)=>b.realm-a.realm).slice(0,4);
+    for(const a of here)html+=`<br>· ${a.name}（${REALMS[a.realm].name}，${a.age}歲）`;
+    tooltip.innerHTML=html;tooltip.hidden=false;
+    const wrap=canvas.parentElement.getBoundingClientRect();
+    tooltip.style.left=Math.min(wrap.width-270,ev.clientX-wrap.left+14)+'px';
+    tooltip.style.top=(ev.clientY-wrap.top+14)+'px';
+  });
+  canvas.addEventListener('mouseleave',()=>tooltip.hidden=true);
+
+  renderLegend();refresh();schedule();
+}

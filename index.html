@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>修真大陸模擬器 — 天道視角</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="title-block">
+    <h1>修真大陸模擬器</h1>
+    <p class="subtitle">天道視角 · 觀凡人覺醒靈根，看修士登臨混元</p>
+  </div>
+  <div class="world-stats">
+    <div class="stat"><span class="stat-label">世界紀年</span><span class="stat-value" id="stat-year">元年</span></div>
+    <div class="stat"><span class="stat-label">凡人人口</span><span class="stat-value" id="stat-pop">0</span></div>
+    <div class="stat"><span class="stat-label">修士總數</span><span class="stat-value" id="stat-cult">0</span></div>
+    <div class="stat"><span class="stat-label">天地靈氣</span><span class="stat-value" id="stat-qi">—</span></div>
+    <div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div>
+  </div>
+</header>
+
+<main>
+  <section class="map-panel panel">
+    <div class="controls">
+      <div class="control-group">
+        <button id="btn-pause" class="btn primary">⏸ 暫停</button>
+        <button class="btn speed-btn" data-speed="1">1×</button>
+        <button class="btn speed-btn" data-speed="5">5×</button>
+        <button class="btn speed-btn" data-speed="20">20×</button>
+        <button id="btn-step" class="btn">▶ 推進一年</button>
+      </div>
+      <div class="control-group seed-group">
+        <label>世界種子 <input id="seed-input" type="text" size="10"></label>
+        <button id="btn-regen" class="btn">🌍 重塑天地</button>
+        <button id="btn-random-seed" class="btn">🎲 隨機</button>
+      </div>
+    </div>
+    <div class="canvas-wrap">
+      <canvas id="map" width="768" height="512"></canvas>
+      <div id="tile-tooltip" class="tooltip" hidden></div>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="interventions">
+      <h3>天道干預 <small>（消耗功德，功德隨歲月與修士晉升回復）</small></h3>
+      <div class="intervention-btns">
+        <button class="btn intervention" data-action="rain">🌧 降下靈雨 <span class="cost">30</span></button>
+        <button class="btn intervention" data-action="secret">🌀 開啟秘境 <span class="cost">50</span></button>
+        <button class="btn intervention" data-action="chance">✨ 賜下機緣 <span class="cost">40</span></button>
+        <button class="btn intervention" data-action="revival">🌿 靈氣復甦 <span class="cost">80</span></button>
+        <button class="btn intervention danger" data-action="tribulation">⚡ 降下天劫 <span class="cost">60</span></button>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="panel">
+      <h2>境界天梯 <small>現存 / 歷代累計登臨</small></h2>
+      <div id="realm-chart"></div>
+    </section>
+    <section class="panel">
+      <h2>天下強者榜</h2>
+      <ol id="leaderboard" class="leaderboard"></ol>
+    </section>
+    <section class="panel">
+      <h2>宗門勢力</h2>
+      <ul id="sect-list" class="sect-list"></ul>
+    </section>
+    <section class="panel log-panel">
+      <h2>天地大事記</h2>
+      <ul id="event-log" class="event-log"></ul>
+    </section>
+  </aside>
+</main>
+
+<footer>
+  <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
+  <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
+</footer>
+<script src="game.js"></script>
+</body>
+</html>
