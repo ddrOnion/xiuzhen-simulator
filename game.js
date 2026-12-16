@@ -361,6 +361,7 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.ascensionYear(); // 飛升上界：渡劫期以上強者飛升，上界仙人降下仙緣/傳訊
     this.dynastyYear();
     this.worldEvents();
+    this.cleanupRelations(); // tick 結束再裁決一次：本年後段系統新建的關係也不得同盟+仇敵並存
   }
 
   /* 聚合弟子池：凡人測靈根→煉氣大軍，逐級淘汰形成金字塔 */
@@ -746,7 +747,33 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   (g.holderSectId===aId&&g.targetSectId===bId)||(g.holderSectId===bId&&g.targetSectId===aId)));
   return before-this.grudges.length;
   }
-  cleanupRelations(){ // 清除自指/重複/已滅宗門殘留/超上限，並裁決同盟+仇恨衝突（存檔載入與每年呼叫，成本低）
+  cleanupRelations(){ // 清除自指/重複/已滅宗門殘留/超上限，並裁決同盟+仇恨衝突（存檔載入、每年、tick 結束、存檔前呼叫）
+  // 舊存檔正規化：id 可能是字串、欄位可能是 aId/bId、或只剩宗門名稱（holderName/targetName）。
+  // 若不正規化，嚴格 === 比對會讓衝突裁決與 enemiesOf 同時失效，UI 便同盟+仇敵並列。
+  const byName=new Map(this.sects.map(x=>[x.name,x.id]));
+  const resolveSectId=v=>{
+    if(v==null)return null;
+    if(typeof v==='number')return v;
+    if(typeof v==='string'&&/^\d+$/.test(v))return Number(v);
+    if(typeof v==='string'&&byName.has(v))return byName.get(v);
+    if(typeof v==='object')return resolveSectId(v.sectId??v.id??v.name);
+    return null;};
+  for(const al of (this.alliances||[])){
+    if(!al||typeof al!=='object')continue;
+    al.a=resolveSectId(al.a??al.aId??al.fromSectId??al.from??al.aName);
+    al.b=resolveSectId(al.b??al.bId??al.toSectId??al.to??al.bName);
+    al.strength=Number(al.strength)||50;}
+  for(const g of (this.grudges||[])){
+    if(!g||typeof g!=='object')continue;
+    g.intensity=Number(g.intensity);
+    g.holderSectId=resolveSectId(g.holderSectId??g.holderIdSect??g.fromSectId)
+      ??(g.holderName&&byName.has(g.holderName)?byName.get(g.holderName):null);
+    g.targetSectId=resolveSectId(g.targetSectId??g.targetIdSect??g.toSectId)
+      ??(g.targetName&&byName.has(g.targetName)?byName.get(g.targetName):null);
+    if(g.holderSectId)g.holderName=this.sectName(g.holderSectId);
+    if(g.targetSectId)g.targetName=this.sectName(g.targetSectId);
+    if(g.holderSectId&&g.targetSectId)
+      g.key='s'+g.holderSectId+'>s'+g.targetSectId;}
   const alive=new Set(this.sects.map(x=>x.id));
   const seen=new Set();
   this.alliances=(this.alliances||[]).filter(al=>{
@@ -828,13 +855,14 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   .map(al=>this.sectById(al.a===sectId?al.b:al.a)).filter(Boolean);
   }
   enemiesOf(sectId){
+  const allyIds=new Set(this.alliesOf(sectId).map(x=>x.id)); // UI 保證：盟友永不列入仇敵
   const ids=new Set();
   for(const g of this.grudges){
   if(g.intensity<25)continue;
   if(g.holderSectId===sectId&&g.targetSectId)ids.add(g.targetSectId);
   if(g.targetSectId===sectId&&g.holderSectId)ids.add(g.holderSectId);
   }
-  return [...ids].map(id=>this.sectById(id)).filter(Boolean);
+  return [...ids].filter(id=>!allyIds.has(id)).map(id=>this.sectById(id)).filter(Boolean);
   }
   formAlliance(a,b,reason){
   if(!a||!b||a.id===b.id)return false;
@@ -1899,6 +1927,7 @@ if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 
      ascended、calamity、events（截斷最近 300 筆控大小）、merit、year 等。
      函數與暫存參照（sect.strongest、_sectMap、_land）不存，還原時重建。 */
   serialize(){
+    this.cleanupRelations(); // 存檔前裁決，衝突狀態不寫回存檔
     const plain=v=>JSON.parse(JSON.stringify(v));
     const sects=this.sects.map(s=>{
       const o={...s,territory:[...s.territory]};
@@ -2281,7 +2310,9 @@ if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價
     }
     const grudgeEl=$('grudge-list');
     if(grudgeEl){
-      const top=[...world.grudges].sort((a,b)=>b.intensity-a.intensity).slice(0,10);
+      const top=[...world.grudges]
+        .filter(g=>!(g.holderSectId&&g.targetSectId&&world.allianceBetween(g.holderSectId,g.targetSectId)))
+        .sort((a,b)=>b.intensity-a.intensity).slice(0,10);
       grudgeEl.innerHTML=top.length?top.map(g=>
         `<li>${g.blood?'🩸':''}<b>${g.holderName}</b> ⚔ <b>${g.targetName}</b>
          <span class="meta">仇恨${Math.round(g.intensity)} · ${g.reason}（始於第${g.since}年）</span></li>`

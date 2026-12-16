@@ -272,4 +272,56 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   }
   console.log(`關係不變量通過（同盟現存${world.alliances.length} 仇恨現存${world.grudges.length} 無同盟+仇敵並存）`);
 }
+
+// 回歸：衝突存檔 round-trip（同盟+仇敵並存，含舊格式）-> 載入後 UI 資料零重疊
+{
+  const base = new World('relation-save-regression');
+  for (let y = 0; y < 2000 && base.sects.length < 2; y++) base.tick();
+  assert(base.sects.length >= 1, '回歸測試需至少一宗門');
+  const data = JSON.parse(base.toSaveString());
+  while (data.sects.length < 4) { // 補足四宗（複製既有宗門、改 id/名、清領地）
+    const c = JSON.parse(JSON.stringify(data.sects[0]));
+    c.id = data.nextSectId++; c.name = '回歸測試宗' + c.id; c.territory = [];
+    data.sects.push(c);
+  }
+  const [ra, rb, rc, rd] = data.sects;
+  // 雷部堂情境：ra 同時與 rb/rc/rd 結盟又結仇；混用正規、字串 id、舊欄位、僅名稱四種舊格式
+  data.alliances = [
+    { a: ra.id, b: rb.id, since: 1, reason: '舊存檔', strength: 50 },
+    { a: String(ra.id), b: String(rc.id), since: 1, reason: '舊存檔字串id', strength: 50 },
+    { aId: ra.id, bId: rd.id, since: 1, reason: '舊存檔舊欄位', strength: 50 },
+  ];
+  data.grudges = [
+    { key: 's' + ra.id + '>s' + rb.id, holderSectId: ra.id, holderName: ra.name,
+      targetSectId: rb.id, targetName: rb.name, intensity: 80, reason: '血仇', since: 1, blood: true },
+    { holderSectId: String(rc.id), holderName: rc.name, targetSectId: String(ra.id),
+      targetName: ra.name, intensity: '60', reason: '深仇字串格式', since: 1, blood: false },
+    { holderName: ra.name, targetName: rd.name, intensity: 26, reason: '僅名稱舊格式', since: 1, blood: false },
+  ];
+  const loaded = World.deserialize(JSON.stringify(data));
+  assert(loaded, '衝突存檔可載入不崩潰');
+  for (const s of loaded.sects) {
+    const allies = new Set(loaded.alliesOf(s.id).map(x => x.id));
+    const enemies = loaded.enemiesOf(s.id).map(x => x.id);
+    assert(!enemies.some(id => allies.has(id)),
+      `載入後 UI 盟友/仇敵零重疊（${s.name}）`);
+  }
+  for (const al of loaded.alliances)
+    assert(loaded.grudgeBetween(al.a, al.b) === 0, '載入後同盟對無殘留仇恨（恩怨錄不重疊）');
+  // 血仇/深仇應破盟保留仇恨；小怨應被盟約吸收保留同盟
+  assert(!loaded.allianceBetween(ra.id, rb.id) && loaded.grudgeBetween(ra.id, rb.id) > 0,
+    '血仇破盟保留仇恨');
+  assert(!loaded.allianceBetween(ra.id, rc.id) && loaded.grudgeBetween(ra.id, rc.id) > 0,
+    '字串 id 深仇破盟保留仇恨');
+  assert(loaded.allianceBetween(ra.id, rd.id) && loaded.grudgeBetween(ra.id, rd.id) === 0,
+    '僅名稱小怨被盟約吸收');
+  // 再存檔 round-trip 仍零重疊（衝突不寫回存檔）
+  const reloaded = World.deserialize(loaded.toSaveString());
+  for (const s of reloaded.sects) {
+    const allies = new Set(reloaded.alliesOf(s.id).map(x => x.id));
+    assert(!reloaded.enemiesOf(s.id).some(x => allies.has(x.id)),
+      `再存檔載入仍零重疊（${s.name}）`);
+  }
+  console.log('衝突存檔回歸通過（正規/字串id/舊欄位/僅名稱格式載入後盟友仇敵零重疊）');
+}
 console.log('ALL ASSERTIONS PASSED');
