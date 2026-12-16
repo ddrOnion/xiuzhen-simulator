@@ -324,4 +324,77 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   }
   console.log('衝突存檔回歸通過（正規/字串id/舊欄位/僅名稱格式載入後盟友仇敵零重疊）');
 }
+
+// 業力因果：有界、雙軌累積、渡劫報應、舊存檔預設、干預連動
+{
+  const allKarma=[...world.agents,...world.sects,...world.demonKings];
+  assert(allKarma.every(o=>Number.isFinite(o.karmaGood||0)&&Number.isFinite(o.karmaBad||0)
+    &&(o.karmaGood||0)>=0&&(o.karmaGood||0)<=999&&(o.karmaBad||0)>=0&&(o.karmaBad||0)<=999),
+    '業力值有界（0..999）且無 NaN');
+  assert(st.karmaGoodGained>0&&st.karmaBadGained>0,
+    '善業/惡業雙軌皆有累積（善'+Math.round(st.karmaGoodGained)+' 惡'+Math.round(st.karmaBadGained)+'）');
+  const kt=world.karmaTotals();
+  assert(Number.isFinite(kt.good)&&Number.isFinite(kt.bad)&&kt.good>0&&kt.bad>0,
+    '天下善惡業總量正常（善'+kt.good+' 惡'+kt.bad+' 淨'+kt.net+'）');
+  const boards=world.karmaBoards(6);
+  assert(boards.good.length>0&&boards.bad.length>0,'功德榜/惡業榜皆有人上榜');
+  assert(boards.good.every((a,i,arr)=>i===0||arr[i-1].karmaGood>=a.karmaGood)
+    &&boards.bad.every((a,i,arr)=>i===0||arr[i-1].karmaBad>=a.karmaBad),'業力榜排序正確');
+  // 渡劫報應探針：同條件下惡業 vs 善業修士各衝關 500 次
+  const probe=new World('karma-trib-probe');
+  for(let y=0;y<60;y++)probe.tick();
+  const mk=(good,bad)=>{
+    const v=probe.villages[0];const a=probe.makeMortal(v,200);
+    a.realm=3;a.peak=3;a.progress=1;a.luck=1;a.sectId=null;
+    a.root={grade:'三靈根',element:'火',mult:1,label:'三靈根'};
+    a.karmaGood=good;a.karmaBad=bad;probe.agents.push(a);return a;};
+  const trial=(good,bad)=>{
+    let deaths=0,attempts=0;
+    for(let i=0;i<500;i++){
+      const a=mk(good,bad);
+      const before=probe.stats.tribDeathsBad+probe.stats.tribDeathsGood+probe.stats.tribDeathsNeutral;
+      probe.attemptBreakthrough(a);
+      attempts++;
+      const after=probe.stats.tribDeathsBad+probe.stats.tribDeathsGood+probe.stats.tribDeathsNeutral;
+      if(after>before)deaths++;
+      a.alive=false;
+    }
+    return deaths/attempts;};
+  const badRate=trial(0,600),goodRate=trial(600,0),neutralRate=trial(0,0);
+  assert(badRate>goodRate+0.03,
+    '惡業修士渡劫死亡率顯著高於善業修士（惡'+(badRate*100).toFixed(1)+'% 中性'+(neutralRate*100).toFixed(1)+'% 善'+(goodRate*100).toFixed(1)+'%）');
+  assert(probe.karmaFactor({karmaGood:999,karmaBad:0})<1
+    &&probe.karmaFactor({karmaGood:0,karmaBad:999})>-1,'業力影響因子 tanh 封頂（邊際遞減）');
+  // 舊存檔（無 karma 欄位）載入預設
+  const oldData=JSON.parse(world.toSaveString());
+  for(const list of ['agents','sects','demonKings','ascended','fallen'])
+    for(const o of oldData[list]||[]){delete o.karmaGood;delete o.karmaBad;delete o.karmaNet;delete o.karmaNote;}
+  for(const k of Object.keys(oldData.stats))if(k.startsWith('karma')||k.startsWith('trib'))delete oldData.stats[k];
+  const oldLoaded=World.deserialize(JSON.stringify(oldData));
+  assert(oldLoaded,'舊存檔（無業力欄位）可載入');
+  assert(oldLoaded.agents.every(a=>(a.karmaGood||0)===0&&(a.karmaBad||0)===0)
+    &&oldLoaded.sects.every(x=>(x.karmaGood||0)===0&&(x.karmaBad||0)===0)
+    &&oldLoaded.demonKings.every(x=>Number.isFinite(x.karmaBad)),
+    '舊存檔業力欄位預設為 0');
+  for(let y=0;y<20;y++)oldLoaded.tick();
+  assert(Number.isFinite(oldLoaded.karmaTotals().net),'舊存檔載入後續演業力正常');
+  // 天道干預連動：惡業滔天者使天劫更便宜；積善者使賜機緣更便宜
+  const ip=new World('karma-intervene-probe');
+  for(let y=0;y<80;y++)ip.tick();
+  const baseTrib=ip.interveneCost('tribulation');
+  const villain=ip.livingCultivators()[0]||ip.agents.find(a=>a.alive);
+  villain.realm=Math.max(villain.realm,3);villain.karmaBad=600;villain.karmaGood=0;
+  assert(ip.interveneCost('tribulation')<baseTrib||baseTrib<60,
+    '懲惡天劫功德成本下降（'+baseTrib+' -> '+ip.interveneCost('tribulation')+'）');
+  const youth=ip.agents.find(a=>a.alive&&a.realm<=1);
+  if(youth){youth.karmaGood=400;youth.karmaBad=0;
+    assert(ip.interveneCost('chance')<40,'賞善賜機緣功德成本下降（40 -> '+ip.interveneCost('chance')+'）');}
+  console.log('業力因果通過（天下善業'+kt.good+' 惡業'+kt.bad+' 淨'+kt.net
+    +'；累計善'+Math.round(st.karmaGoodGained)+' 惡'+Math.round(st.karmaBadGained)
+    +'；贖罪'+st.karmaAtonements+' 惡報'+st.karmaRetributions+' 善報'+st.karmaGratitude
+    +' 雷劈'+st.karmaLightning+' 心魔(惡業)'+st.karmaHeartDemons
+    +'；渡劫死亡率 惡'+(badRate*100).toFixed(1)+'% 中性'+(neutralRate*100).toFixed(1)+'% 善'+(goodRate*100).toFixed(1)+'%'
+    +'；主世界渡劫 惡業組'+st.tribDeathsBad+'/'+st.tribAttemptsBad+' 善業組'+st.tribDeathsGood+'/'+st.tribAttemptsGood+'）');
+}
+
 console.log('ALL ASSERTIONS PASSED');

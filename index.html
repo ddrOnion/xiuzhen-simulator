@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261216-rel2">
+<link rel="stylesheet" href="style.css?v=20261216-karma1">
 </head>
 <body>
 <header>
@@ -22,7 +22,7 @@
 <div class="stat"><span class="stat-label">🏮 坊市繁榮</span><span class="stat-value" id="stat-market">—</span></div>
     <div class="stat"><span class="stat-label">🌌 上界仙人</span><span class="stat-value" id="stat-ascended">0</span></div>
     <div class="stat"><span class="stat-label">☄ 天地量劫</span><span class="stat-value" id="stat-calamity">平靜</span></div>
-    <div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div>
+    <div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div><div class="stat"><span class="stat-label">天道平衡（善-惡業）</span><span class="stat-value" id="stat-karma">0</span></div>
   </div>
 </header>
 
@@ -91,7 +91,8 @@
       <ol id="tournament-list" class="leaderboard"></ol>
       <p class="meta-line" id="secret-stats">秘境尚未開啟。</p>
     </section>
-    <section class="panel">
+    <section class="panel"><h2>業力榜 <small>因果報應 · 善惡有報</small></h2><p class="meta-line" id="karma-stats"></p><h3 class="subhead">功德榜 <small>善業</small></h3><ol class="leaderboard" id="karma-good"></ol><h3 class="subhead">惡業榜 <small>業障</small></h3><ol class="leaderboard" id="karma-bad"></ol><p class="meta-line" id="karma-sects"></p></section>
+<section class="panel">
       <h2>隕落榜 <small>強者殞落 · 死因紀錄</small></h2>
       <p class="meta-line" id="death-cause-stats">尚無強者隕落。</p>
       <ol id="fallen-list" class="leaderboard fallen-list"></ol>
@@ -141,6 +142,6 @@
   <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
   <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
 </footer>
-<script src="game.js?v=20261216-rel2"></script>
+<script src="game.js?v=20261216-karma1"></script>
 </body>
 </html>
