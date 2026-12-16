@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -50,6 +50,16 @@ console.log('富宗榜:', [...world.sects].sort((a,b)=>(b.wealth||0)-(a.wealth||
 console.log(`飛升: 歷代${st.ascensions}人 上界現存${world.ascended.filter(x=>x.alive).length}位 降仙緣${st.ascensionBlessings}次 上界隕落${st.ascendedFallen}人`);
 console.log('飛升榜:', world.ascended.slice(0,5).map(x=>`${x.name}(${REALMS[x.realm].name},第${x.year}年,${x.sect})${x.alive?'':'☠上界隕落'}`).join('；') || '無');
 console.log(`量劫: 已渡過${st.calamities}次 化解${st.calamitiesAverted}次 目前階段=${world.calamity.phase}${world.calamity.kind?'('+world.calamity.kind+'★'+world.calamity.intensity+')':''}`);
+{
+  const rs=world.sectRankStats();
+  const arrDist=[0,0,0,0]; // 大陣 Lv.0 / 1-3 / 4-6 / 7+
+  for(const s of world.sects){const lv=Math.floor(s.arrayLevel||0);arrDist[lv===0?0:lv<=3?1:lv<=6?2:3]++;}
+  console.log(`宗門品階: 小宗門${rs.counts[0]} 大宗門${rs.counts[1]} 聖地${rs.counts[2]} 道統${rs.counts[3]}`
+    +`（晉升${st.sectPromotions} 跌落${st.sectDemotions} 道統易主${st.daotongUsurpations} 挑戰${st.rankChallenges}）`
+    +` 護宗大陣: 無陣${arrDist[0]} Lv1-3:${arrDist[1]} Lv4-6:${arrDist[2]} Lv7+:${arrDist[3]}`
+    +` 最高${rs.topArray?rs.topArray.name+' Lv.'+(rs.topArray.arrayLevel||0).toFixed(1):'無'}`
+    +` 告破${st.arrayBroken} 夜襲擊退${st.arrayRaidsRepelled}`);
+}
 
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
 assert(world.cumulative[2] > 0, '應有人築基');
@@ -396,5 +406,139 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     +'；渡劫死亡率 惡'+(badRate*100).toFixed(1)+'% 中性'+(neutralRate*100).toFixed(1)+'% 善'+(goodRate*100).toFixed(1)+'%'
     +'；主世界渡劫 惡業組'+st.tribDeathsBad+'/'+st.tribAttemptsBad+' 善業組'+st.tribDeathsGood+'/'+st.tribAttemptsGood+'）');
 }
+
+// 宗門品階與護宗大陣：遲滯、有界、防禦探針、舊存檔預設、round-trip
+{
+  const rs=world.sectRankStats();
+  assert(world.sects.every(s=>Number.isInteger(s.rank)&&s.rank>=0&&s.rank<=3
+    &&Number.isFinite(s.arrayLevel)&&s.arrayLevel>=0&&s.arrayLevel<=ARRAY_MAX
+    &&Number.isFinite(s.rankScore)),'品階/大陣等級有界且無 NaN');
+  assert(rs.counts.reduce((a,b)=>a+b,0)===world.sects.length,'品階分布合計=宗門總數');
+  for(const evilFlag of [false,true])
+    assert(world.sects.filter(s=>!!s.evil===evilFlag&&s.rank>=3).length<=1,
+      '道統/魔道至尊同陣營至多一席（不滿地都是）');
+  if(years>=1000){
+    assert(st.sectPromotions>0,`品階晉升機制有觸發（晉升${st.sectPromotions} 跌落${st.sectDemotions}）`);
+    assert(rs.topArray&&(rs.topArray.arrayLevel||0)>=2,
+      `護宗大陣有修建（最高 ${rs.topArray?rs.topArray.name+' Lv.'+(rs.topArray.arrayLevel||0).toFixed(1):'無'}）`);
+  }
+  // 遲滯邊界（純函式）：升階看 UP、守階看 DOWN，帶內不跳動
+  const rf=(score,cur)=>world.rankForScore(score,cur);
+  assert(rf(SECT_RANK_UP[1]-1,0)===0&&rf(SECT_RANK_UP[1],0)===1,'大宗門晉升門檻');
+  assert(rf(90,1)===1&&rf(SECT_RANK_UP[2],1)===2,'未達聖地門檻不晉升');
+  assert(rf(90,2)===2&&rf(SECT_RANK_DOWN[2],2)===2&&rf(SECT_RANK_DOWN[2]-1,2)===1,
+    '聖地遲滯帶內守階、跌破下限才跌落');
+  assert(rf(110,2)===2&&rf(SECT_RANK_UP[3],2)===3,'道統晉升門檻');
+  assert(rf(108,3)===3&&rf(SECT_RANK_DOWN[3]-1,3)===2,'道統遲滯守階/跌落');
+  assert(rf(SECT_RANK_DOWN[1],1)===1&&rf(SECT_RANK_DOWN[1]-1,1)===0,'大宗門遲滯守階/跌落');
+  // 綜合實力分由既有欄位決定且單調
+  const fakeSect=(peak,disc,terr,asc)=>({peakRealm:peak,disciples:disc,
+    territory:new Set(Array.from({length:terr},(_,i)=>i)),techniques:[],resources:0,
+    fame:0,wealth:1000,karmaGood:0,karmaBad:0,ascendedCount:asc||0,guardianTier:0,prestige:100,evil:false});
+  assert(world.sectRankScore(fakeSect(8,5000,200,2))>world.sectRankScore(fakeSect(5,500,50,0)),
+    '綜合實力分隨境界/弟子/領地/飛升先輩上升');
+  // 邊界整合探針：在還原副本上把一宗調進遲滯帶，守階；再削弱至跌破下限，跌落
+  const probe=World.deserialize(world.toSaveString());
+  assert(probe&&probe.sects.length>0,'品階探針世界可還原');
+  const ps=probe.sects[0];
+  const setFields=(peak,disc,terr,asc,prestige,wealth)=>{
+    ps.peakRealm=peak;ps.disciples=disc;ps.territory=new Set(Array.from({length:terr},(_,i)=>i));
+    ps.techniques=[];ps.resources=0;ps.fame=0;ps.wealth=wealth;ps.karmaGood=0;ps.karmaBad=0;
+    ps.ascendedCount=asc;ps.guardianTier=0;ps.prestige=prestige;ps.evil=false;ps.rankSince=probe.year-20;};
+  setFields(9,5000,225,0,1000,10000); // 分數約 86-93（聖地遲滯帶，未達晉升門檻 94）
+  const bandScore=probe.sectRankScore(ps);
+  assert(bandScore>=SECT_RANK_DOWN[2]&&bandScore<SECT_RANK_UP[2],
+    `探針分數落在聖地遲滯帶（${bandScore.toFixed(1)}）`);
+  ps.rank=2;probe.updateSectRanks();
+  assert(ps.rank===2,'遲滯帶內聖地守階不跌落');
+  ps.rank=1;ps.rankSince=probe.year-20;probe.updateSectRanks();
+  assert(ps.rank===1,'遲滯帶分數不足以由大宗門晉升聖地');
+  setFields(10,10000,225,2,1000,10000); // 分數 >94
+  ps.rank=1;probe.updateSectRanks();
+  assert(ps.rank===2,'達門檻後晉升聖地（一次一階）');
+  setFields(5,500,50,0,100,1000); // 分數遠低於聖地跌落下限
+  ps.rank=2;probe.updateSectRanks();
+  assert(ps.rank===1,'跌破遲滯下限後跌落一階');
+  // 大陣修建/衰減/有界
+  const arrSect=probe.sects[0];
+  arrSect.arrayLevel=5;arrSect.arrayMasters=0;arrSect.disciples=0;arrSect.wealth=0;
+  arrSect.resByType={};arrSect.rank=0;
+  for(let i=0;i<50;i++)probe.sectArrayYear(arrSect);
+  assert(arrSect.arrayLevel<5&&arrSect.arrayLevel>=0,
+    `無陣法師/無財力維護時大陣衰減且不為負（Lv.${arrSect.arrayLevel.toFixed(2)}）`);
+  arrSect.arrayLevel=1;arrSect.arrayMasters=12;arrSect.disciples=3000;arrSect.wealth=60000;
+  const wealthBefore=arrSect.wealth;
+  for(let i=0;i<20;i++)probe.sectArrayYear(arrSect);
+  assert(arrSect.arrayLevel>1&&arrSect.arrayLevel<=ARRAY_MAX&&arrSect.wealth<wealthBefore,
+    `陣法師+靈石逐年修建大陣（Lv.${arrSect.arrayLevel.toFixed(2)}，耗靈石${Math.round(wealthBefore-arrSect.wealth)}）`);
+  const brokenBefore=probe.stats.arrayBroken||0;
+  arrSect.arrayLevel=3;probe.damageArray(arrSect,2.5,'測試');
+  assert(arrSect.arrayLevel===0.5&&(probe.stats.arrayBroken||0)===brokenBefore+1,'大陣受重創告破並計數');
+  probe.damageArray(arrSect,99,'測試');
+  assert(arrSect.arrayLevel===0,'大陣等級不為負');
+  // 防禦探針：同條件有陣 vs 無陣（戰爭守方戰力/夜襲擊退與掠奪/暗殺擊殺率）
+  const defSect={...fakeSect(7,2000,100,0),rank:2,arrayLevel:0,name:'探針宗',evil:false};
+  const powNoArray=probe.sectDefensePower(defSect);
+  defSect.arrayLevel=8;
+  assert(probe.sectDefensePower(defSect)>powNoArray+8,
+    `護宗大陣提升守方戰力（${powNoArray.toFixed(1)} -> ${probe.sectDefensePower(defSect).toFixed(1)}）`);
+  assert(probe.nightRaidRepelP(defSect)>probe.nightRaidRepelP({...defSect,arrayLevel:0})
+    &&probe.nightRaidLootFactor(defSect)<probe.nightRaidLootFactor({...defSect,arrayLevel:0}),
+    '大陣提高夜襲擊退率、降低掠奪比例');
+  const raidTrial=lv=>{let repelled=0;const fake={arrayLevel:lv};
+    for(let i=0;i<2000;i++)if(probe.chance(probe.nightRaidRepelP(fake)))repelled++;
+    return repelled/2000;};
+  const repel0=raidTrial(0),repel8=raidTrial(8);
+  assert(repel8>repel0+0.3,`夜襲擊退率有陣顯著高於無陣（無陣${(repel0*100).toFixed(1)}% Lv8 ${(repel8*100).toFixed(1)}%）`);
+  // 暗殺探針：守方宗門大陣壓制擊殺率（同境界、同條件各 600 次）
+  const hostSect=probe.sects[0];
+  hostSect.strongest=null;hostSect.pillBonus=0;hostSect.artifactBonus=0;hostSect.techniqueBonus=0;hostSect.rank=0;
+  const assassTrial=arrayLv=>{
+    hostSect.arrayLevel=arrayLv;let kills=0;
+    for(let i=0;i<600;i++){
+      const mk=sectId=>{const a=probe.makeMortal(probe.villages[0],200);
+        a.realm=4;a.peak=4;a.progress=0;a.luck=1;a.sectId=sectId;
+        a.root={grade:'三靈根',element:'火',mult:1,label:'三靈根'};
+        probe.agents.push(a);return a;};
+      const atk=mk(null),def=mk(hostSect.id);
+      probe.fight(atk,def,'暗殺伏擊',{assassination:true});
+      if(!def.alive)kills++;
+      atk.alive=false;def.alive=false;
+    }
+    return kills/600;};
+  const killNoArray=assassTrial(0),killArray=assassTrial(10);
+  assert(killArray<killNoArray-0.03,
+    `暗殺擊殺率受大陣壓制（無陣${(killNoArray*100).toFixed(1)}% Lv10 ${(killArray*100).toFixed(1)}%）`);
+  // 存檔 round-trip：品階/大陣一致
+  const restored=World.deserialize(world.toSaveString());
+  assert(restored.sects.every((s,i)=>s.rank===world.sects[i].rank
+    &&Math.abs(s.arrayLevel-(world.sects[i].arrayLevel||0))<0.001),
+    'round-trip 品階/大陣等級一致');
+  // 舊存檔（無品階/大陣欄位）：預設補值、依現況推算品階、續演正常
+  const oldData=JSON.parse(world.toSaveString());
+  for(const s of oldData.sects){delete s.rank;delete s.rankScore;delete s.rankSince;
+    delete s.arrayLevel;delete s.arrayMasters;}
+  for(const k of ['sectPromotions','sectDemotions','daotongUsurpations','rankChallenges',
+    'arrayBroken','arrayRaidsRepelled','arrayMaxLevel'])delete oldData.stats[k];
+  const oldLoaded=World.deserialize(JSON.stringify(oldData));
+  assert(oldLoaded,'舊存檔（無品階/大陣欄位）可載入');
+  assert(oldLoaded.sects.every(s=>{
+    const expected=oldLoaded.rankForScore(oldLoaded.sectRankScore(s),0);
+    return Number.isFinite(s.arrayLevel)&&s.arrayLevel>=0&&s.arrayLevel<=ARRAY_MAX
+      &&(s.rank===expected||(expected===3&&s.rank===2)); // 道統唯一性裁決可降為聖地
+  }),'舊存檔依現況推算品階、大陣預設補值有界');
+  for(const evilFlag of [false,true])
+    assert(oldLoaded.sects.filter(s=>!!s.evil===evilFlag&&s.rank>=3).length<=1,
+      '舊存檔推算後道統仍同陣營至多一席');
+  for(let y=0;y<20;y++)oldLoaded.tick();
+  assert(oldLoaded.sects.every(s=>Number.isInteger(s.rank)&&s.arrayLevel>=0&&s.arrayLevel<=ARRAY_MAX),
+    '舊存檔載入後續演品階/大陣正常');
+  console.log('宗門品階與護宗大陣通過（分布 小'+rs.counts[0]+'/大'+rs.counts[1]+'/聖地'+rs.counts[2]+'/道統'+rs.counts[3]
+    +'；晉升'+st.sectPromotions+' 跌落'+st.sectDemotions+' 易主'+st.daotongUsurpations+' 挑戰'+st.rankChallenges
+    +'；大陣告破'+st.arrayBroken+' 夜襲擊退'+st.arrayRaidsRepelled
+    +'；夜襲擊退率 無陣'+(repel0*100).toFixed(1)+'% Lv8 '+(repel8*100).toFixed(1)+'%'
+    +'；暗殺擊殺率 無陣'+(killNoArray*100).toFixed(1)+'% Lv10 '+(killArray*100).toFixed(1)+'%）');
+}
+
 
 console.log('ALL ASSERTIONS PASSED');

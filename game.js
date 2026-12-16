@@ -117,6 +117,19 @@ const TECHNIQUE_NAMES = {
 const DEMON_SPECIES = ['赤焰虎王','九尾妖狐','碧水蛟王','玄甲龜王','雷翼鷹王','噬月狼王','青鱗蟒王','金翅大鵬','幽冥豹王','熔岩巨猿','寒冰鳳王','毒霧蛛后'];
 const DEMON_TIERS = {3:'結丹大妖',4:'元嬰妖王',5:'化神妖皇',6:'煉虛妖尊',7:'合體妖聖'};
 
+/* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
+   晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
+   道統（魔道至尊）同陣營至多一席，挑戰者須實力明顯超越現任者方能易主。 */
+const SECT_RANKS = [
+  { name:'小宗門', evilName:'小魔門',   icon:'🌱', color:'#9db0a8' },
+  { name:'大宗門', evilName:'大魔宗',   icon:'🏯', color:'#3ec6a7' },
+  { name:'聖地',   evilName:'魔道聖地', icon:'✨', color:'#c77dff' },
+  { name:'道統',   evilName:'魔道至尊', icon:'👑', color:'#ffd60a' },
+];
+const SECT_RANK_UP   = [0, 64, 94, 112]; // 晉升門檻：大宗門/聖地/道統
+const SECT_RANK_DOWN = [0, 56, 86, 104]; // 跌落門檻（遲滯帶）
+const ARRAY_MAX = 10; // 護宗大陣等級上限
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -195,7 +208,9 @@ calamities:0,calamitiesAverted:0,
 karmaGoodGained:0,karmaBadGained:0,karmaAtonements:0,karmaRetributions:0,
 karmaGratitude:0,karmaLightning:0,karmaHeartDemons:0,demonFireCultivators:0,
 tribAttemptsGood:0,tribDeathsGood:0,tribAttemptsBad:0,tribDeathsBad:0,
-tribAttemptsNeutral:0,tribDeathsNeutral:0};
+tribAttemptsNeutral:0,tribDeathsNeutral:0,
+sectPromotions:0,sectDemotions:0,daotongUsurpations:0,rankChallenges:0,
+arrayBroken:0,arrayRaidsRepelled:0,arrayMaxLevel:0};
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
@@ -639,6 +654,7 @@ this.stats['tribDeaths'+bucket]++;
       pills:12,artifacts:4,pillBonus:0,artifactBonus:0,alchemists:0,forgers:0,
       fame:0,tournamentWins:0,techniques:[],techniqueBonus:0,
 wealth:200+founder.realm*140,guardianBeast:null,guardianTier:0,
+rank:0,rankScore:0,rankSince:this.year,arrayLevel:0,arrayMasters:0,
  karmaGood:Math.round((founder.karmaGood||0)*0.5),karmaBad:Math.round((founder.karmaBad||0)*0.5)}; // 創始人業力化為宗門共業
     this.sects.push(sect);if(this._sectMap)this._sectMap.set(sect.id,sect);
     founder.sectId=sect.id;
@@ -653,7 +669,147 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
 +s.resources*0.5+Math.min(2,(s.fame||0)/40) // 大比聲望亦助領地爭奪（有上限）
 +Math.min(2.5,Math.log10((s.wealth||0)+10)*0.55) // 財富供養護山大陣/招攬客卿
 +(s.guardianTier||0)*0.8+(s.techniqueBonus||0)*6
-+this.karmaFactor(s)*1.4; // 宗門共業：功德宗門氣運昌隆，業障宗門人心離散
++this.karmaFactor(s)*1.4+(s.rank||0)*1.1; // 宗門共業與品階聲望：功德/高品階宗門氣運昌隆，業障宗門人心離散
+  }
+  /* ============ 宗門品階與護宗大陣 ============ */
+  rankLabel(s){
+    const r=SECT_RANKS[Math.max(0,Math.min(3,(s&&s.rank)||0))];
+    return s&&s.evil?r.evilName:r.name;
+  }
+  /* 綜合實力分：只用既有欄位（最強者境界/弟子/領地/藏經/資源/聲望/
+     財富/共業/飛升先輩/護宗靈獸/精英威望），各項封頂避免單項灌水。 */
+  sectRankScore(s){
+    if(!s)return 0;
+    const terr=s.territory?(s.territory.size!==undefined?s.territory.size:s.territory.length||0):0;
+    const karmaMerit=s.evil?Math.max(0,-this.karmaNet(s)):Math.max(0,this.karmaNet(s)); // 正道以善業立威，魔道以惡業立威
+    return (s.peakRealm||0)*5
+      +Math.log10((s.disciples||0)+10)*6
+      +Math.min(14,Math.sqrt(terr)*0.55)
+      +Math.min(11,this.libraryDepth(s)*0.10)
+      +Math.min(5,(s.resources||0)*0.25)
+      +Math.min(6,(s.fame||0)/12)
+      +Math.min(6,Math.log10((s.wealth||0)+10)*1.2)
+      +Math.min(4.5,karmaMerit*0.03)
+      +Math.min(10,(s.ascendedCount||0)*2.5)
+      +Math.min(3.5,(s.guardianTier||0)*0.5)
+      +Math.log10((s.prestige||0)+10)*2;
+  }
+  /* 遲滯判定：升階看 UP 門檻，守階只需不低於 DOWN 門檻 */
+  rankForScore(score,currentRank){
+    let r=0;
+    for(let i=1;i<=3;i++)if(score>=SECT_RANK_UP[i])r=i;
+    const cur=Math.max(0,Math.min(3,currentRank||0));
+    if(cur>r&&score>=SECT_RANK_DOWN[cur])return cur; // 遲滯帶內守住現品階
+    return r;
+  }
+  arrayDefenseBonus(s){return Math.max(0,Math.min(ARRAY_MAX,(s&&s.arrayLevel)||0))*1.15;}
+  sectDefensePower(s){return this.sectStrength(s)+this.arrayDefenseBonus(s);} // 守山門戰力（品階已含於 sectStrength）
+  nightRaidRepelP(s){return Math.min(0.55,Math.max(0,(s&&s.arrayLevel)||0)*0.065);} // 背盟夜襲被大陣示警擊退機率
+  nightRaidLootFactor(s){return Math.max(0.25,1-Math.max(0,(s&&s.arrayLevel)||0)*0.09);} // 夜襲得手時掠奪比例
+  damageArray(s,amount,cause){
+    if(!s||!(amount>0))return 0;
+    const before=Math.max(0,Math.min(ARRAY_MAX,s.arrayLevel||0));
+    if(before<=0){s.arrayLevel=0;return 0;}
+    s.arrayLevel=Math.max(0,before-amount);
+    if(before>=2&&s.arrayLevel<1){ // 僅具規模大陣崩毀才稱「告破」（小陣受損不計）
+      this.stats.arrayBroken=(this.stats.arrayBroken||0)+1;
+      this.log(`🛡💥【${s.name}】護宗大陣告破（${cause||'大戰'}）！陣紋崩裂，山門一時門戶大開。`,'major');
+    }else if(Math.floor(s.arrayLevel)<Math.floor(before)&&before>=3){
+      this.log(`🛡【${s.name}】護宗大陣受損（${cause||'大戰'}），降至 Lv.${Math.floor(s.arrayLevel)}，陣法師連夜搶修。`,'bad');
+    }
+    return before-s.arrayLevel;
+  }
+  /* 護宗大陣逐年修建/維護：陣法師弟子（具名＋無名弟子兼修）為核心，
+     靈石財富與領地靈石礦脈供養；財力/人力不足以支撐時緩慢衰減。 */
+  sectArrayYear(s){
+    s.arrayLevel=Math.max(0,Math.min(ARRAY_MAX,Number.isFinite(s.arrayLevel)?s.arrayLevel:0));
+    const effMasters=(s.arrayMasters||0)+(s.disciples||0)*0.0008; // 無名弟子中約 0.08% 兼修陣法
+    const mines=(s.resByType&&s.resByType.spiritMine)||0;
+    const support=Math.min(ARRAY_MAX,0.4+Math.sqrt(effMasters)*0.95+Math.min(1.2,mines*0.2)
+      +Math.min(1.2,(s.wealth||0)/25000)+(s.rank||0)*0.35); // 可支撐等級（陣法師邊際遞減）
+    const price=this.market?this.market.priceIndex:1;
+    const upkeep=s.arrayLevel*s.arrayLevel*2.2*price; // 年度維護靈石（與宗門年收入同量級，不抽乾財富）
+    const paid=Math.min(s.wealth||0,upkeep);
+    s.wealth=Math.max(0,(s.wealth||0)-paid);
+    const maintained=upkeep<=0||paid>=upkeep*0.7;
+    if(s.arrayLevel<support&&(s.wealth||0)>800+s.arrayLevel*400){ // 留戰備財富，富餘才修建
+      const buildCost=(12+s.arrayLevel*22)*price;
+      if((s.wealth||0)>buildCost+500){
+        s.wealth-=buildCost;
+        const gain=Math.min(0.18,(0.03+Math.sqrt(effMasters)*0.03)*(1-s.arrayLevel/14));
+        const before=Math.floor(s.arrayLevel);
+        s.arrayLevel=Math.min(ARRAY_MAX,s.arrayLevel+gain);
+        if(Math.floor(s.arrayLevel)>before&&s.arrayLevel>=4)
+          this.log(`🛡【${s.name}】護宗大陣修建有成，升至 Lv.${Math.floor(s.arrayLevel)}，陣光籠罩山門，宵小不敢近。`,'good');
+      }
+    }else if(s.arrayLevel>support){
+      s.arrayLevel=Math.max(0,s.arrayLevel-(s.arrayLevel-support)*0.03-(maintained?0:0.04)); // 超出供養能力，緩慢衰減
+    }else if(!maintained){
+      s.arrayLevel=Math.max(0,s.arrayLevel-0.05-s.arrayLevel*0.01); // 無力維護，陣紋日漸黯淡
+    }
+    s.arrayLevel=Math.max(0,Math.min(ARRAY_MAX,s.arrayLevel));
+    this.stats.arrayMaxLevel=Math.max(this.stats.arrayMaxLevel||0,s.arrayLevel);
+  }
+  /* 品階年度裁決：一次只升/降一階、兩次變動間隔至少 12 年，
+     配合遲滯帶避免邊界跳動；道統同陣營唯一，須明顯超越現任者方易主。 */
+  updateSectRanks(){
+    for(const s of this.sects){
+      s.rank=Math.max(0,Math.min(3,Number.isInteger(s.rank)?s.rank:0));
+      s.rankScore=this.sectRankScore(s);
+    }
+    const ordered=[...this.sects].sort((a,b)=>b.rankScore-a.rankScore);
+    for(const s of ordered){
+      // 聖地/道統護佑一方（正道積善業）或魔威鎮世（魔道積惡業）
+      if((s.rank||0)>=2&&this.chance(0.08)){
+        if(s.evil)this.addKarma(s,0,3);else this.addKarma(s,4,0);
+      }
+      const desired=this.rankForScore(s.rankScore,s.rank);
+      if(desired===s.rank)continue;
+      if(this.year-(s.rankSince||0)<12)continue; // 品階變動冷卻
+      if(desired>s.rank){
+        const target=s.rank+1;
+        let usurped=null;
+        if(target>=3){
+          const incumbent=this.sects.find(x=>x!==s&&!!x.evil===!!s.evil&&(x.rank||0)>=3);
+          if(incumbent){
+            if(s.rankScore<=(incumbent.rankScore||this.sectRankScore(incumbent))+6)continue; // 未明顯超越，道統不輕易易主
+            usurped=incumbent;
+          }
+        }
+        s.rank=target;s.rankSince=this.year;
+        this.stats.sectPromotions=(this.stats.sectPromotions||0)+1;
+        s.fame=(s.fame||0)+[0,5,15,30][target];
+        if(target>=2){if(s.evil)this.addKarma(s,0,target>=3?18:12);else this.addKarma(s,target>=3?18:12,0);}
+        if(usurped){
+          usurped.rank=2;usurped.rankSince=this.year;
+          this.stats.daotongUsurpations=(this.stats.daotongUsurpations||0)+1;
+          this.stats.sectDemotions=(this.stats.sectDemotions||0)+1;
+          this.addKarma(s,0,25); // 道統爭奪，殺戮與逼宮皆結惡業
+          this.addGrudge({sectId:usurped.id},{sectId:s.id},45,'道統易主之恨',false);
+          this.log(`👑 道統易主！【${s.name}】實力凌駕【${usurped.name}】，逼其退位讓賢，登臨${this.rankLabel(s)}之位，天下震動，舊主含恨在心。`,'major');
+        }else if(target>=2){
+          this.log(`${SECT_RANKS[target].icon}【${s.name}】晉升${this.rankLabel(s)}！綜合實力 ${Math.round(s.rankScore)} 分，${target>=3?'道統所歸，天下宗門無不側目':'一方聖地，弟子慕名來投'}。`,'major');
+        }else{
+          this.log(`🏯【${s.name}】晉升${this.rankLabel(s)}（綜合實力 ${Math.round(s.rankScore)} 分），聲勢日隆。`,'good');
+        }
+      }else{
+        const from=s.rank;
+        s.rank=s.rank-1;s.rankSince=this.year;
+        this.stats.sectDemotions=(this.stats.sectDemotions||0)+1;
+        if(from>=2)s.fame=Math.max(0,(s.fame||0)-8);
+        this.log(`【${s.name}】實力衰退（綜合實力 ${Math.round(s.rankScore)} 分），自${SECT_RANKS[from][s.evil?'evilName':'name']}跌落為${this.rankLabel(s)}。`,from>=2?'major':'bad');
+      }
+    }
+  }
+  sectRankStats(){
+    const counts=[0,0,0,0];
+    let topArray=null;
+    for(const s of this.sects){
+      counts[Math.max(0,Math.min(3,s.rank||0))]++;
+      if(!topArray||(s.arrayLevel||0)>(topArray.arrayLevel||0))topArray=s;
+    }
+    return {counts,topArray,
+      holy:counts[2],daotong:counts[3]};
   }
   claimTerritory(sect,radius,force){
     for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
@@ -671,8 +827,8 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
     this.maxTerritory=Math.max(this.maxTerritory,sect.territory.size);
   }
   expandSect(s){
-    const target=Math.min(9,2+Math.floor(this.sectStrength(s)/4.2));
-    if(target>(s.radius||2)&&this.chance(0.5)){
+    const target=Math.min(7+(s.rank||0),2+Math.floor(this.sectStrength(s)/4.2)); // 品階愈高，領地擴張上限愈大（小宗門7格半徑→道統10格）
+    if(target>(s.radius||2)&&this.chance(Math.min(0.74,0.5+(s.rank||0)*0.08))){
       const before=s.territory.size;
       this.claimTerritory(s,(s.radius||2)+1,false);
       if(s.territory.size>before+6&&this.chance(0.4))
@@ -725,7 +881,10 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
   joinSect(a){
     const candidates=this.sects.filter(s=>s.members<400);
     if(!candidates.length)return;
-    const s=this.pick(candidates);
+    // 高品階宗門更吸引覺醒者投靠（加權抽選）
+    let totalW=0;const weights=candidates.map(x=>{const w=1+(x.rank||0)*0.22;totalW+=w;return w});
+    let roll=this.rng()*totalW,s=candidates[candidates.length-1];
+    for(let i=0;i<candidates.length;i++){roll-=weights[i];if(roll<=0){s=candidates[i];break}}
      a.sectId=s.id;s.members++;a.x=s.x;a.y=s.y;
 if(s.evil)this.addKarma(a,0,4);else if(s.alignment==='正道')this.addKarma(a,3,0);
     if(!a.masterId&&s.strongest&&s.strongest.alive&&s.strongest.id!==a.id&&s.strongest.realm>a.realm){
@@ -1110,7 +1269,7 @@ else if((killer.karmaBad||0)>=90)this.issueBounty(killer,victim); // 惡業滔�
   // 護道救援：守方宗門有更強長老在側
   const dSect=defender.sectId?this.sectById(defender.sectId):null;
   if(dSect&&dSect.strongest&&dSect.strongest.id!==defender.id&&
-  dSect.strongest.realm>attacker.realm&&this.chance(0.25)){
+  dSect.strongest.realm>attacker.realm&&this.chance(0.25+Math.min(0.2,(dSect.arrayLevel||0)*0.025))){ // 護宗大陣示警，長老更易及時護道
    this.stats.rescues++;
 if(dSect.strongest)this.addKarma(dSect.strongest,this.ri(14,28),0); // 護道救人，善業
 this.addKarma(attacker,0,this.ri(8,16)); // 行兇未遂亦結惡業
@@ -1121,7 +1280,8 @@ this.addKarma(attacker,0,this.ri(8,16)); // 行兇未遂亦結惡業
   return 'rescued';
   }
   let killP=0.16+diff*0.035;
-  if(opts.assassination)killP+=0.18;
+  if(opts.assassination){killP+=0.18;
+  if(dSect)killP*=Math.max(0.45,1-(dSect.arrayLevel||0)*0.06)*(1-(dSect.rank||0)*0.03);} // 夜襲暗殺受護宗大陣與品階威懾壓制
   if(defender.realm-attacker.realm>=2)killP*=Math.pow(0.15,defender.realm-attacker.realm-1); // 越階擊殺極難
   if(defender.chosen)killP*=0.4;
   killP=Math.max(0.002,Math.min(0.78,killP));
@@ -1247,9 +1407,17 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親，兩宗弟子結為
    this.stats.betrayals++;
  this.addKarma(betrayer,0,70); // 背盟夜襲，宗門共業大增
  for(const m of this.agents)if(m.alive&&m.sectId===betrayer.id&&m.realm>=3)this.addKarma(m,0,10);
-  const loot=Math.min(victim.pills||0,this.ri(10,50));
+  let loot=Math.min(victim.pills||0,this.ri(10,50));
+  if(this.chance(this.nightRaidRepelP(victim))){ // 護宗大陣示警，夜襲被擊退
+  loot=0;this.stats.arrayRaidsRepelled=(this.stats.arrayRaidsRepelled||0)+1;
+  this.damageArray(victim,0.35,'背盟夜襲');
+  this.log('背盟！【'+betrayer.name+'】為奪寶物撕毀盟約，夜襲【'+victim.name+'】，卻觸動護宗大陣（Lv.'+Math.floor(victim.arrayLevel||0)+'）示警，被守山弟子擊退，空手而歸，天下譁然。','major');
+  }else{
+  loot=Math.round(loot*this.nightRaidLootFactor(victim));
   victim.pills-=loot;betrayer.pills=(betrayer.pills||0)+loot;
-  this.log('背盟！【'+betrayer.name+'】為奪寶物撕毀盟約，夜襲【'+victim.name+'】，掠走丹藥 '+loot+' 枚，天下譁然。','major');
+  this.damageArray(victim,0.5+(victim.arrayLevel||0)*0.05,'背盟夜襲');
+  this.log('背盟！【'+betrayer.name+'】為奪寶物撕毀盟約，夜襲【'+victim.name+'】，掠走丹藥 '+loot+' 枚'+((victim.arrayLevel||0)>=3?'（護宗大陣阻其深入，損失大減）':'')+'，天下譁然。','major');
+  }
   this.addGrudge({sectId:victim.id},{sectId:betrayer.id},70,'背盟夜襲奪寶',true);
   }
   }
@@ -1428,7 +1596,9 @@ v=[...this.villages].sort((a,b)=>Math.hypot(a.x-king.x,a.y-king.y)-Math.hypot(b.
 const tile=this.tile(v.x,v.y);
 const owner=tile&&tile.sectId?this.sectById(tile.sectId):null;
 const guarded=owner&&owner.guardianBeast;
-const lossPct=this.ri(2,guarded?3:7); // 上限 7%：不滅絕人口
+const arrayLv=owner?(owner.arrayLevel||0):0;
+const lossCap=Math.max(2,(guarded?3:7)-Math.floor(arrayLv/2)); // 護宗大陣庇護領地村莊
+const lossPct=this.ri(2,lossCap); // 上限 7%：不滅絕人口
 const loss=Math.round(v.pop*lossPct/100);
 v.pop=Math.max(80,v.pop-loss);
 if(owner){owner.wealth=Math.max(0,(owner.wealth||0)-lossPct*18);
@@ -1437,9 +1607,11 @@ if(king){king.power+=2;this.addKarma(king,0,Math.min(80,10+loss/60));} // 屠戮
 if(guarded&&owner){this.addKarma(owner,10,0); // 護宗靈獸鎮守一方，宗門積善業
 const gk=this.demonKings.find(k=>k.alive&&k.name===owner.guardianBeast);
 if(gk)this.addKarma(gk,14,0);}
+if(owner&&arrayLv>=3){this.damageArray(owner,0.06,'獸潮衝擊'); // 大陣抵禦獸潮，略有損耗
+if(!owner.evil)this.addKarma(owner,6+(owner.rank||0)*3,0);} // 聖地/大宗護佑一方，積善業
 this.log(king
-?`獸潮來襲！${this.demonLabel(king)}統御群妖圍攻${v.name}，凡人死傷 ${loss.toLocaleString()} 人${guarded?'，幸有護宗靈獸鎮守，損失大減':''}。`
-:`獸潮來襲！${v.name}遭妖獸圍攻，凡人死傷 ${loss.toLocaleString()} 人。`,'bad');
+?`獸潮來襲！${this.demonLabel(king)}統御群妖圍攻${v.name}，凡人死傷 ${loss.toLocaleString()} 人${guarded?'，幸有護宗靈獸鎮守，損失大減':arrayLv>=3?'，幸有【'+owner.name+'】護宗大陣庇護，損失大減':''}。`
+:`獸潮來襲！${v.name}遭妖獸圍攻，凡人死傷 ${loss.toLocaleString()} 人${arrayLv>=3?'（【'+owner.name+'】護宗大陣庇護，損失大減）':''}。`,'bad');
 for(const a of this.agents.filter(p=>p.alive&&p.realm<=1&&p.villageId===v.id)){
 if(this.chance(0.05))this.kill(a,'死於獸潮，葬身妖獸之口',a.realm>=1,{cat:'beast'});
 }
@@ -1457,7 +1629,7 @@ sect=near.length?this.pick(near):(this.sects.length&&this.chance(0.5)?this.pick(
 if(!sect||sect.guardianBeast===king.name)return;
 this.stats.demonWars++;this.market.shock=Math.min(60,this.market.shock+6);
 const kingPower=king.tier*4.6+king.power*0.12+(king.transformed?4:0)+this.rng()*8;
-const sectPower=this.sectStrength(sect)+this.alliesOf(sect.id).reduce((sum,al)=>sum+this.sectStrength(al)*0.25,0)+this.rng()*6;
+const sectPower=this.sectDefensePower(sect)+this.alliesOf(sect.id).reduce((sum,al)=>sum+this.sectStrength(al)*0.25,0)+this.rng()*6; // 守方品階+護宗大陣加成
 this.log('靈脈之爭！'+this.demonLabel(king)+'率群妖進犯【'+sect.name+'】領地，欲奪靈脈巢穴，雙方大戰一場。','major');
 if(kingPower>sectPower){ // 妖王勝：奪領地、掠財富丹藥
 const spoils=[...sect.territory]
@@ -1475,6 +1647,7 @@ sect.techniques.splice(sect.techniques.indexOf(burned),1);
 this.stats.techniquesLost++;this.sectTechniqueBonus(sect);
 this.log('妖王攻入山門，藏經閣遭焚，《'+burned.name+'》就此失傳。','bad');
 }
+this.damageArray(sect,1.3,'妖王進犯');
 this.log('【'+sect.name+'】不敵妖王，退讓 '+spoils.length+' 格領地，被掠走靈石 '+Math.round(loot)+' 枚，元氣受損。','bad');
 this.addGrudge({sectId:sect.id},{sectId:null,name:king.name},30,`妖王${king.name}奪靈脈掠山門`,false);
 }else if(sect.peakRealm>=king.tier&&!sect.guardianBeast&&this.chance(0.18)){
@@ -1484,10 +1657,14 @@ sect.guardianBeast=king.name;sect.guardianTier=king.tier;
 this.stats.demonSubdued++;this.addKarma(sect,12,0);this.addKarma(king,14,0); // 化干戈、收服護宗，雙方善業
 this.log('【'+sect.name+'】強者出手鎮壓，'+this.demonLabel(king)+'俯首稱臣，成為護宗靈獸，鎮守山門、震懾群妖！','major');
 }else if(this.chance(0.42)){ // 斬妖
+this.damageArray(sect,0.15,'妖王進犯');
+if((sect.rank||0)>=2&&!sect.evil)this.addKarma(sect,8,0); // 聖地斬妖護佑一方，積善業
 this.stats.demonKilled++;
 this.killDemonKing(king,'進犯【'+sect.name+'】時被斬於山門之外，內丹與巢穴積蓄盡歸【'+sect.name+'】',sect);
 }else{ // 擊退重傷
 king.power=Math.max(8,king.power*0.62);
+this.damageArray(sect,0.15,'妖王進犯');
+if((sect.rank||0)>=2&&!sect.evil)this.addKarma(sect,8,0); // 聖地擊退妖王護佑一方，積善業
 this.log('【'+sect.name+'】擊退'+this.demonLabel(king)+'，妖王重傷遁回巢穴，數十年不敢再犯。','good');
 }
 }
@@ -1630,12 +1807,12 @@ grade>=4?'major':'good');
       const members=bySect[s.id]||[];
       s.members=members.length;
       // 單趟聚合（效能）：聲望/最高境界/職業/最強者/前三精英/天驕分
-      let prestige=0,peak=0,prof=0,alch=0,forg=0,elite=0,prodigy=0;
+      let prestige=0,peak=0,prof=0,alch=0,forg=0,arrM=0,elite=0,prodigy=0;
       const top=[0,0,0];let strongest=null;
       for(const a of members){
         const rr=a.realm*a.realm;prestige+=rr;
         if(a.realm>peak)peak=a.realm;
-        if(a.profession){prof++;if(a.profession==='煉丹師')alch++;else if(a.profession==='煉器師')forg++;}
+        if(a.profession){prof++;if(a.profession==='煉丹師')alch++;else if(a.profession==='煉器師')forg++;else if(a.profession==='陣法師')arrM++;}
         if(!strongest||a.realm>strongest.realm||(a.realm===strongest.realm&&a.progress>strongest.progress))strongest=a;
         if(rr>top[0]){top[2]=top[1];top[1]=top[0];top[0]=rr}
         else if(rr>top[1]){top[2]=top[1];top[1]=rr}
@@ -1643,14 +1820,14 @@ grade>=4?'major':'good');
         if(a.realm>=2)prodigy+=Math.min(6,a.realm/Math.max(20,a.age)*60);
       }
       s.prestige=prestige;s.peakRealm=peak;s.professions=prof;
-      s.alchemists=alch;s.forgers=forg;s.strongest=strongest;
+      s.alchemists=alch;s.forgers=forg;s.arrayMasters=arrM;s.strongest=strongest;
       s.eliteScore=top[0]+top[1]+top[2]+prodigy; // 大比戰力
       s.fame=(s.fame||0)*0.98; // 大比聲望逐年淡忘
     }
     // 聚合弟子依宗門實力分配（其餘為散修）
     const poolTotal=this.pool[1]+this.pool[2];
     const weights=this.sects.map(s=>(Math.max(1,s.prestige)+s.territory.size*2+Math.min(150,(s.wealth||0)*0.012))
-       *(1-(s.moraleShock||0))*(1+this.karmaFactor(s)*0.10)); // 富宗/功德宗門招收更廣；業障宗門人心離散
+       *(1-(s.moraleShock||0))*(1+this.karmaFactor(s)*0.10)*(1+(s.rank||0)*0.08)); // 富宗/功德/高品階宗門招收更廣；業障宗門人心離散
     const wSum=weights.reduce((a,b)=>a+b,0)||1;
     this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
     for(const s of this.sects)if(s.moraleShock)s.moraleShock*=0.90; // 士氣震盪逐年平復
@@ -1676,38 +1853,72 @@ for(const idx of s.territory)this.tiles[idx].sectId=null;
           :`【${s.name}】傳承斷絕，領地重歸無主，消散於歲月長河。`,'major');return false}
       return true;
     });
+    for(const s of this.sects)this.sectArrayYear(s); // 護宗大陣修建/維護/衰減
+    this.updateSectRanks(); // 品階晉升/跌落/道統易主（遲滯+冷卻）
     // 正魔大戰 / 宗門戰爭
     if(this.sects.length>=2&&this.chance(Math.min(0.14,0.045*this.calamityMult('war')))){
       let a=this.pick(this.sects);let b=this.pick(this.sects);
       // 宿怨深重者優先開戰（結仇引發宗門戰/正魔大戰升級）
+      let hotWar=false;
       const hot=this.grudges.filter(g=>g.holderSectId&&g.targetSectId&&g.intensity>=45
         &&!this.allianceBetween(g.holderSectId,g.targetSectId));
       if(hot.length&&this.chance(0.65)){
         const g=this.pick(hot);
         const ga=this.sectById(g.holderSectId),gb=this.sectById(g.targetSectId);
-        if(ga&&gb){a=ga;b=gb;this.stats.warsTriggered++;}
+        if(ga&&gb){a=ga;b=gb;this.stats.warsTriggered++;hotWar=true;}
+      }
+      let rankChallenge=false;
+      if(!hotWar){ /* 高品階招忌：低品階聯手挑戰、魔道覬覦聖地/道統 */
+        const high=this.sects.filter(s=>(s.rank||0)>=2);
+        if(high.length&&this.chance(0.38)){
+          const target=this.pick(high);
+          const challengers=this.sects.filter(s=>s!==target&&!this.allianceBetween(s.id,target.id)
+            &&((s.rank||0)<(target.rank||0)||s.evil!==target.evil));
+          if(challengers.length){
+            const evilCh=challengers.filter(s=>s.evil&&!target.evil);
+            a=this.pick(evilCh.length&&this.chance(0.6)?evilCh:challengers);
+            b=target;rankChallenge=true;
+            this.stats.rankChallenges=(this.stats.rankChallenges||0)+1;
+          }
+        }
       }
       if(a!==b&&this.allianceBetween(a.id,b.id))b=null; // 同盟不開戰（背盟另為事件）
       if(a&&b&&a!==b){
         const righteousVsEvil=a.evil!==b.evil;
-        this.log(righteousVsEvil
+        this.log(rankChallenge
+          ?`${a.evil&&!b.evil?'魔道覬覦':'道統爭奪'}！【${a.name}】挑戰${this.rankLabel(b)}【${b.name}】，欲奪其聲望與領地，血戰於${this.pick(this.villages).name}外。`
+          :righteousVsEvil
           ?`正魔大戰爆發！【${a.name}】與【${b.name}】血戰於${this.pick(this.villages).name}外。`
           :`【${a.name}】與【${b.name}】為爭奪靈石礦脈開戰。`,'major');
         // 同時為雙方盟友者左右為難、保持中立，不兩邊出兵
         const aAllies=this.alliesOf(a.id).filter(s=>s.id!==b.id&&!this.allianceBetween(s.id,b.id));
         const bAllies=this.alliesOf(b.id).filter(s=>s.id!==a.id&&!this.allianceBetween(s.id,a.id));
         const allyBonus=(s,allies)=>allies.reduce((sum,al)=>sum+this.sectStrength(al)*0.35,0);
+        let coalitionBonus=0;
+        if(rankChallenge){ // 低品階宗門聯手挑戰高品階（非雙方盟友者助陣挑戰方）
+          const coalition=this.sects.filter(s=>s!==a&&s!==b&&(s.rank||0)<(b.rank||0)
+            &&!this.allianceBetween(s.id,b.id)&&!this.allianceBetween(s.id,a.id))
+            .sort((x,y)=>this.sectStrength(y)-this.sectStrength(x)).slice(0,2);
+          coalitionBonus=coalition.reduce((sum,s)=>sum+this.sectStrength(s)*0.18,0);
+          if(coalition.length)this.log(`低品階宗門聯手！${coalition.map(s=>'【'+s.name+'】').join('')}助【${a.name}】挑戰${this.rankLabel(b)}【${b.name}】。`,'major');
+        }
         if(aAllies.length)this.log(`【${a.name}】盟友${aAllies.map(s=>'【'+s.name+'】').join('')}依約出兵相助！`,'major');
         if(bAllies.length)this.log(`【${b.name}】盟友${bAllies.map(s=>'【'+s.name+'】').join('')}依約出兵相助！`,'major');
-        const winner=this.sectStrength(a)+allyBonus(a,aAllies)>=this.sectStrength(b)+allyBonus(b,bAllies)?a:b;
+        const aPower=this.sectStrength(a)+allyBonus(a,aAllies)+coalitionBonus; // 攻方：實力（含品階）+盟友+聯手
+        const bPower=this.sectDefensePower(b)+allyBonus(b,bAllies); // 守方另享護宗大陣加成
+        const winner=aPower>=bPower?a:b;
         const loser=winner===a?b:a;
         const spoils=[...loser.territory]
           .sort((x,y)=>Math.hypot(this.tiles[x].x-winner.x,this.tiles[x].y-winner.y)
                         -Math.hypot(this.tiles[y].x-winner.x,this.tiles[y].y-winner.y))
-          .slice(0,this.ri(3,10));
+          .slice(0,loser===b?Math.max(1,this.ri(3,10)-Math.floor((b.arrayLevel||0)/2)):this.ri(3,10)); // 守方大陣護住核心領地，戰利品減少
         for(const idx of spoils){loser.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id}
         this.maxTerritory=Math.max(this.maxTerritory,winner.territory.size);
         if(spoils.length)this.log(`【${winner.name}】大勝，奪取【${loser.name}】${spoils.length} 格領地與資源。`,'major');
+this.damageArray(loser,Math.min(2.0,0.7+Math.abs(aPower-bPower)*0.035),'宗門大戰'); // 大敗者護宗大陣受損
+this.damageArray(winner,0.2,'宗門大戰');
+if(rankChallenge&&winner===a)this.addKarma(a,0,22); // 道統爭奪殺戮，挑戰得手者結惡業
+if(rankChallenge&&winner===b&&!b.evil)this.addKarma(b,14,0); // 聖地/道統守土護道，積善業
 this.addKarma(winner,0,winner.evil?18:8); // 宗門戰掠地，勝者結惡業（正道亦然，較輕）
 if(loser.evil&&!winner.evil)this.addKarma(winner,12,0); // 伐魔有功，善業相抵
 this.market.shock=Math.min(60,this.market.shock+8); // 戰亂衝擊坊市
@@ -1729,7 +1940,7 @@ this.log('戰火波及藏經閣，《'+burned.name+'》焚毀失傳。','bad');
         for(const s of [a,b]){
           const foe=s===a?b:a;
           for(const m of this.agents.filter(p=>p.alive&&p.sectId===s.id)){
-            if(this.chance(0.045)){
+            if(this.chance(s===b?0.045*(1-Math.min(0.45,(b.arrayLevel||0)*0.05)):0.045)){ // 守方弟子受護宗大陣庇護，傷亡減少
               const killer=foe.strongest&&foe.strongest.alive?foe.strongest:null;
               this.kill(m,`隕落於與【${foe.name}】的宗門大戰${killer?'，死於'+killer.name+'之手':''}`,
                 m.realm>=4,{cat:'war',killer});
@@ -1739,7 +1950,11 @@ this.log('戰火波及藏經閣，《'+burned.name+'》焚毀失傳。','bad');
         }
         // 滅門：敗者元氣大傷且實力懸殊
         const loserAlive=this.agents.filter(p=>p.alive&&p.sectId===loser.id);
-        if((loserAlive.length<=2||loser.territory.size<40)&&this.sectStrength(winner)>this.sectStrength(loser)*1.6&&this.chance(0.30)){
+        const destroyThreat=(loserAlive.length<=2||loser.territory.size<40)&&this.sectStrength(winner)>this.sectStrength(loser)*1.6;
+        if(destroyThreat&&(loser.arrayLevel||0)>=2.5){
+          this.damageArray(loser,2.2,'滅門之戰');
+          this.log(`【${winner.name}】欲滅【${loser.name}】滿門，卻被其護宗大陣死死擋住，攻山三日不下，只得退兵——大陣護住了山門香火！`,'major');
+        }else if(destroyThreat&&this.chance(0.30)){
            loser.destroyedBy=winner.name;this.stats.sectsDestroyed++;
 this.addKarma(winner,0,80); // 滅門之禍，宗門共業極重
 if(winner.strongest&&winner.strongest.alive)this.addKarma(winner.strongest,0,36);
@@ -1758,13 +1973,13 @@ if(winner.strongest&&winner.strongest.alive)this.addKarma(winner.strongest,0,36)
     const contenders=this.sects.filter(s=>s.members>0);
     if(contenders.length<2)return;
     const scored=contenders.map(s=>({sect:s,
-      score:(s.eliteScore||0)+s.peakRealm*8+Math.log10(s.disciples+10)*6
+      score:(s.eliteScore||0)+s.peakRealm*8+Math.log10(s.disciples+10)*6+(s.rank||0)*3
 +Math.min(10,(s.artifacts||0)*0.05)+this.alliesOf(s.id).length*3
 +Math.min(9,Math.log10((s.wealth||0)+10)*2.2)+(s.guardianTier||0)*3.5
 +(s.techniqueBonus||0)*22+(this.rng()-0.5)*36})) // 臨場發揮＋盟友/財富/護宗靈獸/功法助陣
       .sort((a,b)=>b.score-a.score);
     const fameGain=[30,15,8];
-    scored.slice(0,3).forEach((r,i)=>{r.sect.fame=(r.sect.fame||0)+fameGain[i]});
+    scored.slice(0,3).forEach((r,i)=>{r.sect.fame=(r.sect.fame||0)+fameGain[i]*(1+(r.sect.rank||0)*0.15)}); // 高品階大比聲望更盛
     const winner=scored[0].sect;
     const last=[...scored].reverse().map(r=>r.sect)
       .find(s=>s!==winner&&!this.allianceBetween(winner.id,s.id))||winner; // 大比領地不取自盟友
@@ -2099,7 +2314,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     c.phase='calm';c.count++;this.stats.calamities++;
     c.lastKind=c.kind;c.kind=null;c.nextAt=this.year+this.ri(340,620);
     this.qi=Math.min(2.1,this.qi+0.32);this.qiTrend+=0.010; // 渡劫後靈氣回升
-    for(const s of this.sects)s.fame=(s.fame||0)+8+c.intensity*4; // 倖存宗門聲望獎勵
+    for(const s of this.sects){s.fame=(s.fame||0)+8+c.intensity*4+(s.arrayLevel||0); // 倖存宗門聲望獎勵（大陣護山者更盛）
+      if((s.arrayLevel||0)>=4){if(s.evil)this.addKarma(s,0,6);else this.addKarma(s,10,0);}} // 大陣護佑一方渡劫，正道積善業
     this.merit=Math.min(200,this.merit+20);
     this.log(`🌅 量劫渡過！【${kind.name}】之劫終告平息（歷代第 ${c.count} 次渡劫），靈氣回升，倖存宗門聲望大振，修真界百廢待興。`,'major');
     c.intensity=0;
@@ -2121,8 +2337,12 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     const kind=c.kind,inten=c.intensity; // active
     this.qi=Math.max(0.50,this.qi-(kind==='qiDecline'?0.0040:0.0012)*inten);
     this.market.shock=Math.min(60,this.market.shock+0.35*inten);
-    this.pool[1]=Math.max(0,this.pool[1]*(1-0.0010*inten)); // 無名弟子折損（小幅，不動搖底座）
-    this.pool[2]=Math.max(0,this.pool[2]*(1-0.0007*inten));
+    const arrayCover=this.sects.length?Math.min(0.5,
+      this.sects.reduce((sum,s)=>sum+Math.min(0.5,(s.arrayLevel||0)*0.05)*(s.disciples||0),0)
+      /Math.max(1,this.sects.reduce((sum,s)=>sum+(s.disciples||0),0))):0; // 護宗大陣覆蓋弟子比例，量劫減損
+    this.pool[1]=Math.max(0,this.pool[1]*(1-0.0010*inten*(1-arrayCover))); // 無名弟子折損（小幅，不動搖底座）
+    this.pool[2]=Math.max(0,this.pool[2]*(1-0.0007*inten*(1-arrayCover)));
+    for(const s of this.sects)if((s.arrayLevel||0)>0)s.arrayLevel=Math.max(0,s.arrayLevel-0.01*inten); // 大陣抵禦量劫，陣紋損耗
     if(kind==='beastSurge'&&this.chance(0.045*inten)){
       const wild=this.demonKings.filter(k=>k.alive&&k.state==='wild');
       this.leadBeastTide(wild.length?this.pick(wild):null,true); // 突破獸潮冷卻，仍有單村損失上限
@@ -2131,7 +2351,9 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       for(const s of this.sects)if(s.evil)s.wealth=(s.wealth||0)+6*inten; // 魔道趁劫斂財擴張
     if((kind==='greatWar'||kind==='beastSurge')&&this.chance(0.10*inten)){
       const v=this.pick(this.villages);
-      const loss=Math.round(v.pop*0.004*inten);
+      const vTile=this.tile(v.x,v.y);
+      const vOwner=vTile&&vTile.sectId?this.sectById(vTile.sectId):null;
+      const loss=Math.round(v.pop*0.004*inten*(1-Math.min(0.5,(vOwner?(vOwner.arrayLevel||0):0)*0.06))); // 領地大陣庇護凡人
       v.pop=Math.max(80,v.pop-loss);
       if(loss>200)this.log(`量劫波及凡人：${v.name}受${kind==='greatWar'?'戰火':'獸潮'}波及，死傷流離 ${loss.toLocaleString()} 人。`,'bad');
     }
@@ -2246,7 +2468,9 @@ if(!Number.isFinite(f.karmaNet))f.karmaNet=Math.round((f.karmaGood||0)-(f.karmaB
 w.stats=Object.assign({karmaGoodGained:0,karmaBadGained:0,karmaAtonements:0,
 karmaRetributions:0,karmaGratitude:0,karmaLightning:0,karmaHeartDemons:0,
 demonFireCultivators:0,tribAttemptsGood:0,tribDeathsGood:0,
-tribAttemptsBad:0,tribDeathsBad:0,tribAttemptsNeutral:0,tribDeathsNeutral:0},w.stats);
+tribAttemptsBad:0,tribDeathsBad:0,tribAttemptsNeutral:0,tribDeathsNeutral:0,
+sectPromotions:0,sectDemotions:0,daotongUsurpations:0,rankChallenges:0,
+arrayBroken:0,arrayRaidsRepelled:0,arrayMaxLevel:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // tiles 重建（moist 僅生成期使用，還原為中性值）
       w.tiles=[];
@@ -2274,6 +2498,22 @@ tribAttemptsBad:0,tribDeathsBad:0,tribAttemptsNeutral:0,tribDeathsNeutral:0},w.s
           if(a.alive&&a.sectId===s.id&&(!s.strongest||a.realm>s.strongest.realm
             ||(a.realm===s.strongest.realm&&a.progress>s.strongest.progress)))
             s.strongest=a;
+        // 品階/大陣欄位預設：舊存檔無此欄位時依現況推算品階、大陣以弟子/財富估計
+        if(!Number.isFinite(s.arrayLevel))
+          s.arrayLevel=Math.min(6,(s.disciples||0)/900+(s.wealth||0)/15000);
+        s.arrayLevel=Math.max(0,Math.min(ARRAY_MAX,s.arrayLevel));
+        if(!Number.isFinite(s.arrayMasters))s.arrayMasters=0;
+        s.rankScore=w.sectRankScore(s);
+        if(!Number.isInteger(s.rank)||s.rank<0||s.rank>3){
+          s.rank=w.rankForScore(s.rankScore,0);s.rankSince=w.year;
+        }
+        if(!Number.isFinite(s.rankSince))s.rankSince=w.year;
+      }
+      // 道統唯一性裁決（舊存檔推算或損壞存檔可能出現多席道統）
+      for(const evilFlag of [false,true]){
+        const holders=w.sects.filter(s=>!!s.evil===evilFlag&&(s.rank||0)>=3)
+          .sort((x,y)=>y.rankScore-x.rankScore);
+        for(const extra of holders.slice(1))extra.rank=2;
       }
       if(typeof d.tiles.sect==='string'&&d.tiles.sect.length===W*H){
         const alphabet='0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -2307,7 +2547,7 @@ tribAttemptsBad:0,tribDeathsBad:0,tribAttemptsNeutral:0,tribDeathsNeutral:0},w.s
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -2519,8 +2759,17 @@ btn.disabled=world.merit<c;});
     const sects=[...world.sects].sort((a,b)=>b.prestige-a.prestige).slice(0,12);
     const champion=world.lastTournament&&world.lastTournament.results[0]
       ?world.lastTournament.results[0].name:null;
+    const rankStatsEl=$('sect-rank-stats');
+    if(rankStatsEl){
+      const rs=world.sectRankStats();
+      rankStatsEl.textContent='品階：👑道統/魔道至尊 '+rs.counts[3]+' · ✨聖地 '+rs.counts[2]
+        +' · 🏯大宗門 '+rs.counts[1]+' · 🌱小宗門 '+rs.counts[0]
+        +(rs.topArray&&(rs.topArray.arrayLevel||0)>=1?' ｜ 🛡大陣最高【'+rs.topArray.name+'】Lv.'+Math.floor(rs.topArray.arrayLevel):'')
+        +' ｜ 歷代晉升 '+world.stats.sectPromotions+' 次 · 道統爭奪 '+(world.stats.rankChallenges||0)
+        +' 次 · 大陣告破 '+(world.stats.arrayBroken||0)+' 次';
+    }
     $('sect-list').innerHTML=sects.length?sects.map(s=>
-      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="meta">[${s.alignment}]</span>
+      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''} <span class="meta">[${s.alignment}]</span>
        <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · ${(()=>{const c=world.coreTechnique(s);return c?'📜《'+c.name+'》'+TECHNIQUE_GRADES[c.grade].name+' · ':''})()}💰${fmt(Math.round(s.wealth||0))}靈石${s.guardianBeast?' · 🐺護宗'+s.guardianBeast:''} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年${world.karmaIcon(s)?' · '+world.karmaIcon(s):''} · 共業善${Math.round(s.karmaGood||0)}/惡${Math.round(s.karmaBad||0)}</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
 

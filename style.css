@@ -92,3 +92,9 @@ footer strong{color:var(--gold2)}
 .ascended-dead{opacity:.55}
 
 #karma-stats{border-top:none;padding-top:0;margin:0 0 8px}
+
+#sect-rank-stats{border-top:none;padding-top:0;margin:0 0 8px}
+.rank-badge{border-radius:4px;padding:0 6px;font-size:12px;font-weight:700;color:#0b0f14;background:#9db0a8;white-space:nowrap}
+.rank-badge.rank-1{background:#3ec6a7}
+.rank-badge.rank-2{background:#c77dff}
+.rank-badge.rank-3{background:#ffd60a;box-shadow:0 0 8px rgba(255,214,10,.55)}
