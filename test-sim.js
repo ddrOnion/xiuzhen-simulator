@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -36,6 +36,17 @@ console.log('死因分佈:', Object.entries(world.deathCauses).sort((a,b)=>b[1]-
   .map(([k,v]) => `${DEATH_CAUSES[k] ? DEATH_CAUSES[k].label : k}${v}`).join(' '));
 console.log(`恩怨: 結仇累計${st.grudgesFormed} 現存${world.grudges.length} 同盟累計${st.alliancesFormed} 現存${world.alliances.length} 背盟${st.betrayals} 賠償${st.compensations} 聯姻${st.marriages}`);
 console.log(`戰鬥: 交手${st.battles} 擊殺${st.killsByCultivator} 暗殺${st.assassinations} 護道救援${st.rescues} 追殺令${st.bountiesIssued} 宿怨引戰${st.warsTriggered} 滅門${st.sectsDestroyed} 轉世${st.reincarnations}`);
+const gradeCounts=[0,0,0,0,0,0];
+for(const s of world.sects)for(const t of (s.techniques||[]))gradeCounts[t.grade]++;
+console.log(`功法: 獲得${st.techniquesGained} 失傳${st.techniquesLost} 遺落玉簡${world.legacyPool.length} 現存天下${gradeCounts.slice(1).reduce((a,b)=>a+b,0)}部 (${[1,2,3,4,5].map(g=>TECHNIQUE_GRADES[g].name+gradeCounts[g]).join(' ')}) 來源=${JSON.stringify(world.techniqueSources)}`);
+console.log('藏經閣:', [...world.sects].sort((a,b)=>world.libraryDepth(b)-world.libraryDepth(a)).slice(0,4)
+.map(s=>{const c=world.coreTechnique(s);return s.name+' 鎮宗《'+(c?c.name:'無')+'》'+(c?TECHNIQUE_GRADES[c.grade].name:'')+' 藏經'+(s.techniques||[]).length+'部 修煉+'+Math.round((s.techniqueBonus||0)*100)+'%'}).join('；'));
+const aliveKings=world.demonKings.filter(k=>k.alive);
+console.log(`妖族: 妖王歷代${st.demonKingsBorn} 化形${st.demonTransformed} 獸潮${st.beastTides} 靈脈之爭${st.demonWars} 收服${st.demonSubdued} 斬殺${st.demonKilled} 現存${aliveKings.length}位`);
+console.log('當世妖王:', aliveKings.map(k=>world.demonLabel(k)+(k.state==='guardian'?'(護宗)':'(野)')).join(' ')||'無');
+console.log(`坊市: 繁榮現值${world.market.prosperity.toFixed(1)} 範圍${st.prosperityMin.toFixed(1)}-${st.prosperityMax.toFixed(1)} 物價${world.market.priceIndex.toFixed(2)} 拍賣${st.auctions}場 大集${st.marketFairs}次 流通${Math.round(st.marketVolume)}靈石`);
+console.log('富宗榜:', [...world.sects].sort((a,b)=>(b.wealth||0)-(a.wealth||0)).slice(0,4)
+.map(s=>s.name+' '+Math.round(s.wealth||0)+'靈石').join('；'));
 
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
 assert(world.cumulative[2] > 0, '應有人築基');
@@ -78,6 +89,22 @@ assert(world.sects.every(s => Number.isFinite(s.pills) && s.pills >= 0
 assert(inv.pills < 100000 && inv.artifacts < 100000, '庫存總量未無限膨脹');
 assert(world.supplyBonus >= 0 && world.supplyBonus <= 0.15, '供給加成在上限內');
 assert(world.population() > 0 && Number.isFinite(world.population()), '人口正常');
+if (years >= 1000) {
+assert(st.techniquesGained > 0, `功法獲得機制有觸發（獲得${st.techniquesGained}）`);
+assert(world.sects.some(s => (s.techniques||[]).length > 0 && world.coreTechnique(s)), '有宗門具鎮宗功法/藏經閣');
+assert(st.demonKingsBorn > 0, `妖王孕育機制有觸發（歷代${st.demonKingsBorn}）`);
+assert(st.beastTides > 0, `獸潮有發生（${st.beastTides}次）`);
+assert(st.auctions > 0 && st.marketFairs > 0, `拍賣/坊市大集有舉辦（拍賣${st.auctions} 大集${st.marketFairs}）`);
+assert(st.prosperityMax > st.prosperityMin, '坊市繁榮度有波動');
+}
+assert(world.sects.every(s => Number.isFinite(s.wealth||0) && (s.wealth||0) >= 0), '各宗財富無 NaN/負數');
+assert(world.sects.every(s => (s.techniqueBonus||0) >= 0 && (s.techniqueBonus||0) <= 0.20), '功法修煉加成在上限內');
+assert(world.sects.every(s => (s.techniques||[]).length <= 10), '藏經閣部數有上限');
+assert(world.techniquePoolBonus >= 0 && world.techniquePoolBonus <= 0.05, '功法聚合加成在上限內');
+assert(world.demonKings.filter(k=>k.alive).length <= 7, '當世妖王不超上限');
+assert(world.demonKings.every(k => Number.isFinite(k.power) && k.tier >= 3 && k.tier <= 7), '妖王等階/妖力正常');
+assert(Number.isFinite(world.market.prosperity) && world.market.prosperity >= 25 && world.market.prosperity <= 230, '坊市繁榮度在範圍內');
+assert(Number.isFinite(world.market.priceIndex) && world.market.priceIndex >= 0.5 && world.market.priceIndex <= 2.0, '靈石物價在範圍內');
 assert(cur.every(n => Number.isFinite(n) && n >= 0), '境界人數無 NaN/負數');
 assert(world.pool.every(n => Number.isFinite(n) && n >= 0), '弟子池無 NaN/負數');
 console.log('ALL ASSERTIONS PASSED');

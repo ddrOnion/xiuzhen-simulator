@@ -94,6 +94,25 @@ const DEATH_CAUSES={
 };
 const EVIL_SECTS = ['血煞教','合歡宗','萬毒門','幽冥教','天魔宗','屍傀宗','噬魂殿','血河派'];
 
+/* 功法品階：黃<玄<地<天<仙；bonus 為藏經閣底蘊換算修煉加成的權重（總加成另有上限） */
+const TECHNIQUE_GRADES = [
+null,
+{ name:'黃階', color:'#b8a888'},
+{ name:'玄階', color:'#7fb069'},
+{ name:'地階', color:'#5a8dee'},
+{ name:'天階', color:'#c77dff'},
+{ name:'仙階', color:'#ffd60a'},
+];
+const TECHNIQUE_NAMES = {
+1:['青木訣','引氣訣','淬體功','小周天吐納法','鐵布衫','長春功','烈火掌','寒冰訣','厚土功','庚金劍訣'],
+2:['玄水真訣','紫霞神功','太乙玄功','九轉玄功殘篇','大衍訣','青元劍訣','玄陰經','烈陽功','厚土載物訣','驚雷訣'],
+3:['地煞真經','太玄經','九幽玄冥訣','大日如來經','玄天斬靈劍訣','五行輪轉功','太陰真經','太陽真經','山海經注','龍象般若功'],
+4:['天罡真經','太上忘情錄','九天玄女經','大自在天魔經','誅仙劍訣','周天星辰訣','混元一氣功','天魔策','長生訣','戰神圖錄'],
+5:['仙帝經','混沌真經','鴻蒙紫氣訣','太初仙經','造化玉牒殘篇','不滅仙經','飛仙訣','羽化仙經'],
+};
+const DEMON_SPECIES = ['赤焰虎王','九尾妖狐','碧水蛟王','玄甲龜王','雷翼鷹王','噬月狼王','青鱗蟒王','金翅大鵬','幽冥豹王','熔岩巨猿','寒冰鳳王','毒霧蛛后'];
+const DEMON_TIERS = {3:'結丹大妖',4:'元嬰妖王',5:'化神妖皇',6:'煉虛妖尊',7:'合體妖聖'};
+
 /* ============ 隨機數（種子化） ============ */
 function hashSeed(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -133,13 +152,25 @@ class World{
     this.grudges=[];              // 恩怨錄：結仇紀錄
     this.alliances=[];            // 宗門同盟
     this.bounties=[];             // 追殺令/懸賞榜
-    this.reincarnationQueue=[];   // 轉世重修待降生
+     this.reincarnationQueue=[]; // 轉世重修待降生
+this.legacyPool=[]; // 遺落世間的傳承玉簡（強者隕落/宗門失傳後待有緣人）
+this.techniqueSources={}; // 功法獲得來源統計
+this.demonKings=[]; // 妖族：具名妖王（巢穴孕育，可化形/統御獸潮/被收服）
+this.nextDemonId=1;
+this.lastBeastTideYear=-99; // 獸潮冷卻，避免連年滅村
+this.techniquePoolBonus=0; // 全天下功法底蘊對聚合弟子突破率的加成（上限 0.05）
+this.market={prosperity:100,priceIndex:1,shock:0}; // 坊市繁榮度/靈石物價/戰爭獸潮衝擊
     this.stats={pillsProduced:0,artifactsProduced:0,pillsConsumed:0,artifactsConsumed:0,
       tournaments:0,chosenBorn:0,secretRuns:0,secretEntrants:0,secretDeaths:0,
       secretFortunes:0,secretArtifacts:0,secretPills:0,
       battles:0,killsByCultivator:0,grudgesFormed:0,alliancesFormed:0,betrayals:0,
       warsTriggered:0,sectsDestroyed:0,reincarnations:0,bountiesIssued:0,
-      assassinations:0,rescues:0,compensations:0,marriages:0};
+       assassinations:0,rescues:0,compensations:0,marriages:0,
+techniquesGained:0,techniquesLost:0,
+demonKingsBorn:0,demonTransformed:0,beastTides:0,demonWars:0,
+demonSubdued:0,demonKilled:0,
+auctions:0,marketFairs:0,marketVolume:0,
+prosperityMin:100,prosperityMax:100};
     this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
@@ -303,8 +334,10 @@ class World{
     if(this.year%5===0)this.agents=this.agents.filter(a=>a.alive||a.realm>=8); // 渡劫以上留名青史（其餘強者見隕落榜）
     this.poolYear();
     this.relationsYear(); // 戰鬥/結仇/同盟/尋仇/追殺令
-    this.sectYear();
-    if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
+     this.sectYear();
+this.demonYear(); // 妖族：妖王孕育/化形/獸潮/爭奪靈脈
+this.marketYear(); // 坊市：繁榮度與靈石物價隨勢力、供給、戰亂波動
+if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.chosenYear();
     this.dynastyYear();
     this.worldEvents();
@@ -313,12 +346,13 @@ class World{
   /* 聚合弟子池：凡人測靈根→煉氣大軍，逐級淘汰形成金字塔 */
   poolYear(){
     const territory=this.sects.reduce((sum,s)=>sum+(s.territory?s.territory.size:0),0);
-    const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400); // 宗門招收弟子/測靈根
+    const avgWealth=this.sects.length?this.sects.reduce((sum,s)=>sum+(s.wealth||0),0)/this.sects.length:0;
+const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.25,avgWealth/60000); // 宗門招收弟子/測靈根，富宗招收更廣
     const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity;
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
       // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
-      const up=this.pool[from]*upRate*(0.7+this.qi*0.3)*(1+this.supplyBonus);
+      const up=this.pool[from]*upRate*(0.7+this.qi*0.3)*(1+this.supplyBonus+this.techniquePoolBonus);
       const dead=this.pool[from]*deathRate;
       this.pool[from]-=up+dead; this.pool[from+1]+=up;
       this.cumulative[from+1]+=Math.round(up);
@@ -368,13 +402,14 @@ class World{
     if(a.chosen)r*=1.35; // 氣運之子：天命所歸，修煉速度遠勝常人
     if(a.sectId){r*=1.55;const s=this.sectById(a.sectId);
       if(s&&s.professions)r*=1+Math.min(0.35,s.professions*0.05);
-      if(s)r*=1+(s.pillBonus||0)*0.6+(s.artifactBonus||0)*0.4; // 丹藥/法寶供給
+      if(s)r*=1+(s.pillBonus||0)*0.6+(s.artifactBonus||0)*0.4+(s.techniqueBonus||0); // 丹藥/法寶供給＋藏經閣功法（封頂+25%）
       const tt=this.tile(a.x,a.y);
       if(tt&&tt.sectId===a.sectId&&tt.resource)r*=1.3; // 宗門領地內的資源加成
     }
-    const t=this.tile(a.x,a.y);
-    if(t){
-      if(t.type==='spiritMt')r*=1.45;
+    if(a.technique)r*=1+a.technique.grade*0.025; // 個人功法（仙階封頂約+12.5%）
+const t=this.tile(a.x,a.y);
+if(t){
+if(t.type==='spiritMt')r*=1.45;
       if(t.resource==='paradise')r*=1.8;
       if(t.resource==='dragonVein')r*=2.0;
       if(t.resource==='spring'||t.resource==='herb')r*=1.25;
@@ -432,6 +467,7 @@ class World{
     // 氣運之子奇遇不斷：墜崖得傳承、坊市撿漏、古洞府認主……
     if(a.chosen&&this.chance(0.02)){
       a.progress+=0.3;a.luck=Math.min(2.8,a.luck+0.05);
+if(this.chance(0.35))this.gainPersonalTechnique(a,this.pick([3,3,4]),'奇遇傳承');
       this.log(`氣運之子 ${a.name} ${this.pick(['墜崖不死，反得上古傳承','於坊市低價淘得蒙塵古寶','誤入古修洞府，禁制自行開啟','救下重傷妖王，得其精血洗髓'])}，修為精進！`,'major');
     }
     if(a.realm>=REALMS.length-1)return; // 混元聖人，與天同壽
@@ -461,12 +497,13 @@ class World{
     let p=REALMS[from].rate*(0.72+a.luck*0.28)*(a.root?Math.min(1.35,0.65+a.root.mult*0.28):1);
     if(a.sectId){p*=1.12;const s=this.sectById(a.sectId);
       if(s){
-        p*=1+(s.pillBonus||0)+(s.artifactBonus||0)*0.5; // 丹藥護法、法寶鎮壓心魔
+        p*=1+(s.pillBonus||0)+(s.artifactBonus||0)*0.5+(s.techniqueBonus||0)*0.7; // 丹藥護法、法寶鎮壓心魔、功法指引衝關
         const dose=Math.min(s.pills||0,1+from);         // 衝關實際消耗丹藥庫存
         s.pills-=dose;this.stats.pillsConsumed+=dose;
       }}
     if(a.body)p*=1.15;
-    if(a.chosen)p*=1.15;
+if(a.chosen)p*=1.15;
+if(a.technique)p*=1+a.technique.grade*0.02;
     p=Math.min(0.97,p);
     a.progress=0;
     if(this.chance(p)){
@@ -544,15 +581,21 @@ class World{
       x:home.x,y:home.y,members:1,peakRealm:founder.realm,prestige:founder.realm*10,
       territory:new Set(),radius:2,disciples:0,professions:0,resources:0,resByType:{},
       pills:12,artifacts:4,pillBonus:0,artifactBonus:0,alchemists:0,forgers:0,
-      fame:0,tournamentWins:0};
+      fame:0,tournamentWins:0,techniques:[],techniqueBonus:0,
+wealth:200+founder.realm*140,guardianBeast:null,guardianTier:0};
     this.sects.push(sect);if(this._sectMap)this._sectMap.set(sect.id,sect);
     founder.sectId=sect.id;
-    this.claimTerritory(sect,2,true);
+this.claimTerritory(sect,2,true);
+// 鎮宗功法：創始人畢生所學入藏經閣（氣運之子/高階創始人品階更高）
+if(founder.technique)this.gainTechnique(sect,founder.technique.grade,'創始人傳承',{name:founder.technique.name});
+else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(founder.chosen?1:0)+(founder.realm>=5?1:0)),'開宗傳承');
     this.log(`${founder.chosen?'氣運之子 ':''}${founder.name} 於${TERRAINS[home.type].name}${home.resource?'（'+RESOURCES[home.resource].name+'）':''}開宗立派，創立【${name}】（${sect.alignment}）！`,'major');
   }
   sectStrength(s){
     return s.peakRealm*2.2+Math.log10((s.prestige||0)+10)*2+Math.log10((s.disciples||0)+10)*1.6
-      +s.resources*0.5+Math.min(2,(s.fame||0)/40); // 大比聲望亦助領地爭奪（有上限）
++s.resources*0.5+Math.min(2,(s.fame||0)/40) // 大比聲望亦助領地爭奪（有上限）
++Math.min(2.5,Math.log10((s.wealth||0)+10)*0.55) // 財富供養護山大陣/招攬客卿
++(s.guardianTier||0)*0.8+(s.techniqueBonus||0)*6; // 護宗靈獸與藏經閣底蘊
   }
   claimTerritory(sect,radius,force){
     for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
@@ -655,8 +698,7 @@ class World{
   this.reincarnationQueue.push({name:a.name,peak:a.peak,at:this.year+this.ri(18,90)});
   this.log(`${a.name} 一縷殘魂遁入輪迴，似留有前世記憶碎片，轉世重修之機緣已種下。`,'major');
   }
-  if(a.realm>=5&&this.chance(0.35))
-  this.log(`${a.name} 隕落前留下一枚傳承玉簡：「${entry.lastWords}」`,'major');
+  this.legacyTechnique(a); // 傳承玉簡入宗門藏經閣或遺落江湖
   }
   addGrudge(holder,target,intensity,reason,blood){
   if(!holder||!target)return;
@@ -704,7 +746,7 @@ class World{
   if(this.alliances.some(al=>(al.a===a.id&&al.b===b.id)||(al.a===b.id&&al.b===a.id)))return false;
   this.alliances.push({a:a.id,b:b.id,since:this.year,reason,strength:this.ri(40,80)});
   this.stats.alliancesFormed++;
-  this.log(`與結為同盟（${reason}），互為犄角，共禦外敵。`,'major');
+  this.log('【'+a.name+'】與【'+b.name+'】結為同盟（'+reason+'），互為犄角，共禦外敵。','major');
   return true;
   }
   issueBounty(killer,victim){
@@ -715,7 +757,7 @@ class World{
   by:victim.sectId?this.sectName(victim.sectId):victim.name+'親友',since:this.year});
   if(this.bounties.length>20)this.bounties.shift();
   this.stats.bountiesIssued++;
-  this.log(`追殺令出！${victim.sectId?'':victim.name+'親友'}懸賞 ${reward} 靈石，追殺 ${this.agentLabel(killer)}，生死不論。`,'major');
+  this.log('追殺令出！'+(victim.sectId?'【'+this.sectName(victim.sectId)+'】':victim.name+'親友')+'懸賞 '+reward+' 靈石，追殺 '+this.agentLabel(killer)+'，生死不論。','major');
   }
   onViolentDeath(victim,killer,reason){
   if(!killer)return;
@@ -741,7 +783,8 @@ class World{
   combatPower(a){
   const s=a.sectId?this.sectById(a.sectId):null;
   return a.realm*10+a.progress*6+(a.luck-1)*5+(a.pet?2:0)+(a.chosen?6:0)
-  +(s?(s.artifactBonus||0)*18:0)+(a.body?3:0)+this.rng()*7;
++(s?(s.artifactBonus||0)*18+(s.techniqueBonus||0)*14:0)
++(a.technique?a.technique.grade*0.9:0)+(a.body?3:0)+this.rng()*7;
   }
   fight(attacker,defender,reason,opts){
   opts=opts||{};
@@ -831,14 +874,16 @@ class World{
   if(g.intensity<=0){this.grudges.splice(this.grudges.indexOf(g),1);continue}
   const hs=g.holderSectId?this.sectById(g.holderSectId):null;
   const ts=g.targetSectId?this.sectById(g.targetSectId):null;
-  if(hs&&ts&&!g.blood&&g.intensity<72&&this.chance(0.02)){
-  if(this.chance(0.5)){
-  const pay=Math.min(ts.pills||0,this.ri(15,60));
-  ts.pills-=pay;hs.pills=(hs.pills||0)+pay;this.stats.compensations++;
-  this.log(`送上丹藥 ${pay} 枚賠償，勉強化干戈為玉帛。`,'good');
-  }else{
-  this.stats.marriages++;
-  this.log(`與聯姻結親，兩宗弟子結為道侶，宿怨漸消。`,'good');
+  if(hs&&ts&&!g.blood&&g.intensity<72&&this.chance(0.02+Math.min(0.03,(ts.wealth||0)/900000))){
+if(this.chance(0.5)){
+const pay=Math.min(ts.pills||0,this.ri(15,60));
+const stones=Math.min(ts.wealth||0,Math.round(this.ri(120,650)*this.market.priceIndex));
+ts.pills-=pay;hs.pills=(hs.pills||0)+pay;
+ts.wealth-=stones;hs.wealth=(hs.wealth||0)+stones;this.stats.compensations++;
+this.log('【'+ts.name+'】送上丹藥 '+pay+' 枚、靈石 '+stones.toLocaleString()+' 枚賠償【'+hs.name+'】，勉強化干戈為玉帛。','good');
+}else{
+this.stats.marriages++;
+this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親，兩宗弟子結為道侶，宿怨漸消。','good');
   this.formAlliance(hs,ts,'聯姻之好');
   }
   this.grudges.splice(this.grudges.indexOf(g),1);
@@ -868,7 +913,7 @@ class World{
   this.stats.betrayals++;
   const loot=Math.min(victim.pills||0,this.ri(10,50));
   victim.pills-=loot;betrayer.pills=(betrayer.pills||0)+loot;
-  this.log(`背盟！為奪寶物撕毀盟約，夜襲，掠走丹藥 ${loot} 枚，天下譁然。`,'major');
+  this.log('背盟！【'+betrayer.name+'】為奪寶物撕毀盟約，夜襲【'+victim.name+'】，掠走丹藥 '+loot+' 枚，天下譁然。','major');
   this.addGrudge({sectId:victim.id},{sectId:betrayer.id},70,'背盟夜襲奪寶',true);
   }
   }
@@ -921,7 +966,320 @@ class World{
   this.bounties=this.bounties.filter(b=>this.agents.some(a=>a.alive&&a.id===b.targetId));
   }
 
-  sectYear(){
+  /* ============ 功法傳承 ============ */
+rollTechniqueGrade(source){
+const weights={secret:[40,32,18,8,2],auction:[25,35,25,12,3],
+ruin:[30,35,22,10,3],founding:[55,35,9,1,0]}[source]||[45,33,15,6,1];
+let r=this.rng()*100;
+for(let g=1;g<=5;g++){r-=weights[g-1];if(r<=0)return g}
+return 1;
+}
+techniqueName(grade,legacyName){
+if(legacyName)return legacyName;
+return this.pick(TECHNIQUE_NAMES[grade]);
+}
+coreTechnique(s){
+if(!s||!s.techniques||!s.techniques.length)return null;
+return s.techniques.reduce((best,t)=>t.grade>best.grade?t:best,s.techniques[0]);
+}
+libraryDepth(s){ // 藏經閣底蘊：高階功法權重陡增
+return (s.techniques||[]).reduce((sum,t)=>sum+Math.pow(t.grade,1.6),0);
+}
+sectTechniqueBonus(s){ // 修煉加成封頂 +25%，突破另取其七成，避免金字塔失衡
+const core=this.coreTechnique(s);
+s.techniqueBonus=Math.min(0.20,Math.sqrt(this.libraryDepth(s))*0.02+(core?core.grade*0.012:0));
+return s.techniqueBonus;
+}
+gainTechnique(sect,grade,source,opts){
+opts=opts||{};
+if(!sect)return false;
+sect.techniques=sect.techniques||[];
+let name=this.techniqueName(grade,opts.name);
+if(sect.techniques.some(t=>t.name===name))name=name+'·殘卷';
+if(sect.techniques.some(t=>t.name===name))return false;
+if(sect.techniques.length>=10){ // 藏經閣有上限：只留更高階，低階淘汰
+const lowest=sect.techniques.reduce((lo,t)=>t.grade<lo.grade?t:lo,sect.techniques[0]);
+if(grade<=lowest.grade){
+sect.wealth=(sect.wealth||0)+grade*40*this.market.priceIndex; // 售予坊市換靈石
+return false;
+}
+sect.techniques.splice(sect.techniques.indexOf(lowest),1);
+}
+sect.techniques.push({name,grade,since:this.year,source});
+this.stats.techniquesGained++;
+this.techniqueSources[source]=(this.techniqueSources[source]||0)+1;
+this.sectTechniqueBonus(sect);
+if((grade>=3||opts.log)&&!opts.quiet)
+this.log('【'+sect.name+'】自'+source+'得【'+TECHNIQUE_GRADES[grade].name+'功法《'+name+'》】，藏經閣底蘊大增，門下修煉事半功倍！','major');
+return true;
+}
+gainPersonalTechnique(a,grade,source){
+if(a.technique&&a.technique.grade>=grade)return false;
+a.technique={name:this.techniqueName(grade),grade,since:this.year};
+this.stats.techniquesGained++;
+this.techniqueSources[source]=(this.techniqueSources[source]||0)+1;
+if(grade>=3||a.chosen)
+this.log((a.chosen?'氣運之子 ':'')+a.name+' 自'+source+'得【'+TECHNIQUE_GRADES[grade].name+'功法《'+a.technique.name+'》】，從此修行一日千里！','major');
+return true;
+}
+loseSectTechniques(s,reason){ // 宗門衰亡：功法失傳，偶有玉簡遺落世間待有緣人
+const lib=s.techniques||[];
+if(!lib.length)return;
+this.stats.techniquesLost+=lib.length;
+const core=this.coreTechnique(s);
+if(core&&core.grade>=3)
+this.log('【'+s.name+'】'+reason+'，鎮宗功法《'+core.name+'》（'+TECHNIQUE_GRADES[core.grade].name+'）就此失傳，藏經閣 '+lib.length+' 部功法散佚殆盡。','major');
+if(core&&this.chance(0.4)){
+this.legacyPool.push({name:core.name,grade:core.grade,from:s.name});
+const t=this.tile(s.x,s.y);
+if(t&&t.type!=='ocean'&&!t.resource)t.resource='ruin';
+this.log('傳聞【'+s.name+'】遺下一枚傳承玉簡，藏有《'+core.name+'》，散落江湖待有緣人。','good');
+}
+s.techniques=[];s.techniqueBonus=0;
+}
+legacyTechnique(a){ // 強者隕落留下傳承：入宗門藏經閣，或遺落為玉簡
+if(a.realm<6||!this.chance(0.30))return; // 煉虛以上強者隕落方留傳承玉簡
+const grade=a.realm>=9?this.pick([4,5]):a.realm>=7?this.pick([3,4]):this.pick([2,3]);
+const name=a.name+'真經';
+const sect=a.sectId?this.sectById(a.sectId):null;
+this.log(`${a.name} 隕落前留下一枚傳承玉簡，內藏畢生所學《${name}》（${TECHNIQUE_GRADES[grade].name}）。`,'major');
+if(sect)this.gainTechnique(sect,grade,'傳承玉簡',{name,quiet:true});
+else this.legacyPool.push({name,grade,from:a.name});
+}
+
+/* ============ 妖族崛起 ============ */
+demonLabel(k){return `${k.name}（${DEMON_TIERS[k.tier]||'大妖'}${k.transformed?'·已化形':''}）`}
+spawnDemonKing(){
+const nests=this.tiles.filter(t=>t.resource==='beast'
+&&!this.demonKings.some(k=>k.alive&&Math.hypot(k.x-t.x,k.y-t.y)<7));
+if(!nests.length)return;
+const nest=this.pick(nests);
+const tier=this.qi>1.3&&this.chance(0.3)?4:3;
+const king={id:this.nextDemonId++,name:this.pick(DEMON_SPECIES)+'・'+this.pick(GIVEN),
+tier,x:nest.x,y:nest.y,age:0,power:tier*10+this.rng()*8,transformed:false,
+alive:true,state:'wild',sectId:null,hoard:this.ri(100,600),bornYear:this.year,
+lifespan:520+tier*260+this.ri(0,300)};
+this.demonKings.push(king);this.stats.demonKingsBorn++;
+const owner=nest.sectId?this.sectById(nest.sectId):null;
+this.log(`妖氣沖天！${TERRAINS[nest.type].name}妖獸巢穴孕育出${this.demonLabel(king)}，盤踞一方${owner?'，與【'+owner.name+'】領地相鄰，靈脈之爭一觸即發':''}。`,'major');
+}
+killDemonKing(king,cause,sect){
+if(!king.alive)return;
+king.alive=false;
+if(king.state==='guardian'&&king.sectId){
+const s=this.sectById(king.sectId);
+if(s&&s.guardianBeast===king.name){s.guardianBeast=null;s.guardianTier=0}
+}
+if(sect){ // 斬妖奪寶：內丹煉丹、巢穴積蓄入宗門
+sect.pills=(sect.pills||0)+king.tier*4;
+sect.artifacts=(sect.artifacts||0)+king.tier;
+sect.wealth=(sect.wealth||0)+king.hoard;
+}
+this.log(`${this.demonLabel(king)}${cause}，妖族勢力為之一挫。`,'major');
+}
+leadBeastTide(king){
+if(this.year-this.lastBeastTideYear<25)return false; // 冷卻：獸潮不連年滅村
+this.lastBeastTideYear=this.year;this.stats.beastTides++;
+this.market.shock=Math.min(60,this.market.shock+10); // 坊市受衝擊
+let v;
+if(king){ // 妖王統御獸潮，襲擊巢穴附近村莊
+v=[...this.villages].sort((a,b)=>Math.hypot(a.x-king.x,a.y-king.y)-Math.hypot(b.x-king.x,b.y-king.y))[0];
+}else v=this.pick(this.villages);
+// 護宗靈獸鎮守一方時，獸潮損失大減
+const tile=this.tile(v.x,v.y);
+const owner=tile&&tile.sectId?this.sectById(tile.sectId):null;
+const guarded=owner&&owner.guardianBeast;
+const lossPct=this.ri(2,guarded?3:7); // 上限 7%：不滅絕人口
+const loss=Math.round(v.pop*lossPct/100);
+v.pop=Math.max(80,v.pop-loss);
+if(owner){owner.wealth=Math.max(0,(owner.wealth||0)-lossPct*18);
+owner.pills=Math.max(0,(owner.pills||0)-lossPct);}
+if(king)king.power+=2; // 吞食血氣，妖力精進（有限）
+this.log(king
+?`獸潮來襲！${this.demonLabel(king)}統御群妖圍攻${v.name}，凡人死傷 ${loss.toLocaleString()} 人${guarded?'，幸有護宗靈獸鎮守，損失大減':''}。`
+:`獸潮來襲！${v.name}遭妖獸圍攻，凡人死傷 ${loss.toLocaleString()} 人。`,'bad');
+for(const a of this.agents.filter(p=>p.alive&&p.realm<=1&&p.villageId===v.id)){
+if(this.chance(0.05))this.kill(a,'死於獸潮，葬身妖獸之口',a.realm>=1,{cat:'beast'});
+}
+// 聚合弟子亦有折損（小幅，不動搖金字塔底座）
+this.pool[1]=Math.max(0,this.pool[1]-Math.min(this.pool[1]*0.004,this.ri(5,40)));
+return true;
+}
+demonWar(king){ // 妖王與宗門爭奪靈脈/巢穴領地
+const nestTile=this.tile(king.x,king.y);
+let sect=nestTile&&nestTile.sectId?this.sectById(nestTile.sectId):null;
+if(!sect){
+const near=this.sects.filter(s=>Math.hypot(s.x-king.x,s.y-king.y)<16);
+sect=near.length?this.pick(near):(this.sects.length&&this.chance(0.5)?this.pick(this.sects):null);
+}
+if(!sect||sect.guardianBeast===king.name)return;
+this.stats.demonWars++;this.market.shock=Math.min(60,this.market.shock+6);
+const kingPower=king.tier*4.6+king.power*0.12+(king.transformed?4:0)+this.rng()*8;
+const sectPower=this.sectStrength(sect)+this.alliesOf(sect.id).reduce((sum,al)=>sum+this.sectStrength(al)*0.25,0)+this.rng()*6;
+this.log('靈脈之爭！'+this.demonLabel(king)+'率群妖進犯【'+sect.name+'】領地，欲奪靈脈巢穴，雙方大戰一場。','major');
+if(kingPower>sectPower){ // 妖王勝：奪領地、掠財富丹藥
+const spoils=[...sect.territory]
+.sort((x,y)=>Math.hypot(this.tiles[x].x-king.x,this.tiles[x].y-king.y)
+-Math.hypot(this.tiles[y].x-king.x,this.tiles[y].y-king.y))
+.slice(0,this.ri(2,7));
+for(const idx of spoils){sect.territory.delete(idx);this.tiles[idx].sectId=null}
+const loot=Math.min(sect.wealth||0,this.ri(80,500));
+sect.wealth-=loot;king.hoard+=loot;
+sect.pills=Math.max(0,(sect.pills||0)-this.ri(0,12));
+if(sect.techniques&&sect.techniques.length>1&&this.chance(0.35)){
+const burned=this.pick(sect.techniques);
+sect.techniques.splice(sect.techniques.indexOf(burned),1);
+this.stats.techniquesLost++;this.sectTechniqueBonus(sect);
+this.log('妖王攻入山門，藏經閣遭焚，《'+burned.name+'》就此失傳。','bad');
+}
+this.log('【'+sect.name+'】不敵妖王，退讓 '+spoils.length+' 格領地，被掠走靈石 '+Math.round(loot)+' 枚，元氣受損。','bad');
+this.addGrudge({sectId:sect.id},{sectId:null,name:king.name},30,`妖王${king.name}奪靈脈掠山門`,false);
+}else if(sect.peakRealm>=king.tier&&!sect.guardianBeast&&this.chance(0.18)){
+// 收服為護宗靈獸
+king.state='guardian';king.sectId=sect.id;
+sect.guardianBeast=king.name;sect.guardianTier=king.tier;
+this.stats.demonSubdued++;
+this.log('【'+sect.name+'】強者出手鎮壓，'+this.demonLabel(king)+'俯首稱臣，成為護宗靈獸，鎮守山門、震懾群妖！','major');
+}else if(this.chance(0.42)){ // 斬妖
+this.stats.demonKilled++;
+this.killDemonKing(king,'進犯【'+sect.name+'】時被斬於山門之外，內丹與巢穴積蓄盡歸【'+sect.name+'】',sect);
+}else{ // 擊退重傷
+king.power=Math.max(8,king.power*0.62);
+this.log('【'+sect.name+'】擊退'+this.demonLabel(king)+'，妖王重傷遁回巢穴，數十年不敢再犯。','good');
+}
+}
+demonYear(){
+// 巢穴隨靈氣與歲月孕育妖王（同時在世有上限）
+const alive=this.demonKings.filter(k=>k.alive);
+if(this.year>50&&alive.length<7&&this.chance(0.014*this.qi))this.spawnDemonKing();
+for(const king of this.demonKings){
+if(!king.alive)continue;
+king.age++;
+king.power+=this.qi*0.05+(king.state==='guardian'?0.04:0); // 靈氣滋養妖力
+king.hoard+=this.ri(0,3);
+if(king.age>king.lifespan&&this.chance(0.05)){
+this.killDemonKing(king,'壽元耗盡，坐化於巢穴深處',null);continue;
+}
+// 境界等階提升與化形
+if(king.tier<7&&king.age>90&&this.chance(0.0032*this.qi/(king.tier-2))){
+king.tier++;king.lifespan+=260;
+this.log(this.demonLabel(king)+'妖力大進，晉升【'+DEMON_TIERS[king.tier]+'】，妖氣籠罩一方！','major');
+}
+if(!king.transformed&&king.tier>=5&&this.chance(0.015)){
+king.transformed=true;this.stats.demonTransformed++;
+this.log(`${this.demonLabel(king)}渡過化形雷劫，化為人形，開口能言，自此與人族修士分庭抗禮！`,'major');
+}
+if(king.state==='guardian'){
+const s=this.sectById(king.sectId);
+if(!s){king.state='wild';king.sectId=null;continue}
+s.guardianTier=king.tier;
+if(s.peakRealm<king.tier-2&&this.chance(0.01)){ // 宗門衰弱，護宗靈獸離去
+s.guardianBeast=null;s.guardianTier=0;king.state='wild';king.sectId=null;
+this.log('【'+s.name+'】日漸衰弱，護宗靈獸'+this.demonLabel(king)+'破誓離去，重歸山林為王。','bad');
+}
+continue;
+}
+if(this.chance(0.003))this.leadBeastTide(king);
+else if(this.chance(0.005))this.demonWar(king);
+}
+if(this.demonKings.length>40)this.demonKings=this.demonKings.filter(k=>k.alive);
+}
+
+/* ============ 坊市經濟 ============ */
+sectEconomyYear(s){ // 宗門財富：領地資源/弟子/坊市繁榮進帳，維持與供奉支出
+const res=s.resByType||{};
+const prosp=this.market.prosperity/100;
+let income=s.disciples*0.010*prosp+s.members*0.9
++(res.spiritMine||0)*16*this.market.priceIndex+(res.herb||0)*3.5
++(res.paradise||0)*6+(res.dragonVein||0)*10+(res.beast||0)*2.5;
+// 丹藥/法寶盈餘售予坊市（庫存轉財富，價格隨物價指數）
+const pillExcess=Math.max(0,(s.pills||0)-(40+s.disciples*0.05));
+const artExcess=Math.max(0,(s.artifacts||0)-(20+s.disciples*0.025));
+const sales=(pillExcess*0.25*0.9+artExcess*0.2*2.4)*this.market.priceIndex*prosp;
+s.pills-=pillExcess*0.25;s.artifacts-=artExcess*0.2;
+const upkeep=s.disciples*0.008+s.territory.size*0.18+s.members*0.6;
+s.wealth=Math.max(0,(s.wealth||0)+income+sales-upkeep);
+if(s.wealth>30000)s.wealth-=(s.wealth-30000)*0.06; // 供奉/山門維護，財富不無限膨脹
+s.wealth=Math.max(0,s.wealth);
+}
+marketYear(){
+const m=this.market;
+m.shock*=0.90; // 戰爭/獸潮衝擊逐年平復
+const inv=this.inventoryTotals();
+const discTotal=this.sects.reduce((sum,s)=>sum+s.disciples,0)||1;
+const supply=(inv.pills+inv.artifacts*2)/discTotal; // 人均丹藥法寶供給
+const sectPower=this.sects.reduce((sum,s)=>sum+this.sectStrength(s),0);
+const target=40+Math.min(34,sectPower*0.35)+this.qi*18+this.dynasty.prosperity*15
++Math.min(30,supply*90)-m.shock;
+m.prosperity=Math.max(25,Math.min(230,m.prosperity+(target-m.prosperity)*0.045+(this.rng()-0.5)*2.4));
+const priceTarget=Math.max(0.6,Math.min(1.9,1.28-supply*0.7+(m.prosperity-100)/320));
+m.priceIndex+=(priceTarget-m.priceIndex)*0.08;
+this.stats.prosperityMin=Math.min(this.stats.prosperityMin,m.prosperity);
+this.stats.prosperityMax=Math.max(this.stats.prosperityMax,m.prosperity);
+if(this.sects.length>=2&&this.chance(0.025))this.holdMarketFair();
+}
+holdMarketFair(){ // 坊市大集：交易丹藥法寶、化解小怨、或結貿易之盟
+this.stats.marketFairs++;
+this.market.prosperity=Math.min(230,this.market.prosperity+5);
+let volume=0;
+for(const s of this.sects){
+const sellP=Math.min(s.pills||0,this.ri(0,14)),sellA=Math.min(s.artifacts||0,this.ri(0,5));
+s.pills-=sellP;s.artifacts-=sellA;
+const gain=(sellP*0.9+sellA*2.4)*this.market.priceIndex;
+s.wealth=(s.wealth||0)+gain;volume+=gain;
+}
+this.stats.marketVolume+=volume;
+const a=this.pick(this.sects),b=this.pick(this.sects);
+let extra='';
+if(a!==b){
+const g=this.grudges.find(x=>!x.blood&&
+((x.holderSectId===a.id&&x.targetSectId===b.id)||(x.holderSectId===b.id&&x.targetSectId===a.id)));
+if(g){g.intensity=Math.max(0,g.intensity-14);extra='，【'+a.name+'】與【'+b.name+'】藉貿易往來，宿怨稍解';}
+else if(this.chance(0.35)&&this.formAlliance(a,b,'坊市貿易往來'))extra='，【'+a.name+'】與【'+b.name+'】結貿易之盟';
+}
+this.log(`坊市大集開市，各宗交易丹藥法寶，靈石流通 ${Math.round(volume)} 枚，坊市繁榮度升至 ${Math.round(this.market.prosperity)}${extra}。`,'good');
+}
+holdAuction(){ // 拍賣會：壓軸功法/丹藥/法寶由富宗競得，實際增減庫存與財富
+this.stats.auctions++;
+const host=this.pick(this.villages).name;
+const roll=this.rng();
+const lot=roll<0.55?'technique':roll<0.8?'pills':'artifacts';
+const grade=lot==='technique'?this.rollTechniqueGrade('auction'):0;
+const base=lot==='technique'?[0,120,380,950,2600,7500][grade]
+:lot==='pills'?this.ri(150,420):this.ri(220,650);
+const price=Math.round(base*this.market.priceIndex*(0.85+this.rng()*0.55));
+const lotName=lot==='technique'?`${TECHNIQUE_GRADES[grade].name}功法玉簡`
+:lot==='pills'?'整爐結金丹與元嬰丹':'極品靈器與古寶殘片';
+const bidders=this.sects.filter(s=>(s.wealth||0)>price*0.55);
+this.market.prosperity=Math.min(230,this.market.prosperity+3);
+if(!bidders.length){ // 無宗門出得起價：散修撿漏得機緣
+const pool=this.livingCultivators().filter(a=>a.realm>=2);
+if(pool.length){
+const a=this.pick(pool);
+if(lot==='technique')this.gainPersonalTechnique(a,grade,'拍賣會撿漏');
+else a.progress+=0.5;
+this.log(host+'坊市拍賣會壓軸【'+lotName+'】無宗門競得，竟被散修 '+a.name+' 低價撿漏，傳為佳話。','good');
+}
+return;
+}
+const winner=bidders.sort((x,y)=>(Math.sqrt(y.wealth||0)*this.rng())-(Math.sqrt(x.wealth||0)*this.rng()))[0];
+const paid=Math.min(winner.wealth||0,price);
+winner.wealth-=paid;this.stats.marketVolume+=paid;
+let gained='';
+if(lot==='technique'){
+gained=this.gainTechnique(winner,grade,'拍賣會',{log:grade<3})
+?`，藏經閣再添《${this.coreTechnique(winner).name}》底蘊`:'，玉簡轉手售予坊市';
+}else if(lot==='pills'){
+const got=this.ri(18,45);winner.pills=(winner.pills||0)+got;gained=`，丹藥庫存 +${got}`;
+}else{
+const got=this.ri(6,16);winner.artifacts=(winner.artifacts||0)+got;gained=`，法寶庫存 +${got}`;
+}
+this.log(host+'坊市拍賣會落槌：【'+winner.name+'】以 '+Math.round(paid).toLocaleString()+' 靈石競得壓軸【'+lotName+'】'+gained+'。',
+grade>=4?'major':'good');
+}
+
+
+ sectYear(){
     this._sectMap=new Map(this.sects.map(s=>[s.id,s]));
     const bySect={};
     for(const a of this.agents)if(a.alive&&a.sectId)(bySect[a.sectId]=bySect[a.sectId]||[]).push(a);
@@ -948,16 +1306,24 @@ class World{
     }
     // 聚合弟子依宗門實力分配（其餘為散修）
     const poolTotal=this.pool[1]+this.pool[2];
-    const weights=this.sects.map(s=>Math.max(1,s.prestige)+s.territory.size*2);
+    const weights=this.sects.map(s=>Math.max(1,s.prestige)+s.territory.size*2+Math.min(150,(s.wealth||0)*0.012)); // 富宗招收弟子更廣
     const wSum=weights.reduce((a,b)=>a+b,0)||1;
     this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
-    for(const s of this.sects){this.expandSect(s);this.sectSupplyYear(s)}
+    for(const s of this.sects){this.expandSect(s);this.sectSupplyYear(s);this.sectEconomyYear(s);this.sectTechniqueBonus(s);
+if(s.peakRealm<=3&&s.techniques&&s.techniques.length>1&&this.chance(0.015)){ // 衰弱宗門功法漸失傳
+const lowest=s.techniques.reduce((lo,t)=>t.grade<lo.grade?t:lo,s.techniques[0]);
+s.techniques.splice(s.techniques.indexOf(lowest),1);this.stats.techniquesLost++;
+if(lowest.grade>=3)this.log('【'+s.name+'】日漸衰弱，《'+lowest.name+'》傳承斷絕，就此失傳。','bad');
+}}
     // 全天下供給加成（依弟子數加權，供聚合弟子池使用，上限 0.15）
     const discTotal=this.sects.reduce((sum,s)=>sum+s.disciples,0);
     this.supplyBonus=discTotal?Math.min(0.15,
-      this.sects.reduce((sum,s)=>sum+(s.pillBonus+s.artifactBonus*0.5)*s.disciples,0)/discTotal):0;
+this.sects.reduce((sum,s)=>sum+(s.pillBonus+s.artifactBonus*0.5)*s.disciples,0)/discTotal):0;
+this.techniquePoolBonus=discTotal?Math.min(0.05,
+this.sects.reduce((sum,s)=>sum+(s.techniqueBonus||0)*s.disciples,0)/discTotal*0.35):0;
     this.sects=this.sects.filter(s=>{
-      if(s.members===0){for(const idx of s.territory)this.tiles[idx].sectId=null;
+      if(s.members===0){this.loseSectTechniques(s,s.destroyedBy?'遭滅門':'傳承斷絕');
+for(const idx of s.territory)this.tiles[idx].sectId=null;
         this.alliances=this.alliances.filter(al=>al.a!==s.id&&al.b!==s.id);
         this.log(s.destroyedBy
           ?`【${s.name}】遭【${s.destroyedBy}】滅門，山門焚毀，倖存弟子遁走江湖，立誓復仇！`
@@ -992,6 +1358,22 @@ class World{
         for(const idx of spoils){loser.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id}
         this.maxTerritory=Math.max(this.maxTerritory,winner.territory.size);
         if(spoils.length)this.log(`【${winner.name}】大勝，奪取【${loser.name}】${spoils.length} 格領地與資源。`,'major');
+this.market.shock=Math.min(60,this.market.shock+8); // 戰亂衝擊坊市
+const warLoot=Math.min(loser.wealth||0,Math.round((loser.wealth||0)*0.12)+this.ri(0,200));
+loser.wealth-=warLoot;winner.wealth=(winner.wealth||0)+warLoot;
+if(warLoot>50)this.log('【'+winner.name+'】掠得【'+loser.name+'】靈石 '+warLoot.toLocaleString()+' 枚，坊市物價為之波動。','bad');
+if(loser.techniques&&loser.techniques.length&&this.chance(0.15)){
+const seized=this.pick(loser.techniques);
+loser.techniques.splice(loser.techniques.indexOf(seized),1);
+this.sectTechniqueBonus(loser);
+if(this.gainTechnique(winner,seized.grade,'戰利品',{name:seized.name,quiet:true}))
+this.log('【'+winner.name+'】自【'+loser.name+'】藏經閣奪得《'+seized.name+'》（'+TECHNIQUE_GRADES[seized.grade].name+'）！','major');
+}else if(loser.techniques&&loser.techniques.length>1&&this.chance(0.12)){ // 戰火焚毀藏經閣
+const burned=this.pick(loser.techniques);
+loser.techniques.splice(loser.techniques.indexOf(burned),1);
+this.stats.techniquesLost++;this.sectTechniqueBonus(loser);
+this.log('戰火波及藏經閣，《'+burned.name+'》焚毀失傳。','bad');
+}
         for(const s of [a,b]){
           const foe=s===a?b:a;
           for(const m of this.agents.filter(p=>p.alive&&p.sectId===s.id)){
@@ -1023,13 +1405,16 @@ class World{
     if(contenders.length<2)return;
     const scored=contenders.map(s=>({sect:s,
       score:(s.eliteScore||0)+s.peakRealm*8+Math.log10(s.disciples+10)*6
-        +Math.min(10,(s.artifacts||0)*0.05)+this.alliesOf(s.id).length*3+(this.rng()-0.5)*36})) // 臨場發揮＋盟友助陣
++Math.min(10,(s.artifacts||0)*0.05)+this.alliesOf(s.id).length*3
++Math.min(9,Math.log10((s.wealth||0)+10)*2.2)+(s.guardianTier||0)*3.5
++(s.techniqueBonus||0)*22+(this.rng()-0.5)*36})) // 臨場發揮＋盟友/財富/護宗靈獸/功法助陣
       .sort((a,b)=>b.score-a.score);
     const fameGain=[30,15,8];
     scored.slice(0,3).forEach((r,i)=>{r.sect.fame=(r.sect.fame||0)+fameGain[i]});
     const winner=scored[0].sect, last=scored[scored.length-1].sect;
     winner.tournamentWins=(winner.tournamentWins||0)+1;
     winner.pills=(winner.pills||0)+25; winner.artifacts=(winner.artifacts||0)+8;
+winner.wealth=(winner.wealth||0)+Math.round(420*this.market.priceIndex); // 坊市贊助靈石
     this.stats.tournaments++;
     this.lastTournament={year:this.year,results:scored.slice(0,5).map(r=>({
       name:r.sect.name,score:Math.round(r.score),
@@ -1076,22 +1461,16 @@ class World{
         this.log(`秘境開啟！${TERRAINS[t.type].name}上空出現空間裂縫，各路修士蜂擁而至。`,'major');
         this.exploreSecretRealm(this.ri(8,14));
       }
-    }else if(r<0.048){ // 獸潮
-      const v=this.pick(this.villages);
-      const loss=Math.round(v.pop*this.ri(3,14)/100);
-      v.pop=Math.max(60,v.pop-loss);
-      this.log(`獸潮來襲！${v.name}遭妖獸圍攻，凡人死傷 ${loss.toLocaleString()} 人。`,'bad');
-      for(const a of this.agents.filter(p=>p.alive&&p.realm<=1&&p.villageId===v.id)){
-        if(this.chance(0.08))this.kill(a,'死於獸潮，葬身妖獸之口',a.realm>=1,{cat:'beast'});
-      }
-    }else if(r<0.066){ // 坊市拍賣
-      this.log(`${this.pick(this.villages).name}坊市舉辦拍賣會，壓軸之物為${this.pick(['築基丹','結金丹','元嬰丹','千年靈藥','極品靈器','古寶殘片','異火子火','天階功法殘卷'])}。`,'good');
-      this.secretRealmRewards(2);
-    }else if(r<0.078){ // 靈氣潮汐異動
+    }else if(r<0.042){ // 獸潮（妖王在世時多由其統御，有冷卻與損失上限）
+const wildKings=this.demonKings.filter(k=>k.alive&&k.state==='wild');
+this.leadBeastTide(wildKings.length&&this.chance(0.65)?this.pick(wildKings):null);
+}else if(r<0.062){ // 坊市拍賣會：功法/丹藥/法寶競拍，財富與庫存實增減
+this.holdAuction();
+    }else if(r<0.074){ // 靈氣潮汐異動
       const up=this.chance(0.55);
       this.qi=Math.max(0.45,Math.min(2.1,this.qi+(up?0.22:-0.18)));
       this.log(up?'靈氣潮汐上漲，天地靈氣愈發濃郁，覺醒靈根者大增。':'靈氣退潮，修真界進入寒冬，突破愈發艱難。',up?'good':'bad');
-    }else if(r<0.082){ // 靈脈枯竭 / 新生
+    }else if(r<0.078){ // 靈脈枯竭 / 新生
       const resTiles=this.tiles.filter(t=>t.resource);
       if(resTiles.length&&this.chance(0.5)){
         const t=this.pick(resTiles);const old=RESOURCES[t.resource].name;t.resource=null;
@@ -1101,9 +1480,11 @@ class World{
         if(t&&!t.resource){t.resource=this.pick(['spiritMine','spring','herb','paradise']);
           this.log(`地底靈脈湧動，${TERRAINS[t.type].name}新生成【${RESOURCES[t.resource].name}】！`,'good');}
       }
-    }else if(r<0.086){ // 天材地寶出世
+    }else if(r<0.082){ // 天材地寶出世
       this.log(`${this.pick(['九葉靈芝','萬年參王','菩提子','悟道茶樹','蟠桃','人參果','玄天仙藤'])}出世，異香飄百里，引來群修爭奪！`,'major');
-      this.secretRealmRewards(3);
+this.secretRealmRewards(3);
+if(this.sects.length&&this.chance(0.5)) // 天材地寶旁古修遺跡，藏有傳承功法
+this.gainTechnique(this.pick(this.sects),this.rollTechniqueGrade('ruin'),'古修遺跡');
     }
   }
   /* 秘境探索：修士入內，有人隕落、有人得機緣/法寶/丹藥，影響人數與宗門庫存 */
@@ -1117,7 +1498,7 @@ class World{
       const a=this.pick(pool);
       if(!seen.has(a.id)){seen.add(a.id);entrants.push(a)}
     }
-    let deaths=0,fortunes=0,artifacts=0,pills=0;
+    let deaths=0,fortunes=0,artifacts=0,pills=0,techsFound=0;
     for(const a of entrants){
       this.stats.secretEntrants++;
       const deathP=a.chosen?0.02:Math.max(0.03,0.15-a.realm*0.012-(a.luck-1)*0.03);
@@ -1140,7 +1521,13 @@ class World{
         const got=this.ri(2,6);pills+=got;this.stats.secretPills+=got;
         if(sect)sect.pills=(sect.pills||0)+got;else a.progress+=0.15;
       }
-      if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 機緣觸發突破
+      if(this.chance(a.chosen?0.14:0.030)){ // 秘境傳承：功法玉簡入藏經閣/散修自修
+let grade=this.rollTechniqueGrade('secret'),src='秘境探索',legacyName=null;
+if(this.legacyPool.length&&this.chance(0.45)){const leg=this.legacyPool.shift();grade=leg.grade;legacyName=leg.name;src='遺落玉簡';}
+const got=sect?this.gainTechnique(sect,grade,src,{name:legacyName}):this.gainPersonalTechnique(a,grade,src);
+if(got)techsFound++;
+}
+if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 機緣觸發突破
     }
     // 秘境內為寶物大打出手
     const aliveEntrants=entrants.filter(a=>a.alive&&a.realm>=2);
@@ -1154,7 +1541,7 @@ class World{
     this.pool[2]-=poolDeaths+poolFortunes; this.pool[3]+=poolFortunes;
     this.cumulative[3]+=poolFortunes;
     deaths+=poolDeaths;
-    this.log(`秘境探索落幕：${entrants.length} 名修士入內，隕落 ${deaths} 人${poolDeaths?'（含無名弟子 '+poolDeaths+' 人）':''}，得機緣 ${fortunes} 人，帶出法寶 ${artifacts} 件、丹藥 ${pills} 枚。`,
+    this.log(`秘境探索落幕：${entrants.length} 名修士入內，隕落 ${deaths} 人${poolDeaths?'（含無名弟子 '+poolDeaths+' 人）':''}，得機緣 ${fortunes} 人，帶出法寶 ${artifacts} 件、丹藥 ${pills} 枚${techsFound?'、功法玉簡 '+techsFound+' 部':''}。`,
       deaths>fortunes?'bad':'good');
   }
   /* 坊市/天材地寶等一般機緣（無隕落風險） */
@@ -1227,7 +1614,7 @@ class World{
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,W,H};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -1299,7 +1686,22 @@ if(typeof document!=='undefined'){
       ctx.strokeStyle=s.color;ctx.lineWidth=1.6;
       ctx.strokeRect(x+0.5,y+0.5,7,7);
     }
-    // 修士光點
+    // 妖王巢穴領地與標記
+for(const k of world.demonKings){
+if(!k.alive)continue;
+const x=k.x*TILE+4,y=k.y*TILE+4;
+ctx.globalAlpha=0.10;ctx.fillStyle=k.state==='guardian'?'#3ec6a7':'#e05a4e';
+ctx.beginPath();ctx.arc(x,y,TILE*2.6,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+ctx.strokeStyle=k.transformed?'#ffd60a':k.state==='guardian'?'#3ec6a7':'#e05a4e';
+ctx.lineWidth=1.4;ctx.setLineDash([3,2]);
+ctx.beginPath();ctx.arc(x,y,TILE*2.6,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+ctx.fillStyle=k.state==='guardian'?'#0d3b31':'#4a1410';
+ctx.beginPath();ctx.arc(x,y,5.2,0,Math.PI*2);ctx.fill();
+ctx.strokeStyle=k.transformed?'#ffd60a':'#ff8a5c';ctx.lineWidth=1.2;ctx.stroke();
+ctx.fillStyle='#ffd9c9';ctx.font='bold 7px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+ctx.fillText('妖',x,y+0.5);
+}
+// 修士光點
     for(const a of world.agents){
       if(!a.alive||a.realm<1)continue;
       const jx=((a.id*37)%5)-2,jy=((a.id*53)%5)-2;
@@ -1322,6 +1724,8 @@ if(typeof document!=='undefined'){
     const inv=world.inventoryTotals();
     $('stat-pills').textContent=fmt(Math.floor(inv.pills));
     $('stat-artifacts').textContent=fmt(Math.floor(inv.artifacts));
+const marketEl=$('stat-market');
+if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價'+world.market.priceIndex.toFixed(2);
     $('stat-merit').textContent=Math.floor(world.merit);
 
     const cur=world.realmCounts();
@@ -1348,7 +1752,7 @@ if(typeof document!=='undefined'){
       ?world.lastTournament.results[0].name:null;
     $('sect-list').innerHTML=sects.length?sects.map(s=>
       `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="meta">[${s.alignment}]</span>
-       <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年</span></li>`
+       <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · ${(()=>{const c=world.coreTechnique(s);return c?'📜《'+c.name+'》'+TECHNIQUE_GRADES[c.grade].name+' · ':''})()}💰${fmt(Math.round(s.wealth||0))}靈石${s.guardianBeast?' · 🐺護宗'+s.guardianBeast:''} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
 
     const chosen=world.livingChosen();
@@ -1406,7 +1810,40 @@ if(typeof document!=='undefined'){
       ).join(''):'<li class="meta">追殺令上暫無名字。</li>';
     }
 
-    $('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
+    const techEl=$('technique-list');
+if(techEl){
+const gradeCounts=[0,0,0,0,0,0];
+for(const s of world.sects)for(const t of (s.techniques||[]))gradeCounts[t.grade]++;
+$('technique-stats').textContent='天下功法：'+[1,2,3,4,5].map(g=>TECHNIQUE_GRADES[g].name+' '+gradeCounts[g]+' 部').join(' · ')
++'｜歷代獲得 '+st.techniquesGained+' 部 · 失傳 '+st.techniquesLost+' 部 · 遺落玉簡 '+world.legacyPool.length+' 枚';
+const byLibrary=[...world.sects].sort((a,b)=>world.libraryDepth(b)-world.libraryDepth(a)).slice(0,8);
+techEl.innerHTML=byLibrary.length?byLibrary.map(s=>{
+const c=world.coreTechnique(s);
+return '<li><span class="sect-dot" style="background:'+s.color+'"></span><b>'+s.name+'</b> '
++(c?'<span class="meta">鎮宗《'+c.name+'》</span> <span class="realm-tag" style="background:'+TECHNIQUE_GRADES[c.grade].color+'">'+TECHNIQUE_GRADES[c.grade].name+'</span>':'<span class="meta">無鎮宗功法</span>')
++'<span class="meta"> 藏經閣 '+(s.techniques||[]).length+' 部 · 底蘊 '+Math.round(world.libraryDepth(s))+' · 修煉+'+Math.round((s.techniqueBonus||0)*100)+'%</span></li>';
+}).join(''):'<li class="meta">尚無宗門藏經閣，功法傳承未興。</li>';
+}
+const demonEl=$('demon-list');
+if(demonEl){
+const kings=world.demonKings.filter(k=>k.alive).sort((a,b)=>b.tier-a.tier||b.power-a.power);
+$('demon-stats').textContent='歷代妖王 '+st.demonKingsBorn+' 位 · 化形 '+st.demonTransformed+' 位 · 獸潮 '+st.beastTides+' 次 · 靈脈之爭 '+st.demonWars+' 次 · 被收服 '+st.demonSubdued+' · 被斬 '+st.demonKilled;
+demonEl.innerHTML=kings.length?kings.map(k=>{
+const gs=k.state==='guardian'?world.sectById(k.sectId):null;
+return '<li>'+(k.transformed?'👑':'🐺')+'<b>'+k.name+'</b> <span class="realm-tag" style="background:'+(k.transformed?'#ffd60a':'#ff8a5c')+'">'+DEMON_TIERS[k.tier]+(k.transformed?'·化形':'')+'</span>'
++'<span class="meta"> '+k.age+'歲 · '+(gs?'【'+gs.name+'】護宗靈獸':'盤踞巢穴（'+k.x+','+k.y+'）')+'</span></li>';
+}).join(''):'<li class="meta">妖獸巢穴尚在孕育，未有妖王出世。</li>';
+}
+const richEl=$('rich-list');
+if(richEl){
+$('market-stats').textContent='坊市繁榮度 '+Math.round(world.market.prosperity)+'（歷代 '+Math.round(st.prosperityMin)+'–'+Math.round(st.prosperityMax)+'）'
++' · 靈石物價 '+world.market.priceIndex.toFixed(2)+'× · 拍賣會 '+st.auctions+' 場 · 坊市大集 '+st.marketFairs+' 次 · 靈石流通 '+fmt(Math.round(st.marketVolume))+' 枚';
+const rich=[...world.sects].sort((a,b)=>(b.wealth||0)-(a.wealth||0)).slice(0,5);
+richEl.innerHTML=rich.length?rich.map(s=>
+'<li><span class="sect-dot" style="background:'+s.color+'"></span><b>'+s.name+'</b> <span class="meta">💰'+fmt(Math.round(s.wealth||0))+' 靈石 · 弟子'+fmt(s.disciples)+' · 領地'+s.territory.size+'格</span></li>'
+).join(''):'<li class="meta">尚無宗門，坊市未興。</li>';
+}
+$('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
       `<li class="${e.kind}"><span class="yr">第${e.year}年</span>${e.text}</li>`).join('');
 
     document.querySelectorAll('.intervention').forEach(btn=>{
@@ -1421,7 +1858,7 @@ if(typeof document!=='undefined'){
       `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
     const resHtml=Object.entries(RESOURCES).map(([k,r])=>
       `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
-    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地，顏色對應宗門勢力榜</span>';
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸）</span>';
   }
 
   function refresh(){draw();renderPanels()}
@@ -1472,7 +1909,12 @@ if(typeof document!=='undefined'){
     if(t.resource)html+=`<br><span style="color:${RESOURCES[t.resource].color}">${RESOURCES[t.resource].icon} ${RESOURCES[t.resource].name}</span><br>${RESOURCES[t.resource].desc}`;
     if(t.village)html+=`<br>🏠 ${t.village.name}（人口 ${fmt(t.village.pop)}）`;
     if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br><span style="color:${s.color}">⬢ ${s.name} 領地</span>（${s.alignment} · 弟子 ${fmt(s.disciples)} · 領地 ${s.territory.size} 格）`;}
-    const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
+    for(const k of world.demonKings){
+if(k.alive&&Math.abs(k.x-x)<=1&&Math.abs(k.y-y)<=1){
+const gs=k.state==='guardian'?world.sectById(k.sectId):null;
+html+='<br><span style="color:#ff8a5c">🐺 '+world.demonLabel(k)+'</span><br>'+k.age+'歲 · '+(gs?'【'+gs.name+'】護宗靈獸':'盤踞妖獸巢穴，統御群妖')+' · 巢穴積蓄 '+fmt(Math.round(k.hoard))+' 靈石';
+}}
+const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
       .sort((a,b)=>b.realm-a.realm).slice(0,4);
     for(const a of here)html+=`<br>· ${a.name}（${REALMS[a.realm].name}，${a.age}歲）`;
     tooltip.innerHTML=html;tooltip.hidden=false;

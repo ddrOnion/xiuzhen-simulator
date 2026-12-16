@@ -80,3 +80,6 @@ footer strong{color:var(--gold2)}
 .fallen-list li{margin-bottom:7px}
 .fallen-cause{color:#ffb3ab;font-size:12.5px;line-height:1.5;margin-left:2px}
 #death-cause-stats{border-top:none;padding-top:0;margin:0 0 8px}
+
+#technique-stats,#market-stats{border-top:none;padding-top:0;margin:0 0 8px}
+@media(max-width:640px){.stat{min-width:calc(50% - 10px);flex:1 1 calc(50% - 10px)}.realm-row{grid-template-columns:56px 1fr 128px}.leaderboard,.sect-list{font-size:13px}}
