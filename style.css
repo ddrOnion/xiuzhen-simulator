@@ -83,3 +83,10 @@ footer strong{color:var(--gold2)}
 
 #technique-stats,#market-stats{border-top:none;padding-top:0;margin:0 0 8px}
 @media(max-width:640px){.stat{min-width:calc(50% - 10px);flex:1 1 calc(50% - 10px)}.realm-row{grid-template-columns:56px 1fr 128px}.leaderboard,.sect-list{font-size:13px}}
+
+.save-group{flex-basis:100%}
+.save-status{color:var(--muted);font-size:12.5px;letter-spacing:.04em}
+#ascended-stats,#calamity-status{border-top:none;padding-top:0;margin:0 0 8px}
+#calamity-status.omen{color:var(--gold2)}
+#calamity-status.active{color:#ffb3ab;font-weight:700}
+.ascended-dead{opacity:.55}

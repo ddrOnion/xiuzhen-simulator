@@ -113,9 +113,21 @@ const TECHNIQUE_NAMES = {
 const DEMON_SPECIES = ['赤焰虎王','九尾妖狐','碧水蛟王','玄甲龜王','雷翼鷹王','噬月狼王','青鱗蟒王','金翅大鵬','幽冥豹王','熔岩巨猿','寒冰鳳王','毒霧蛛后'];
 const DEMON_TIERS = {3:'結丹大妖',4:'元嬰妖王',5:'化神妖皇',6:'煉虛妖尊',7:'合體妖聖'};
 
+/* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
+const SAVE_VERSION = 1;
+const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
+const RESOURCE_KEYS = Object.keys(RESOURCES);   // 資源壓縮編碼（存檔用）
+/* 天地量劫種類：預兆期可由天道干預應對，進行中死亡/衝突上升、靈氣下降 */
+const CALAMITY_KINDS = {
+  qiDecline:  { icon:'🌑', name:'靈氣衰退',     desc:'天地靈氣枯竭，覺醒與突破愈發艱難' },
+  demonRise:  { icon:'☠', name:'魔道崛起',     desc:'魔道氣焰大漲，暗殺與衝突頻仍，正道承壓' },
+  beastSurge: { icon:'🐺', name:'獸潮大爆發',   desc:'妖獸躁動，獸潮頻仍，凡人城鎮告急' },
+  greatWar:   { icon:'🏯', name:'正魔大戰加劇', desc:'正魔兩道全面開戰，宗門血戰不休' },
+};
+
 /* ============ 隨機數（種子化） ============ */
 function hashSeed(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
-function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function mulberry32(a){const f=function(){a|=0;a=a+0x6D2B79F5|0;f.state=a;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};f.state=a|0;return f} // f.state 為可序列化 RNG 狀態（存檔續玩用）
 
 /* ============ 世界生成 ============ */
 function makeNoise(rng, gw, gh){
@@ -160,6 +172,9 @@ this.nextDemonId=1;
 this.lastBeastTideYear=-99; // 獸潮冷卻，避免連年滅村
 this.techniquePoolBonus=0; // 全天下功法底蘊對聚合弟子突破率的加成（上限 0.05）
 this.market={prosperity:100,priceIndex:1,shock:0}; // 坊市繁榮度/靈石物價/戰爭獸潮衝擊
+this.ascended=[]; // 飛升榜/上界仙人（最新在前，上限 80；含已於上界隕落者）
+this.calamity={phase:'calm',kind:null,intensity:0,omenUntil:0,endYear:0,
+  count:0,lastKind:null,nextAt:0}; // 天地量劫：calm 平靜 / omen 預兆 / active 進行中；count=已渡過次數
     this.stats={pillsProduced:0,artifactsProduced:0,pillsConsumed:0,artifactsConsumed:0,
       tournaments:0,chosenBorn:0,secretRuns:0,secretEntrants:0,secretDeaths:0,
       secretFortunes:0,secretArtifacts:0,secretPills:0,
@@ -170,7 +185,10 @@ techniquesGained:0,techniquesLost:0,
 demonKingsBorn:0,demonTransformed:0,beastTides:0,demonWars:0,
 demonSubdued:0,demonKilled:0,
 auctions:0,marketFairs:0,marketVolume:0,
-prosperityMin:100,prosperityMax:100};
+prosperityMin:100,prosperityMax:100,
+ascensions:0,ascensionBlessings:0,ascendedFallen:0,
+calamities:0,calamitiesAverted:0};
+    this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
@@ -312,6 +330,7 @@ prosperityMin:100,prosperityMax:100};
     this.qiTrend*=0.985;
     this.qi=Math.max(0.45,Math.min(2.1,this.qi+this.qiTrend+(1.0-this.qi)*0.004+Math.sin(this.year/180)*0.0016));
     this.merit=Math.min(200,this.merit+2);
+    this.calamityYear(); // 天地量劫：預兆/進行/渡過（影響本年靈氣、衝突與獸潮）
 
     // 村莊人口（聚合層）
     for(const v of this.villages){
@@ -339,6 +358,7 @@ this.demonYear(); // 妖族：妖王孕育/化形/獸潮/爭奪靈脈
 this.marketYear(); // 坊市：繁榮度與靈石物價隨勢力、供給、戰亂波動
 if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.chosenYear();
+    this.ascensionYear(); // 飛升上界：渡劫期以上強者飛升，上界仙人降下仙緣/傳訊
     this.dynastyYear();
     this.worldEvents();
   }
@@ -921,7 +941,7 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親，兩宗弟子結為
   const fighters=this.agents.filter(a=>a.alive&&a.realm>=2);
   const attempts=1;
   for(let i=0;i<attempts;i++){
-  if(fighters.length<2||!this.chance(0.38))continue;
+  if(fighters.length<2||!this.chance(Math.min(0.72,0.38*this.calamityMult('fight'))))continue;
   const attacker=this.pick(fighters);
   const aSect=attacker.sectId?this.sectById(attacker.sectId):null;
   // 魔道修士更嗜殺人奪寶；有仇家者優先尋仇；有追殺令者被獵殺
@@ -1077,8 +1097,8 @@ sect.wealth=(sect.wealth||0)+king.hoard;
 }
 this.log(`${this.demonLabel(king)}${cause}，妖族勢力為之一挫。`,'major');
 }
-leadBeastTide(king){
-if(this.year-this.lastBeastTideYear<25)return false; // 冷卻：獸潮不連年滅村
+leadBeastTide(king,force){
+if(!force&&this.year-this.lastBeastTideYear<25)return false; // 冷卻：獸潮不連年滅村（量劫獸潮大爆發可突破冷卻，仍有單村損失上限）
 this.lastBeastTideYear=this.year;this.stats.beastTides++;
 this.market.shock=Math.min(60,this.market.shock+10); // 坊市受衝擊
 let v;
@@ -1151,7 +1171,7 @@ this.log('【'+sect.name+'】擊退'+this.demonLabel(king)+'，妖王重傷遁�
 demonYear(){
 // 巢穴隨靈氣與歲月孕育妖王（同時在世有上限）
 const alive=this.demonKings.filter(k=>k.alive);
-if(this.year>50&&alive.length<7&&this.chance(0.014*this.qi))this.spawnDemonKing();
+if(this.year>50&&alive.length<7&&this.chance(0.014*this.qi*this.calamityMult('beast')))this.spawnDemonKing();
 for(const king of this.demonKings){
 if(!king.alive)continue;
 king.age++;
@@ -1179,7 +1199,7 @@ this.log('【'+s.name+'】日漸衰弱，護宗靈獸'+this.demonLabel(king)+'�
 }
 continue;
 }
-if(this.chance(0.003))this.leadBeastTide(king);
+if(this.chance(0.003*this.calamityMult('beast')))this.leadBeastTide(king);
 else if(this.chance(0.005))this.demonWar(king);
 }
 if(this.demonKings.length>40)this.demonKings=this.demonKings.filter(k=>k.alive);
@@ -1306,9 +1326,11 @@ grade>=4?'major':'good');
     }
     // 聚合弟子依宗門實力分配（其餘為散修）
     const poolTotal=this.pool[1]+this.pool[2];
-    const weights=this.sects.map(s=>Math.max(1,s.prestige)+s.territory.size*2+Math.min(150,(s.wealth||0)*0.012)); // 富宗招收弟子更廣
+    const weights=this.sects.map(s=>(Math.max(1,s.prestige)+s.territory.size*2+Math.min(150,(s.wealth||0)*0.012))
+      *(1-(s.moraleShock||0))); // 富宗招收弟子更廣；強者飛升/隕落後士氣震盪，招收暫減
     const wSum=weights.reduce((a,b)=>a+b,0)||1;
     this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
+    for(const s of this.sects)if(s.moraleShock)s.moraleShock*=0.90; // 士氣震盪逐年平復
     for(const s of this.sects){this.expandSect(s);this.sectSupplyYear(s);this.sectEconomyYear(s);this.sectTechniqueBonus(s);
 if(s.peakRealm<=3&&s.techniques&&s.techniques.length>1&&this.chance(0.015)){ // 衰弱宗門功法漸失傳
 const lowest=s.techniques.reduce((lo,t)=>t.grade<lo.grade?t:lo,s.techniques[0]);
@@ -1331,7 +1353,7 @@ for(const idx of s.territory)this.tiles[idx].sectId=null;
       return true;
     });
     // 正魔大戰 / 宗門戰爭
-    if(this.sects.length>=2&&this.chance(0.045)){
+    if(this.sects.length>=2&&this.chance(Math.min(0.14,0.045*this.calamityMult('war')))){
       let a=this.pick(this.sects);let b=this.pick(this.sects);
       // 宿怨深重者優先開戰（結仇引發宗門戰/正魔大戰升級）
       const hot=this.grudges.filter(g=>g.holderSectId&&g.targetSectId&&g.intensity>=45);
@@ -1566,6 +1588,7 @@ if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 
       let n=0;
       for(const a of this.agents)if(a.alive&&a.realm===0&&a.age>=5&&a.age<=35&&this.chance(0.10)){this.awaken(a);n++}
       this.log(`天道降下靈雨，甘霖遍灑大陸，${n} 名凡人當場覺醒靈根！`,'major');
+      this.calamityIntervene('rain'); // 量劫預兆期：靈雨延緩爆發
     }else if(action==='secret'){
       this.log('天道開啟上古秘境，霞光萬道，機緣現世！','major');
       this.exploreSecretRealm(16);
@@ -1583,6 +1606,7 @@ if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 
       this.qi=Math.min(2.1,this.qi+0.55);this.qiTrend+=0.01;
       for(const t of this.tiles)if(t.type==='spiritMt')t.qiBoost=Math.min(1,(t.qiBoost||0)+0.4);
       this.log('靈氣復甦！大陸靈脈齊鳴，修真黃金大世降臨！','major');
+      this.calamityIntervene('revival'); // 量劫預兆期：削弱/化解；進行中：提前平息
     }else if(action==='tribulation'){
       const pool=this.livingCultivators().sort((a,b)=>b.realm-a.realm||b.age-a.age);
       if(pool.length){
@@ -1594,6 +1618,302 @@ if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 
       }
     }
     return true;
+  }
+
+  /* ============ 飛升上界 ============ */
+  /* 渡劫期（9）以上強者每年有機會引動飛升天劫：境界越高越易，
+     渡劫期年機率僅 0.16%（2000 年累計渡劫者不過數人，飛升極稀有，
+     且移出下界只削金字塔尖，不破壞分佈）。量劫期間天門不穩，機率降低。 */
+  ascensionYear(){
+    for(const a of [...this.agents]){
+      if(!a.alive||a.realm<9)continue;
+      let p=Math.min(0.08,0.0016*Math.pow(2,a.realm-9));
+      if(a.chosen)p*=1.8;
+      if(this.calamity.phase==='active')p*=0.6;
+      if(!this.chance(p))continue;
+      if(this.chance(0.15)){ // 飛升劫失敗：天門復閉，重傷閉關
+        a.progress=Math.max(0,a.progress-0.5);
+        a.luck=Math.max(0.4,a.luck-0.1);
+        this.log(`${a.name}（${REALMS[a.realm].name}）引動飛升天劫，卻功虧一簣，天門復閉，重傷閉關。`,'major');
+        continue;
+      }
+      this.ascendAgent(a);
+    }
+    // 上界仙人：偶爾降下仙緣/傳訊回饋原宗門，也可能在上界隕落傳回噩耗
+    for(const im of this.ascended){
+      if(!im.alive)continue;
+      const yearsAbove=this.year-im.year;
+      if(this.chance(0.0006+Math.min(0.001,yearsAbove/300000))){
+        im.alive=false;im.diedYear=this.year;this.stats.ascendedFallen++;
+        const sect=im.sectId?this.sectById(im.sectId):null;
+        if(sect){sect.fame=Math.max(0,(sect.fame||0)-10);
+          sect.moraleShock=Math.min(0.3,(sect.moraleShock||0)+0.15);}
+        this.log(`上界傳來噩耗：飛升仙人 ${im.name}（第${im.year}年飛升）於上界爭鬥中隕落，${sect?'【'+sect.name+'】上下舉哀，魂燈殿長明燈熄。':'下界故人唏噓。'}`,'major');
+        continue;
+      }
+      if(this.chance(0.006))this.ascensionBlessing(im);
+      else if(this.chance(0.004)){ // 傳訊托夢
+        const sect=im.sectId?this.sectById(im.sectId):null;
+        if(sect){sect.fame=(sect.fame||0)+4;sect.moraleShock=0;}
+        this.log(`上界傳訊：仙人 ${im.name} 托夢${sect?'【'+sect.name+'】掌門':'故人'}，指點修行關竅，${sect?'門下士氣大振':'聞者皆有所悟'}。`,'good');
+      }
+    }
+  }
+  ascendAgent(a){
+    const sect=a.sectId?this.sectById(a.sectId):null;
+    const entry={name:a.name,sect:sect?sect.name:'散修',sectId:a.sectId||null,
+      realm:a.realm,year:this.year,age:a.age,chosen:!!a.chosen,
+      alive:true,blessings:0,diedYear:null};
+    this.ascended.unshift(entry);
+    if(this.ascended.length>80)this.ascended.length=80;
+    this.stats.ascensions++;
+    a.alive=false;a.ascended=true;
+    const idx=this.agents.indexOf(a);
+    if(idx>=0)this.agents.splice(idx,1); // 離開下界，不再佔具名名額（飛升榜留名）
+    this.bounties=this.bounties.filter(b=>b.targetId!==a.id);
+    if(a.chosen){
+      this.chosenHistory.unshift({name:a.name,born:a.bornYear,died:this.year,peak:a.peak,cause:'飛升上界'});
+      if(this.chosenHistory.length>12)this.chosenHistory.length=12;
+    }
+    if(sect){
+      sect.fame=(sect.fame||0)+30; // 飛升榮耀，天下來賀
+      sect.ascendedCount=(sect.ascendedCount||0)+1;
+      sect.moraleShock=0.25; // 失去鎮宗強者青黃不接，招收暫減（sectYear 逐年平復）
+      sect.wealth=(sect.wealth||0)+Math.round(600*this.market.priceIndex); // 各宗賀禮
+      if(sect.strongest===a)sect.strongest=null; // 最強者/聲望/弟子分配下一年依新局重算
+      this.gainTechnique(sect,a.realm>=11?5:4,'飛升傳承',{name:a.name+'飛仙經',quiet:true});
+    }
+    this.merit=Math.min(200,this.merit+15);
+    this.log(`🌌 飛升上界！${sect?'【'+sect.name+'】':''}${a.name}（${REALMS[a.realm].name}，${a.age}歲）渡過飛升天劫，霞舉飛升，破空而去！${sect?'【'+sect.name+'】榮耀加身，卻失鎮宗強者，青黃不接。':'散修飛升，傳為千古佳話。'}`,'major');
+    return entry;
+  }
+  ascensionBlessing(im){
+    im.blessings++;this.stats.ascensionBlessings++;
+    const sect=im.sectId?this.sectById(im.sectId):null;
+    if(sect){
+      const roll=this.rng();
+      if(roll<0.4){const got=this.ri(20,60);sect.pills=(sect.pills||0)+got;
+        this.log(`仙緣降臨！上界仙人 ${im.name} 賜下仙丹 ${got} 枚予【${sect.name}】，丹香滿山。`,'major');}
+      else if(roll<0.7){const got=this.ri(6,18);sect.artifacts=(sect.artifacts||0)+got;
+        this.log(`仙緣降臨！上界仙人 ${im.name} 賜下仙器 ${got} 件予【${sect.name}】，寶光沖霄。`,'major');}
+      else if(roll<0.9){sect.fame=(sect.fame||0)+12;sect.moraleShock=0;
+        for(const m of this.agents)if(m.alive&&m.sectId===sect.id)m.progress+=0.15;
+        this.log(`仙緣降臨！上界仙人 ${im.name} 降下護佑金光籠罩【${sect.name}】山門，門下修煉事半功倍，士氣大振。`,'major');}
+      else this.gainTechnique(sect,5,'上界仙緣',{name:im.name+'上界真經'});
+    }else{
+      const pool=this.livingCultivators().filter(x=>x.realm>=2);
+      if(pool.length){const a=this.pick(pool);
+        a.progress+=0.6;a.luck=Math.min(2.6,a.luck+0.15);
+        this.log(`仙緣降臨！上界仙人 ${im.name} 隨手點化散修 ${a.name}，其修為大進。`,'major');}
+      else this.log(`上界仙人 ${im.name} 降下仙緣，化作靈雨滋潤大地。`,'good');
+    }
+  }
+
+  /* ============ 天地量劫 ============ */
+  /* 每數百年一劫：預兆期（24–40 年）→ 進行期（30–75 年）→ 渡過後靈氣回升、
+     倖存宗門得聲望。預兆期可用天道干預應對（靈雨延緩、靈氣復甦削弱/化解）。
+     平靜期所有倍率恆為 1，不改動既有平衡。 */
+  calamityMult(what){
+    const c=this.calamity;
+    if(!c||c.phase!=='active')return 1;
+    const table={fight:{demonRise:0.35,greatWar:0.30},
+                 war:{greatWar:0.55,demonRise:0.30},
+                 beast:{beastSurge:0.80}}[what]||{};
+    return 1+(table[c.kind]||0.15)*c.intensity;
+  }
+  startCalamityOmen(){
+    const c=this.calamity;
+    c.phase='omen';c.kind=this.pick(Object.keys(CALAMITY_KINDS));
+    c.intensity=this.ri(1,3);c.omenUntil=this.year+this.ri(24,40);
+    const kind=CALAMITY_KINDS[c.kind];
+    this.log(`☄ 量劫預兆！${kind.icon}【${kind.name}】之劫將至（強度${'★'.repeat(c.intensity)}，約 ${c.omenUntil-this.year} 年後爆發）：${kind.desc}。天道可降靈雨延緩、行靈氣復甦削弱乃至化解此劫。`,'major');
+  }
+  beginCalamity(){
+    const c=this.calamity;
+    c.phase='active';c.endYear=this.year+this.ri(30,45)+c.intensity*10;
+    const kind=CALAMITY_KINDS[c.kind];
+    this.market.shock=Math.min(60,this.market.shock+10*c.intensity);
+    this.log(`☄ 天地量劫爆發！${kind.icon}【${kind.name}】（強度${'★'.repeat(c.intensity)}）席捲大陸，預計持續至第 ${c.endYear} 年：靈氣下降、衝突與死亡上升，天下修士共渡此劫！`,'major');
+  }
+  endCalamity(){
+    const c=this.calamity;const kind=CALAMITY_KINDS[c.kind];
+    c.phase='calm';c.count++;this.stats.calamities++;
+    c.lastKind=c.kind;c.kind=null;c.nextAt=this.year+this.ri(340,620);
+    this.qi=Math.min(2.1,this.qi+0.32);this.qiTrend+=0.010; // 渡劫後靈氣回升
+    for(const s of this.sects)s.fame=(s.fame||0)+8+c.intensity*4; // 倖存宗門聲望獎勵
+    this.merit=Math.min(200,this.merit+20);
+    this.log(`🌅 量劫渡過！【${kind.name}】之劫終告平息（歷代第 ${c.count} 次渡劫），靈氣回升，倖存宗門聲望大振，修真界百廢待興。`,'major');
+    c.intensity=0;
+  }
+  avertCalamity(){
+    const c=this.calamity;const kind=CALAMITY_KINDS[c.kind];
+    c.phase='calm';c.lastKind=c.kind;c.kind=null;c.intensity=0;
+    c.nextAt=this.year+this.ri(340,620);this.stats.calamitiesAverted++;
+    this.log(`✨ 天道干預化解量劫！【${kind.name}】預兆消散於無形，天下修士只道是虛驚一場，唯天道知曉方才凶險。`,'major');
+  }
+  calamityYear(){
+    const c=this.calamity;
+    if(c.phase==='calm'){if(this.year>=c.nextAt)this.startCalamityOmen();return;}
+    if(c.phase==='omen'){
+      this.qiTrend-=0.00008*c.intensity; // 預兆期靈氣微亂（輕微，不壓垮靈氣潮汐）
+      if(this.year>=c.omenUntil)this.beginCalamity();
+      return;
+    }
+    const kind=c.kind,inten=c.intensity; // active
+    this.qi=Math.max(0.50,this.qi-(kind==='qiDecline'?0.0040:0.0012)*inten);
+    this.market.shock=Math.min(60,this.market.shock+0.35*inten);
+    this.pool[1]=Math.max(0,this.pool[1]*(1-0.0010*inten)); // 無名弟子折損（小幅，不動搖底座）
+    this.pool[2]=Math.max(0,this.pool[2]*(1-0.0007*inten));
+    if(kind==='beastSurge'&&this.chance(0.045*inten)){
+      const wild=this.demonKings.filter(k=>k.alive&&k.state==='wild');
+      this.leadBeastTide(wild.length?this.pick(wild):null,true); // 突破獸潮冷卻，仍有單村損失上限
+    }
+    if(kind==='demonRise')
+      for(const s of this.sects)if(s.evil)s.wealth=(s.wealth||0)+6*inten; // 魔道趁劫斂財擴張
+    if((kind==='greatWar'||kind==='beastSurge')&&this.chance(0.10*inten)){
+      const v=this.pick(this.villages);
+      const loss=Math.round(v.pop*0.004*inten);
+      v.pop=Math.max(80,v.pop-loss);
+      if(loss>200)this.log(`量劫波及凡人：${v.name}受${kind==='greatWar'?'戰火':'獸潮'}波及，死傷流離 ${loss.toLocaleString()} 人。`,'bad');
+    }
+    if(this.year>=c.endYear)this.endCalamity();
+  }
+  calamityIntervene(action){ // 天道干預對量劫的應對（預兆期為主）
+    const c=this.calamity;
+    if(action==='revival'&&c.phase==='omen'){
+      c.intensity--;
+      if(c.intensity<=0)this.avertCalamity();
+      else this.log(`靈氣復甦削弱量劫預兆，【${CALAMITY_KINDS[c.kind].name}】強度降至 ${'★'.repeat(c.intensity)}。`,'major');
+    }else if(action==='revival'&&c.phase==='active'){
+      c.endYear=Math.max(this.year+1,c.endYear-8);
+      this.log(`靈氣復甦衝擊量劫，【${CALAMITY_KINDS[c.kind].name}】預計提前平息（至第 ${c.endYear} 年）。`,'major');
+    }else if(action==='rain'&&c.phase==='omen'){
+      c.omenUntil+=6;
+      this.log(`靈雨潤澤大地，量劫預兆延緩，【${CALAMITY_KINDS[c.kind].name}】約延至第 ${c.omenUntil} 年爆發。`,'major');
+    }
+  }
+
+  /* ============ 存檔序列化 / 還原 ============ */
+  /* 完整還原 World 狀態：種子 RNG 狀態、agents、sects（territory Set 轉陣列）、
+     tiles（地形/資源/海拔壓縮為字串，村莊與領地歸屬由 villages/sects 重建）、
+     demonKings、grudges/alliances/bounties、fallen、功法（sects 內）、market、
+     ascended、calamity、events（截斷最近 300 筆控大小）、merit、year 等。
+     函數與暫存參照（sect.strongest、_sectMap、_land）不存，還原時重建。 */
+  serialize(){
+    const plain=v=>JSON.parse(JSON.stringify(v));
+    const sects=this.sects.map(s=>{
+      const o={...s,territory:[...s.territory]};
+      delete o.strongest;delete o._resCacheSize;
+      return plain(o);
+    });
+    return {
+      v:SAVE_VERSION,seed:this.seed,rngState:this.rng.state>>>0,
+      year:this.year,qi:this.qi,qiTrend:this.qiTrend,merit:this.merit,
+      nextId:this.nextId,nextSectId:this.nextSectId,nextDemonId:this.nextDemonId,
+      cumulative:this.cumulative.slice(),pool:this.pool.slice(),
+      totalAwakened:this.totalAwakened,totalDeaths:this.totalDeaths,
+      dynasty:plain(this.dynasty),maxTerritory:this.maxTerritory,
+      supplyBonus:this.supplyBonus,techniquePoolBonus:this.techniquePoolBonus,
+      lastTournament:plain(this.lastTournament),lastChosenYear:this.lastChosenYear,
+      chosenHistory:plain(this.chosenHistory),fallen:plain(this.fallen),
+      deathCauses:plain(this.deathCauses),grudges:plain(this.grudges),
+      alliances:plain(this.alliances),bounties:plain(this.bounties),
+      reincarnationQueue:plain(this.reincarnationQueue),
+      legacyPool:plain(this.legacyPool.slice(-80)),
+      techniqueSources:plain(this.techniqueSources),
+      demonKings:plain(this.demonKings),lastBeastTideYear:this.lastBeastTideYear,
+      market:plain(this.market),stats:plain(this.stats),
+      ascended:plain(this.ascended),calamity:plain(this.calamity),
+      villages:plain(this.villages),agents:plain(this.agents),sects,
+      events:plain(this.events.slice(-300)),
+      tiles:{
+        types:this.tiles.map(t=>TILE_TYPE_KEYS.indexOf(t.type).toString(36)).join(''),
+        res:this.tiles.map(t=>t.resource?(RESOURCE_KEYS.indexOf(t.resource)+1).toString(36):'0').join(''),
+        elev:this.tiles.map(t=>Math.max(0,Math.min(35,Math.round(t.elev/1.2*35))).toString(36)).join(''),
+        qiBoost:this.tiles.map((t,i)=>t.qiBoost?[i,Math.round(t.qiBoost*100)/100]:null).filter(Boolean),
+        // 領地歸屬逐格編碼（宗門 territory Set 可能重疊，不能只靠 Set 重建 sectId）
+        sect:this.tiles.map(t=>{
+          if(!t.sectId)return '0';
+          const i=this.sects.findIndex(s=>s.id===t.sectId);
+          return i>=0?'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'[i+1]:'0';
+        }).join(''),
+      },
+    };
+  }
+  toSaveString(){ // 浮點數四捨五入至 4 位小數，控制存檔大小
+    return JSON.stringify(this.serialize(),(k,val)=>
+      typeof val==='number'&&!Number.isInteger(val)?Math.round(val*10000)/10000:val);
+  }
+  static deserialize(data){ // 舊版/損壞存檔回傳 null，絕不崩潰
+    try{
+      const d=typeof data==='string'?JSON.parse(data):data;
+      if(!d||typeof d!=='object'||d.v!==SAVE_VERSION)return null;
+      if(typeof d.seed!=='string'||!Number.isFinite(d.year)||!d.tiles
+        ||typeof d.tiles.types!=='string'||d.tiles.types.length!==W*H
+        ||!Array.isArray(d.agents)||!Array.isArray(d.sects)
+        ||!Array.isArray(d.villages))return null;
+      const w=Object.create(World.prototype);
+      w.seed=d.seed;
+      w.rng=mulberry32(Number.isFinite(d.rngState)?d.rngState>>>0:hashSeed(d.seed));
+      w.year=d.year;w.qi=d.qi;w.qiTrend=d.qiTrend||0;w.merit=d.merit;
+      w.nextId=d.nextId;w.nextSectId=d.nextSectId;w.nextDemonId=d.nextDemonId||1;
+      w.cumulative=d.cumulative;w.pool=d.pool;
+      w.totalAwakened=d.totalAwakened;w.totalDeaths=d.totalDeaths;
+      w.dynasty=d.dynasty;w.maxTerritory=d.maxTerritory||0;
+      w.supplyBonus=d.supplyBonus||0;w.techniquePoolBonus=d.techniquePoolBonus||0;
+      w.lastTournament=d.lastTournament||null;w.lastChosenYear=d.lastChosenYear||0;
+      w.chosenHistory=d.chosenHistory||[];w.fallen=d.fallen||[];
+      w.deathCauses=d.deathCauses||{};w.grudges=d.grudges||[];
+      w.alliances=d.alliances||[];w.bounties=d.bounties||[];
+      w.reincarnationQueue=d.reincarnationQueue||[];
+      w.legacyPool=d.legacyPool||[];w.techniqueSources=d.techniqueSources||{};
+      w.demonKings=d.demonKings||[];w.lastBeastTideYear=d.lastBeastTideYear;
+      w.market=Object.assign({prosperity:100,priceIndex:1,shock:0},d.market);
+      w.stats=Object.assign({ascensions:0,ascensionBlessings:0,ascendedFallen:0,
+        calamities:0,calamitiesAverted:0},d.stats);
+      w.ascended=d.ascended||[];
+      w.calamity=Object.assign({phase:'calm',kind:null,intensity:0,omenUntil:0,
+        endYear:0,count:0,lastKind:null,nextAt:w.year+400},d.calamity);
+      w.events=Array.isArray(d.events)?d.events:[];
+      w.agents=d.agents;w.villages=d.villages;
+      // tiles 重建（moist 僅生成期使用，還原為中性值）
+      w.tiles=[];
+      for(let i=0;i<W*H;i++){
+        const ti=parseInt(d.tiles.types[i],36);
+        if(!(ti>=0&&ti<TILE_TYPE_KEYS.length))return null;
+        const ri=d.tiles.res?parseInt(d.tiles.res[i],36):0;
+        const ei=d.tiles.elev?parseInt(d.tiles.elev[i],36):18;
+        w.tiles.push({x:i%W,y:Math.floor(i/W),type:TILE_TYPE_KEYS[ti],
+          elev:(Number.isFinite(ei)?ei:18)/35*1.2,moist:0.5,
+          resource:ri>0?(RESOURCE_KEYS[ri-1]||null):null,
+          village:null,sectId:null,qiBoost:0});
+      }
+      if(Array.isArray(d.tiles.qiBoost))
+        for(const e of d.tiles.qiBoost)
+          if(Array.isArray(e)&&w.tiles[e[0]])w.tiles[e[0]].qiBoost=e[1]||0;
+      for(const v of w.villages){const t=w.tile(v.x,v.y);if(t)t.village=v;}
+      // sects 重建：territory 陣列還原 Set、回填 tile.sectId、重算 strongest
+      w.sects=d.sects;
+      for(const s of w.sects){
+        s.territory=new Set(Array.isArray(s.territory)?s.territory:[]);
+        for(const idx of s.territory)if(w.tiles[idx])w.tiles[idx].sectId=s.id;
+        s.strongest=null;
+        for(const a of w.agents)
+          if(a.alive&&a.sectId===s.id&&(!s.strongest||a.realm>s.strongest.realm
+            ||(a.realm===s.strongest.realm&&a.progress>s.strongest.progress)))
+            s.strongest=a;
+      }
+      if(typeof d.tiles.sect==='string'&&d.tiles.sect.length===W*H){
+        const alphabet='0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for(let i=0;i<W*H;i++){
+          const si=alphabet.indexOf(d.tiles.sect[i]);
+          w.tiles[i].sectId=si>0&&w.sects[si-1]?w.sects[si-1].id:null;
+        }
+      }
+      w._sectMap=new Map(w.sects.map(s=>[s.id,s]));
+      w._land=null; // landTiles() 惰性重建
+      return w;
+    }catch(e){return null;}
   }
 
   realmCounts(){
@@ -1614,14 +1934,82 @@ if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS};
 }
 
 /* ============ 瀏覽器 UI ============ */
 if(typeof document!=='undefined'){
   const $=id=>document.getElementById(id);
   const canvas=$('map'),ctx=canvas.getContext('2d');
-  let world=new World(new Date().toISOString().slice(0,10));
+  /* 存檔/續玩/種子分享：localStorage 自動存檔（每 25 年、干預後、離開頁面前），
+     ?seed=xxx 開啟即用該種子；分享種子與存檔種子相同時續玩存檔，
+     不同時以分享種子開新局且暫停自動存檔，以免覆蓋訪客自己的存檔。 */
+  const SAVE_KEY='xiuzhen-simulator-save-v1';
+  let autosavePaused=false;
+  function setSaveStatus(t){const el=$('save-status');if(el)el.textContent=t;}
+  function saveWorld(manual){
+    try{
+      const str=world.toSaveString();
+      localStorage.setItem(SAVE_KEY,str);
+      autosavePaused=false;
+      setSaveStatus((manual?'💾 已存檔':'💾 自動存檔')+'：第 '+world.year+' 年（約 '
+        +Math.max(1,Math.round(str.length/1024))+' KB）');
+      return true;
+    }catch(e){ // 儲存空間超限/被封鎖：提示但不崩潰，世界照常運行
+      setSaveStatus('⚠ 存檔失敗（瀏覽器儲存空間不足或被封鎖），世界仍可繼續運行');
+      return false;
+    }
+  }
+  function readSavedWorld(){
+    try{
+      const str=localStorage.getItem(SAVE_KEY);
+      return str?World.deserialize(str):null; // 舊版/損壞存檔回傳 null，安全忽略
+    }catch(e){return null;}
+  }
+  function updateUrlSeed(){
+    try{
+      const url=new URL(location.href);
+      url.searchParams.set('seed',world.seed);
+      history.replaceState(null,'',url.toString());
+    }catch(e){/* file:// 等環境忽略 */}
+  }
+  function shareLink(){
+    updateUrlSeed();
+    let link;
+    try{const url=new URL(location.href);url.searchParams.set('seed',world.seed);link=url.toString();}
+    catch(e){link=location.href.split('?')[0]+'?seed='+encodeURIComponent(world.seed);}
+    const done=()=>setSaveStatus('🔗 分享連結已複製（種子：'+world.seed+'），開啟即以此種子開局');
+    const fallback=()=>{ // clipboard API 不可用/被拒時的 fallback
+      try{
+        const ta=document.createElement('textarea');
+        ta.value=link;ta.style.position='fixed';ta.style.opacity='0';
+        document.body.appendChild(ta);ta.select();
+        const ok=document.execCommand&&document.execCommand('copy');
+        document.body.removeChild(ta);
+        if(ok)done();else setSaveStatus('🔗 分享連結：'+link);
+      }catch(e){setSaveStatus('🔗 分享連結：'+link);}
+    };
+    if(navigator.clipboard&&navigator.clipboard.writeText)
+      navigator.clipboard.writeText(link).then(done,fallback);
+    else fallback();
+  }
+
+  let urlSeed=null;
+  try{urlSeed=new URLSearchParams(location.search).get('seed');}catch(e){}
+  const savedWorld=readSavedWorld();
+  let world;
+  if(savedWorld&&(!urlSeed||urlSeed===savedWorld.seed)){
+    world=savedWorld;
+    world.log('💾 已續玩第 '+world.year+' 年存檔（種子：'+world.seed+'），天地運轉如初。','major');
+    setSaveStatus('📂 已續玩第 '+world.year+' 年存檔（種子：'+world.seed+'）');
+  }else{
+    world=new World(urlSeed||new Date().toISOString().slice(0,10));
+    if(urlSeed&&savedWorld){
+      autosavePaused=true;
+      setSaveStatus('🌍 已以分享種子「'+urlSeed+'」開局（自動存檔暫停，以免覆蓋你第 '
+        +savedWorld.year+' 年存檔；按💾存檔即覆蓋）');
+    }else if(urlSeed)setSaveStatus('🌍 已以分享種子「'+urlSeed+'」開局');
+  }
   let speed=1,paused=false,timer=null;
 
   $('seed-input').value=world.seed;
@@ -1843,6 +2231,32 @@ richEl.innerHTML=rich.length?rich.map(s=>
 '<li><span class="sect-dot" style="background:'+s.color+'"></span><b>'+s.name+'</b> <span class="meta">💰'+fmt(Math.round(s.wealth||0))+' 靈石 · 弟子'+fmt(s.disciples)+' · 領地'+s.territory.size+'格</span></li>'
 ).join(''):'<li class="meta">尚無宗門，坊市未興。</li>';
 }
+const ascStatEl=$('stat-ascended');
+if(ascStatEl)ascStatEl.textContent=world.ascended.filter(x=>x.alive).length;
+const calStatEl=$('stat-calamity');
+const cal=world.calamity;
+if(calStatEl)calStatEl.textContent=cal.phase==='active'?'☄進行中':cal.phase==='omen'?'預兆':'平靜';
+const ascListEl=$('ascended-list');
+if(ascListEl){
+const aliveImmortals=world.ascended.filter(x=>x.alive).length;
+$('ascended-stats').textContent=world.stats.ascensions
+?'歷代飛升 '+world.stats.ascensions+' 人 · 上界現存 '+aliveImmortals+' 位仙人 · 降下仙緣 '+world.stats.ascensionBlessings+' 次 · 於上界隕落 '+world.stats.ascendedFallen+' 人'
+:'尚無強者飛升，渡劫期以上方有資格引動飛升天劫。';
+ascListEl.innerHTML=world.ascended.length?world.ascended.slice(0,12).map(im=>
+'<li class="'+(im.alive?'':'ascended-dead')+'">'+(im.chosen?'⭐':'🌌')+'<b>'+im.name+'</b> <span class="realm-tag" style="background:'+REALMS[im.realm].color+'">'+REALMS[im.realm].name+'</span>'
++' <span class="meta">第'+im.year+'年飛升 · '+im.age+'歲 · '+im.sect+(im.blessings?' · 降仙緣'+im.blessings+'次':'')+(im.alive?'':' · ☠ 第'+im.diedYear+'年隕落於上界')+'</span></li>'
+).join(''):'<li class="meta">天門未開，靜待渡劫強者霞舉飛升。</li>';
+}
+const calStatusEl=$('calamity-status');
+if(calStatusEl){
+const kind=cal.kind?CALAMITY_KINDS[cal.kind]:null;
+calStatusEl.className='meta-line '+(cal.phase==='active'?'active':cal.phase==='omen'?'omen':'');
+calStatusEl.textContent=cal.phase==='omen'
+?'☄ 量劫預兆：'+kind.icon+'【'+kind.name+'】強度'+'★'.repeat(cal.intensity)+'，約 '+(cal.omenUntil-world.year)+' 年後爆發（第 '+cal.omenUntil+' 年）。'+kind.desc+'。已渡過 '+cal.count+' 次、化解 '+world.stats.calamitiesAverted+' 次。'
+:cal.phase==='active'
+?'☄ 量劫進行中：'+kind.icon+'【'+kind.name+'】強度'+'★'.repeat(cal.intensity)+'，預計持續至第 '+cal.endYear+' 年（尚餘 '+(cal.endYear-world.year)+' 年）。靈氣下降、衝突與死亡上升。已渡過 '+cal.count+' 次。'
+:'🌅 天地平靜，量劫未至。已渡過 '+cal.count+' 次'+(cal.lastKind?'（上次：'+CALAMITY_KINDS[cal.lastKind].name+'）':'')+'、天道化解 '+world.stats.calamitiesAverted+' 次。';
+}
 $('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
       `<li class="${e.kind}"><span class="yr">第${e.year}年</span>${e.text}</li>`).join('');
 
@@ -1862,7 +2276,12 @@ $('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
   }
 
   function refresh(){draw();renderPanels()}
-  function step(n){for(let i=0;i<n;i++)world.tick();refresh()}
+  function step(n){
+    const prevYear=world.year;
+    for(let i=0;i<n;i++)world.tick();
+    refresh();
+    if(!autosavePaused&&Math.floor(world.year/25)>Math.floor(prevYear/25))saveWorld(false);
+  }
   function schedule(){
     clearInterval(timer);
     if(paused)return;
@@ -1888,13 +2307,38 @@ $('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
   function regen(seed){
     world=new World(seed);
     $('seed-input').value=world.seed;
+    updateUrlSeed(); // 重塑天地同步更新 URL 種子
     buildSpeckle();renderLegend();refresh();
+    saveWorld(false); // 新世界立即存檔，重新整理續玩此世界（同時解除自動存檔暫停）
+    setSaveStatus('🌍 已重塑天地（種子：'+world.seed+'）並自動存檔');
   }
   $('btn-regen').onclick=()=>regen($('seed-input').value.trim()||'天道');
   $('btn-random-seed').onclick=()=>regen(Math.random().toString(36).slice(2,9));
+  $('btn-share').onclick=shareLink;
+  $('btn-save').onclick=()=>saveWorld(true);
+  $('btn-load').onclick=()=>{
+    const saved=readSavedWorld();
+    if(!saved){setSaveStatus('📂 無可用存檔（不存在、版本不符或已損壞）');return;}
+    world=saved;
+    $('seed-input').value=world.seed;
+    updateUrlSeed();
+    world.log('📂 已讀取第 '+world.year+' 年存檔，時光倒流，天地重演。','major');
+    autosavePaused=false;
+    buildSpeckle();renderLegend();refresh();
+    setSaveStatus('📂 已讀檔：第 '+world.year+' 年（種子：'+world.seed+'）');
+  };
+  $('btn-clear-save').onclick=()=>{
+    try{localStorage.removeItem(SAVE_KEY);}catch(e){}
+    autosavePaused=true; // 避免自動存檔立刻重建；手動存檔或重塑天地後恢復
+    setSaveStatus('🗑 存檔已清除（自動存檔暫停，按💾存檔或重塑天地後恢復）');
+  };
+  window.addEventListener('beforeunload',()=>{if(!autosavePaused)saveWorld(false);});
 
   document.querySelectorAll('.intervention').forEach(btn=>{
-    btn.onclick=()=>{if(world.intervene(btn.dataset.action))refresh()};
+    btn.onclick=()=>{if(world.intervene(btn.dataset.action)){
+      refresh();
+      if(!autosavePaused)saveWorld(false); // 干預後自動存檔
+    }};
   });
 
   // 地圖懸停資訊

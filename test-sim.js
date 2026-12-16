@@ -47,6 +47,9 @@ console.log('當世妖王:', aliveKings.map(k=>world.demonLabel(k)+(k.state==='g
 console.log(`坊市: 繁榮現值${world.market.prosperity.toFixed(1)} 範圍${st.prosperityMin.toFixed(1)}-${st.prosperityMax.toFixed(1)} 物價${world.market.priceIndex.toFixed(2)} 拍賣${st.auctions}場 大集${st.marketFairs}次 流通${Math.round(st.marketVolume)}靈石`);
 console.log('富宗榜:', [...world.sects].sort((a,b)=>(b.wealth||0)-(a.wealth||0)).slice(0,4)
 .map(s=>s.name+' '+Math.round(s.wealth||0)+'靈石').join('；'));
+console.log(`飛升: 歷代${st.ascensions}人 上界現存${world.ascended.filter(x=>x.alive).length}位 降仙緣${st.ascensionBlessings}次 上界隕落${st.ascendedFallen}人`);
+console.log('飛升榜:', world.ascended.slice(0,5).map(x=>`${x.name}(${REALMS[x.realm].name},第${x.year}年,${x.sect})${x.alive?'':'☠上界隕落'}`).join('；') || '無');
+console.log(`量劫: 已渡過${st.calamities}次 化解${st.calamitiesAverted}次 目前階段=${world.calamity.phase}${world.calamity.kind?'('+world.calamity.kind+'★'+world.calamity.intensity+')':''}`);
 
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
 assert(world.cumulative[2] > 0, '應有人築基');
@@ -107,4 +110,114 @@ assert(Number.isFinite(world.market.prosperity) && world.market.prosperity >= 25
 assert(Number.isFinite(world.market.priceIndex) && world.market.priceIndex >= 0.5 && world.market.priceIndex <= 2.0, '靈石物價在範圍內');
 assert(cur.every(n => Number.isFinite(n) && n >= 0), '境界人數無 NaN/負數');
 assert(world.pool.every(n => Number.isFinite(n) && n >= 0), '弟子池無 NaN/負數');
+if (years >= 2000) {
+  assert(st.calamities >= 1, `量劫在長跑中有渡過紀錄（已渡過${st.calamities}次）`);
+}
+assert(world.ascended.every(x => x.name && x.realm >= 9 && x.year > 0 && x.sect),
+  '飛升紀錄含姓名/渡劫以上境界/年份/宗門');
+assert(world.ascended.length <= 80, '飛升榜不超上限');
+assert(['calm','omen','active'].includes(world.calamity.phase), '量劫階段合法');
+assert(world.calamity.count === st.calamities, '量劫渡過次數與統計一致');
+assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
+  && world.calamityMult('beast') >= 1, '量劫倍率不低於 1（平靜期恆為 1）');
+
+/* 存檔序列化 round-trip：關鍵狀態一致、RNG 續演一致、能繼續 tick 不崩潰 */
+{
+  const saveStr = world.toSaveString();
+  const saveKB = Math.round(saveStr.length / 1024);
+  const restored = World.deserialize(saveStr);
+  const restored2 = World.deserialize(saveStr);
+  assert(restored && restored2, '存檔可還原');
+  assert(restored.seed === world.seed && restored.year === world.year, 'round-trip 種子/年份一致');
+  assert(Math.abs(restored.qi - world.qi) < 0.001 && Math.abs(restored.merit - world.merit) < 0.001,
+    'round-trip 靈氣/功德一致');
+  assert(restored.agents.length === world.agents.length
+    && restored.agents.filter(a => a.alive).length === world.agents.filter(a => a.alive).length,
+    'round-trip agents 一致');
+  assert(restored.sects.length === world.sects.length
+    && restored.sects.every((s, i) => s.territory instanceof Set
+      && s.territory.size === world.sects[i].territory.size
+      && (s.techniques || []).length === (world.sects[i].techniques || []).length),
+    'round-trip sects 領地 Set/功法一致');
+  assert(restored.tiles.length === world.tiles.length
+    && restored.tiles.every((t, i) => t.type === world.tiles[i].type
+      && t.resource === world.tiles[i].resource && t.sectId === world.tiles[i].sectId),
+    'round-trip tiles 地形/資源/領地歸屬一致');
+  assert(restored.villages.length === world.villages.length
+    && restored.population() === world.population(), 'round-trip 村莊/人口一致');
+  assert(restored.demonKings.length === world.demonKings.length
+    && restored.grudges.length === world.grudges.length
+    && restored.alliances.length === world.alliances.length
+    && restored.bounties.length === world.bounties.length
+    && restored.fallen.length === world.fallen.length
+    && restored.ascended.length === world.ascended.length
+    && restored.calamity.count === world.calamity.count
+    && restored.calamity.phase === world.calamity.phase,
+    'round-trip 妖王/恩怨/同盟/追殺令/隕落榜/飛升榜/量劫一致');
+  assert(Math.abs(restored.market.prosperity - world.market.prosperity) < 0.001
+    && restored.pool.every((n, i) => Math.abs(n - world.pool[i]) < 0.01)
+    && restored.cumulative.every((n, i) => n === world.cumulative[i]),
+    'round-trip 坊市/弟子池/累計登臨一致');
+  assert(restored.events.length === Math.min(300, world.events.length),
+    'round-trip 大事記截斷至最近 300 筆');
+  // RNG 狀態還原：兩份還原世界續演 30 年必須完全一致
+  for (let y = 0; y < 30; y++) { restored.tick(); restored2.tick(); }
+  assert(restored.year === world.year + 30, '還原後可繼續 tick');
+  assert(restored.population() === restored2.population()
+    && restored.cultivatorTotal() === restored2.cultivatorTotal()
+    && restored.qi === restored2.qi
+    && restored.events.length === restored2.events.length,
+    'round-trip RNG 狀態還原，續演結果一致');
+  // 舊版/損壞存檔安全忽略
+  assert(World.deserialize('not json') === null, '損壞存檔回傳 null 不崩潰');
+  assert(World.deserialize('{"v":999}') === null, '舊版/未知版本存檔回傳 null');
+  assert(World.deserialize(saveStr.slice(0, 120)) === null, '截斷存檔回傳 null');
+  assert(World.deserialize(null) === null && World.deserialize({}) === null, '空存檔回傳 null');
+  console.log(`存檔: 大小約 ${saveKB} KB，round-trip 關鍵狀態一致，RNG 續演一致，損壞/舊版存檔安全忽略`);
+
+  /* 飛升/量劫機制可觸發（在還原副本上強制觸發，不影響主世界統計） */
+  const probe = World.deserialize(saveStr);
+  const candidate = probe.agents.find(a => a.alive && a.realm >= 3) || probe.agents.find(a => a.alive);
+  assert(candidate, '有可飛升測試的修士');
+  candidate.realm = 10; candidate.peak = 10; // 真仙
+  const ascBefore = probe.ascended.length;
+  const sectBefore = candidate.sectId ? probe.sectById(candidate.sectId) : null;
+  const fameBefore = sectBefore ? (sectBefore.fame || 0) : 0;
+  probe.ascendAgent(candidate);
+  assert(probe.ascended.length === ascBefore + 1 && probe.ascended[0].name === candidate.name,
+    '飛升機制可觸發並進飛升榜');
+  assert(!probe.agents.includes(candidate), '飛升者離開下界 agents');
+  if (sectBefore) {
+    assert((sectBefore.fame || 0) > fameBefore && sectBefore.moraleShock > 0,
+      '飛升後原宗門聲望上升且士氣震盪（招收暫減）');
+  }
+  probe.ascensionBlessing(probe.ascended[0]);
+  assert(probe.ascended[0].blessings >= 1, '上界仙緣回饋可觸發');
+  // 量劫：預兆 → 爆發 → 渡過；以及預兆期干預化解
+  probe.calamity.phase = 'calm'; probe.calamity.nextAt = probe.year;
+  probe.calamityYear();
+  assert(probe.calamity.phase === 'omen' && probe.calamity.kind, '量劫預兆可觸發');
+  probe.merit = 200;
+  const intensityBefore = probe.calamity.intensity;
+  probe.intervene('revival');
+  assert(probe.calamity.phase === 'calm' || probe.calamity.intensity === intensityBefore - 1,
+    '預兆期靈氣復甦可削弱/化解量劫');
+  probe.calamity.phase = 'omen'; probe.calamity.kind = 'greatWar';
+  probe.calamity.intensity = 2; probe.calamity.omenUntil = probe.year;
+  probe.calamityYear();
+  assert(probe.calamity.phase === 'active' && probe.calamityMult('war') > 1,
+    '量劫爆發且戰爭倍率上升');
+  const countBefore = probe.calamity.count;
+  const fameSumBefore = probe.sects.reduce((s, x) => s + (x.fame || 0), 0);
+  probe.calamity.endYear = probe.year;
+  probe.calamityYear();
+  assert(probe.calamity.phase === 'calm' && probe.calamity.count === countBefore + 1,
+    '量劫可渡過且次數累計');
+  assert(probe.sects.reduce((s, x) => s + (x.fame || 0), 0) > fameSumBefore,
+    '渡過量劫後倖存宗門聲望獎勵');
+  for (let y = 0; y < 20; y++) probe.tick();
+  assert(Number.isFinite(probe.population()) && probe.population() > 0,
+    '飛升/量劫觸發後世界繼續 tick 不崩潰');
+  console.log('飛升/量劫機制觸發測試通過（飛升入榜、宗門影響、仙緣、預兆→爆發→渡過、干預化解）');
+}
 console.log('ALL ASSERTIONS PASSED');

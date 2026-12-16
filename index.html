@@ -20,6 +20,8 @@
     <div class="stat"><span class="stat-label">💊 丹藥庫存</span><span class="stat-value" id="stat-pills">0</span></div>
     <div class="stat"><span class="stat-label">⚔ 法寶庫存</span><span class="stat-value" id="stat-artifacts">0</span></div>
 <div class="stat"><span class="stat-label">🏮 坊市繁榮</span><span class="stat-value" id="stat-market">—</span></div>
+    <div class="stat"><span class="stat-label">🌌 上界仙人</span><span class="stat-value" id="stat-ascended">0</span></div>
+    <div class="stat"><span class="stat-label">☄ 天地量劫</span><span class="stat-value" id="stat-calamity">平靜</span></div>
     <div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div>
   </div>
 </header>
@@ -38,6 +40,13 @@
         <label>世界種子 <input id="seed-input" type="text" size="10"></label>
         <button id="btn-regen" class="btn">🌍 重塑天地</button>
         <button id="btn-random-seed" class="btn">🎲 隨機</button>
+        <button id="btn-share" class="btn">🔗 複製分享連結</button>
+      </div>
+      <div class="control-group save-group">
+        <button id="btn-save" class="btn">💾 存檔</button>
+        <button id="btn-load" class="btn">📂 讀檔</button>
+        <button id="btn-clear-save" class="btn danger">🗑 清除存檔</button>
+        <span id="save-status" class="save-status">每 25 年自動存檔，重新整理自動續玩</span>
       </div>
     </div>
     <div class="canvas-wrap">
@@ -110,6 +119,16 @@
 <h2>坊市經濟 <small>繁榮度 · 靈石物價 · 富宗榜</small></h2>
 <p class="meta-line" id="market-stats">坊市未興。</p>
 <ol id="rich-list" class="leaderboard"></ol>
+</section>
+<section class="panel">
+<h2>飛升上界 <small>飛升榜 · 上界仙人 · 仙緣傳訊</small></h2>
+<p class="meta-line" id="ascended-stats">尚無強者飛升，渡劫期以上方有資格引動飛升天劫。</p>
+<ol id="ascended-list" class="leaderboard"></ol>
+</section>
+<section class="panel">
+<h2>天地量劫 <small>預兆 · 進行中 · 已渡過次數</small></h2>
+<p class="meta-line" id="calamity-status">天地平靜，量劫未至。</p>
+<p class="meta-line">預兆期應對：🌧 降下靈雨延緩爆發 · 🌿 靈氣復甦削弱強度乃至化解；量劫進行中行靈氣復甦可提前平息。</p>
 </section>
 <section class="panel log-panel">
       <h2>天地大事記</h2>
