@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261217-dao1">
+<link rel="stylesheet" href="style.css?v=20261217-log1">
 </head>
 <body>
 <header>
@@ -160,7 +160,18 @@
 </section>
 <section class="panel log-panel">
       <h2>天地大事記</h2>
+      <div class="log-tools">
+        <input id="log-query" type="search" aria-label="搜尋大事記" placeholder="修士、宗門或關鍵字">
+        <select id="log-kind" aria-label="事件類別">
+          <option value="">全部</option><option value="major">重大</option>
+          <option value="good">喜訊</option><option value="bad">災禍</option>
+          <option value="normal">一般</option>
+        </select>
+        <button class="btn" id="log-reset">重設</button>
+      </div>
+      <p class="meta-line" id="log-count"></p>
       <ul id="event-log" class="event-log"></ul>
+      <button class="btn" id="log-more" hidden>查看更多</button>
     </section>
   </aside>
 </main>
@@ -169,6 +180,6 @@
   <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
   <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
 </footer>
-<script src="game.js?v=20261217-dao1"></script>
+<script src="game.js?v=20261217-log1"></script>
 </body>
 </html>
