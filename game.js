@@ -417,6 +417,58 @@ heartDemonEvents:0,deviationDeaths:0};
 
   /* ============ 每年推進 ============ */
   sectById(id){if(this._sectMap&&this._sectMap.has(id))return this._sectMap.get(id);return this.sects.find(s=>s.id===id)}
+  basinOwner(){
+    return this.basin?.id ? this.agents.find(a=>a.id===this.basin.id&&a.alive&&a.realm>0) : null;
+  }
+  canInherit(a){
+    return a.alive&&a.realm===0&&!a.root&&!a.pendingAwaken&&a.age>=6&&a.age<=40;
+  }
+  basinNote(a,text,kind='good'){
+    const line=a.name+'（'+a.age+'歲）'+text;
+    this.basin.notes.unshift('第'+this.year+'年 · '+line);
+    this.basin.notes.length=Math.min(40,this.basin.notes.length);
+    this.log('聚寶仙盆 · '+line,kind);
+  }
+  bindBasin(id){
+    const a=this.agents.find(p=>p.id===id);
+    if(this.basinOwner()||this.merit<40||!a||!this.canInherit(a))return false;
+    this.merit-=40;
+    a.root={grade:'雜靈根',element:'五行',label:'五行雜靈根',mult:ROOT_GRADES[0].mult};
+    this.awaken(a,true);
+    this.basin={id:a.id,stones:10,notes:this.basin?.notes||[]};
+    this.basinNote(a,'以五行雜靈根踏入煉氣期，仙盆認主，得下品靈石 10 枚。','major');
+    return true;
+  }
+  releaseBasin(a,reason){
+    if(this.basin?.id!==a.id)return;
+    this.basinNote(a,'於'+REALMS[a.realm].name+reason+'，仙盆歸隱。','major');
+    this.basin.id=null;
+    this.basin.stones=0;
+  }
+  basinYear(){
+    const a=this.basinOwner();
+    if(!a)return;
+    const b=this.basin;
+    b.stones=Math.min(100,b.stones+1+Math.floor(b.stones/10));
+    if(b.stones>=60&&this.chance(0.08)){
+      const rivals=this.agents.filter(p=>p.alive&&p.realm>a.realm&&(!a.sectId||p.sectId!==a.sectId));
+      if(!rivals.length)return;
+      const rival=this.pick(rivals);
+      b.stones-=30;
+      this.basinNote(a,'寶光外洩，遭'+REALMS[rival.realm].name+'修士'+rival.name+'奪走 30 枚靈石。','bad');
+    }
+  }
+  refineBasin(){
+    const a=this.basinOwner();
+    if(!a||this.basin.stones<30||a.realm>=REALMS.length-1)return false;
+    this.basin.stones-=30;
+    a.progress+=0.25;
+    a.bottleneck=Math.max(0,(a.bottleneck||0)-10);
+    this.basinNote(a,'煉化 30 枚靈石，修為增進，瓶頸鬆動。');
+    if(a.progress>=1)this.attemptBreakthrough(a);
+    return true;
+  }
+
   livingCultivators(){return this.agents.filter(a=>a.alive&&a.realm>=1)}
   population(){return this.villages.reduce((s,v)=>s+v.pop,0)}
 
@@ -426,6 +478,7 @@ heartDemonEvents:0,deviationDeaths:0};
     this.qiTrend+=(this.rng()-0.5)*0.012;
     this.qiTrend*=0.985;
     this.qi=Math.max(0.45,Math.min(2.1,this.qi+this.qiTrend+(1.0-this.qi)*0.004+Math.sin(this.year/180)*0.0016));
+    this.basinYear();
     this.merit=Math.min(200,this.merit+2);
     this.calamityYear(); // 天地量劫：預兆/進行/渡過（影響本年靈氣、衝突與獸潮）
 
@@ -571,6 +624,7 @@ if(t.type==='spiritMt')r*=1.45;
       if(t.resource==='spring'||t.resource==='herb')r*=1.25;
       if(t.qiBoost>0)r*=1+t.qiBoost;
     }
+    if(this.basin?.id===a.id)r*=4;
     return r*0.30; // 整體節奏校準：多重加成疊加後仍需漫長歲月
   }
 
@@ -701,6 +755,7 @@ this.stats['tribDeaths'+bucket]++;
           return this.kill(a,`渡${REALMS[to].name}天劫失敗，形神俱滅`,true,{cat:'tribulation'});
         }
       }
+      if(this.basin?.id===a.id)this.basinNote(a,'突破至'+REALMS[to].name+'。','major');
       a.realm=to;a.peak=Math.max(a.peak,to);
       this.adjustDaoHeart(a,2); // 破境明心，道心更堅
       a.bottleneck=Math.max(0,(a.bottleneck||0)*0.25-5); // 瓶頸隨破境大半消散
@@ -739,6 +794,7 @@ this.stats['tribDeaths'+bucket]++;
 
   kill(a,cause,notable,opts){
     if(!a.alive)return;
+    this.releaseBasin(a,'隕落（'+cause+'）');
     a.alive=false;this.totalDeaths++;
     a.seclusionUntil=0;a.seclusionSince=0; // 隕落即出關，閉關狀態不殘留
     this.onMasterDeparture(a,'death',opts||{}); // 師尊隕落：衣缽傳承、弟子 formerMaster 留痕供復仇判定
@@ -3893,6 +3949,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.onMasterDeparture(a,'ascend',{}); // 師尊飛升：衣缽傳承、弟子繼承
     this.onLeaderDeparture(a,'飛升'); // 掌門飛升：繼承爭議/嫡傳繼位由內政裁決
     this.onFamilyAscension(a); // 道侶守候/封心、子女繼承
+    this.releaseBasin(a,'飛升');
     a.alive=false;a.ascended=true;a.seclusionUntil=0;a.seclusionSince=0; // 飛升即出關
     const idx=this.agents.indexOf(a);
     if(idx>=0)this.agents.splice(idx,1); // 離開下界，不再佔具名名額（飛升榜留名）
@@ -4089,6 +4146,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         delete o._familyDeathHandled;delete o._familyReady;
         return o;}),
       sects,
+      basin:this.basin?plain(this.basin):null,
       events:plain(this.events.slice(-300)),
       tiles:{
         types:this.tiles.map(t=>TILE_TYPE_KEYS.indexOf(t.type).toString(36)).join(''),
@@ -4250,6 +4308,13 @@ heartDemonEvents:0,deviationDeaths:0},w.stats);
         f.daoHeart=Number.isFinite(dh)?Math.max(0,Math.min(100,Math.round(dh))):null;
         if(f.daoNote!==null&&typeof f.daoNote!=='string')f.daoNote=null;}
       w.cleanupRelations(); // 舊存檔可能含同盟+仇恨衝突/已滅宗門殘留，載入即裁決
+      const b=d.basin;
+      if(b&&typeof b==='object'){
+        w.basin={id:Number.isSafeInteger(b.id)?b.id:null,
+          stones:Number.isFinite(b.stones)?Math.max(0,Math.min(100,Math.floor(b.stones))):0,
+          notes:Array.isArray(b.notes)?b.notes.filter(t=>typeof t==='string').slice(0,40):[]};
+        if(!w.basinOwner()){w.basin.id=null;w.basin.stones=0;}
+      }
       return w;
     }catch(e){return null;}
   }
@@ -4439,6 +4504,13 @@ ctx.fillText('妖',x,y+0.5);
       ctx.beginPath();ctx.arc(x,y,size,0,Math.PI*2);ctx.fill();
       ctx.shadowBlur=0;
     }
+    const owner=world.basinOwner();
+    if(owner){
+      ctx.save();
+      ctx.strokeStyle='#ffe179';ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(owner.x*TILE+4,owner.y*TILE+4,9,0,Math.PI*2);ctx.stroke();
+      ctx.restore();
+    }
     // 道侶同行愛心標記（相伴左右的道侶對，上限防渲染負擔）
     {const byId=new Map(world.agents.map(a=>[a.id,a]));let hearts=0;
     for(const a of world.agents){
@@ -4516,7 +4588,44 @@ ctx.fillText('妖',x,y+0.5);
     renderEvents();
   };
 
+  const heir=$('basin-heir');
+  let listedWorld, listedYear;
+  function renderBasin(){
+    const a=world.basinOwner(), b=world.basin;
+    $('basin-choice').hidden=!!a;
+    $('basin-active').hidden=!a;
+    if(a){
+      const sect=world.sectById(a.sectId);
+      $('basin-title').textContent=a.name+' · '+a.age+'歲 · '+REALMS[a.realm].name+' · '+(sect?.name||'散修');
+      $('basin-stats').textContent='五行雜靈根 · 修為 '+Math.floor(a.progress*100)+'% · 瓶頸 '+Math.round(a.bottleneck||0)+' · 道心 '+Math.round(world.daoHeartOf(a));
+      $('basin-meter').value=b.stones;
+      $('basin-stock').textContent='下品靈石 '+b.stones+' / 100 · '+(b.stones>=60?'⚠ 寶光外洩':'寶光內斂');
+      $('basin-use').disabled=b.stones<30||a.realm>=REALMS.length-1;
+    }else{
+      if(listedWorld!==world||listedYear!==world.year){
+        const prev=listedWorld===world?heir.value:'';
+        const people=world.agents.filter(p=>world.canInherit(p));
+        heir.replaceChildren(new Option(people.length?'選擇凡人（6～40 歲）':'暫無合適凡人',''),
+          ...people.map(p=>new Option(p.name+' · '+p.age+'歲 · 氣運 '+p.luck.toFixed(2),p.id)));
+        if(people.some(p=>String(p.id)===prev))heir.value=prev;
+        listedWorld=world;listedYear=world.year;
+      }
+      $('basin-bind').disabled=!heir.value||world.merit<40;
+    }
+    $('basin-notes').textContent=b?.notes.join('\n')||'尚無傳人。';
+  }
+  heir.onfocus=()=>{if(!paused)$('btn-pause').click();};
+  heir.onchange=renderBasin;
+  function basinAction(ok){
+    if(!ok)return;
+    refresh();
+    if(!autosavePaused)saveWorld(false);
+  }
+  $('basin-bind').onclick=()=>basinAction(world.bindBasin(Number(heir.value)));
+  $('basin-use').onclick=()=>basinAction(world.refineBasin());
+
   function renderPanels(){
+    renderBasin();
     $('stat-year').textContent='第 '+fmt(world.year)+' 年';
     $('stat-pop').textContent=fmt(world.population());
     $('stat-cult').textContent=fmt(world.cultivatorTotal());
