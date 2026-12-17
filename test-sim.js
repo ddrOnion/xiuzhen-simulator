@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -72,6 +72,18 @@ console.log(`量劫: 已渡過${st.calamities}次 化解${st.calamitiesAverted}�
     + ` 療傷${st.partnerHeals} 護道${st.partnerRescues}`);
   console.log('世家榜:', fs.clans.slice(0,5).map(c=>`${c.name}[${CLAN_TIERS[c.tier].name}] 族人${c.members} 修士${c.cultivators} ${c.stance}`).join('；') || '無');
   console.log('著名道侶:', fs.couples.slice(0,3).map(c=>`${c.a.name}♥${c.b.name}(感情${Math.round(c.bond)},${c.origin||''})`).join('；') || '無');
+}
+
+{
+  const gs = world.governanceStats();
+  console.log(`師徒內政: 當世師徒${gs.pairs}對 名師${gs.masters.length}位 長老共${gs.totalElders}人`
+    + ` 平均凝聚力${gs.avgCohesion.toFixed(1)} 門規${gs.avgDiscipline.toFixed(1)} 張力${gs.avgTension.toFixed(1)}`
+    + `（拜師${st.masterFormed} 傳功${st.masterTransmissions} 護道${st.masterRescues} 衣缽${st.masterInheritances}`
+    + ` 叛師${st.discipleBetrayals} 反目${st.masterFeuds} 清理門戶${st.masterPurges}`
+    + ` 掌門更替${st.leaderSuccessions} 退位${st.leaderRetirements} 爭議${st.successionDisputes}`
+    + ` 分裂${st.sectSplits} 長老叛門${st.elderRebellions} 內鬥${st.internalStrife}）`);
+  console.log('掌門榜:', gs.leaders.slice(0,5).map(x=>`${x.sect.name} 掌門${x.leader?x.leader.name:'—'}(第${x.sect.leaderGeneration}代) 長老${x.elders.length} 凝聚力${Math.round(x.sect.cohesion)}`).join('；') || '無');
+  console.log('名師榜:', gs.masters.slice(0,5).map(x=>`${x.master.name}(${REALMS[x.master.realm].name}) 弟子${x.discipleCount}人`).join('；') || '無');
 }
 
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
@@ -698,6 +710,229 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 殉情' + st.partnerMartyrdom + ' 復仇' + st.partnerRevenge
     + '；生子' + st.childrenBorn + ' 覺醒' + st.childrenAwakened + ' 天才' + st.geniusChildren
     + '；世家形成' + st.clansFormed + ' 滅族' + st.clansExtinct + '）');
+}
+
+
+
+// 師徒傳承與宗門內政：對稱/上限/禁忌、掌門長老嫡傳、凝聚力有界、事件發生、探針、舊存檔
+{
+  const gs = world.governanceStats();
+  const byId = new Map(world.agents.map(a => [a.id, a]));
+  let pairCount = 0;
+  for (const a of world.agents) {
+    if (!a.alive) continue;
+    assert(Array.isArray(a.discipleIds), '弟子名冊為陣列');
+    assert(a.discipleIds.length <= world.maxDisciples(a),
+      `親傳弟子不超上限（${a.name} ${a.discipleIds.length}/${world.maxDisciples(a)}）`);
+    assert(new Set(a.discipleIds).size === a.discipleIds.length, '弟子名冊無重複');
+    for (const id of a.discipleIds) {
+      const d = byId.get(id);
+      assert(d && d.alive && d.masterId === a.id, `師徒關係對稱（${a.name}->${d ? d.name : id}）`);
+    }
+    if (!a.masterId) continue;
+    pairCount++;
+    const m = byId.get(a.masterId);
+    assert(m && m.alive && m.id !== a.id, `師尊在世且非自指（${a.name}）`);
+    assert(m.discipleIds.includes(a.id), `師徒關係對稱（${a.name} 師從 ${m.name}）`);
+    assert(a.partnerId !== m.id && m.partnerId !== a.id, '師徒非道侶（禁忌）');
+    assert(!(a.parentIds || []).some(id => (m.parentIds || []).includes(id)), '師徒非手足（禁忌）');
+    const parent = (a.parentIds || []).includes(m.id);
+    assert(parent || !(a.familyId && m.familyId && a.familyId === m.familyId),
+      '師徒非同血脈世家（父母血脈傳承除外）');
+    assert(parent || (a.sectId && a.sectId === m.sectId) || (!a.sectId && !m.sectId),
+      '師徒同宗或同為散修（父母除外）');
+    assert(Number.isFinite(a.masterBond) && a.masterBond >= 0 && a.masterBond <= 100,
+      '師徒感情有界（0..100）');
+    assert(world.masterBonus(a) >= 0 && world.masterBonus(a) <= MASTER_BONUS_CAP,
+      '師尊傳功加成封頂');
+  }
+  assert(pairCount === gs.pairs, '師徒對數統計一致');
+  assert(world.sects.length <= 48, `宗門總數有界（${world.sects.length}）`);
+  for (const s of world.sects) {
+    const members = world.agents.filter(a => a.alive && a.sectId === s.id);
+    assert(Number.isFinite(s.cohesion) && s.cohesion >= 0 && s.cohesion <= 100,
+      `凝聚力有界（${s.name} ${s.cohesion}）`);
+    assert(Number.isFinite(s.discipline) && s.discipline >= 0 && s.discipline <= 100,
+      `門規有界（${s.name}）`);
+    assert(Number.isFinite(s.internalTension) && s.internalTension >= 0 && s.internalTension <= 100,
+      `內鬥張力有界（${s.name}）`);
+    assert(Array.isArray(s.elderIds) && s.elderIds.length <= MAX_ELDERS, '長老會不超上限');
+    if (!members.length) continue;
+    const leader = byId.get(s.leaderId);
+    assert(leader && leader.alive && leader.sectId === s.id,
+      `掌門存在且為在世宗門成員（${s.name} 掌門 ${s.leaderName}）`);
+    assert(s.leaderName === leader.name && s.leaderGeneration >= 1, '掌門姓名/代數一致');
+    for (const id of s.elderIds) {
+      const e = byId.get(id);
+      assert(e && e.alive && e.sectId === s.id && e.id !== s.leaderId,
+        `長老為在世宗門成員且非掌門（${s.name}）`);
+    }
+    if (s.heirId) {
+      const h = byId.get(s.heirId);
+      assert(h && h.alive && h.sectId === s.id && h.id !== s.leaderId,
+        `嫡傳為在世宗門成員且非掌門（${s.name}）`);
+    }
+  }
+  if (years >= 1000) {
+    assert(st.masterFormed > 100, `拜師機制有觸發（歷代${st.masterFormed}對，當世${gs.pairs}對）`);
+    assert(gs.pairs > 0 && gs.masters.length > 0, '當世有師徒與名師');
+    assert(st.masterTransmissions > 100, `師尊傳功有發生（${st.masterTransmissions}次）`);
+    assert(st.masterRescues > 0, `師徒護道救援有發生（${st.masterRescues}次）`);
+    assert(st.masterInheritances > 0, `衣缽傳承有發生（${st.masterInheritances}次）`);
+    assert(st.discipleBetrayals > 0, `叛師事件有發生（${st.discipleBetrayals}次，清理門戶${st.masterPurges}次）`);
+    assert(st.leaderSuccessions > 0, `掌門更替有發生（${st.leaderSuccessions}次，退位傳賢${st.leaderRetirements}次）`);
+    assert(st.successionDisputes > 0, `繼承爭議有發生（${st.successionDisputes}次）`);
+    assert(st.internalStrife > 0, `宗門內鬥有發生（${st.internalStrife}次）`);
+    assert(gs.totalElders > 0, `長老會有人（共${gs.totalElders}人）`);
+  }
+  // 機制探針：拜師禁忌/上限、叛師、衣缽、繼承、分裂
+  const probe = new World('master-probe');
+  for (let y = 0; y < 120; y++) probe.tick();
+  const mkCult = (realm, sectId) => {
+    const a = probe.makeMortal(probe.villages[0], 100);
+    a.realm = realm; a.peak = realm; a.luck = 1.2; a.sectId = sectId || null;
+    a.root = { grade: '雙靈根', element: '火', mult: 1.25, label: '火系雙靈根' };
+    probe.agents.push(a); return a;
+  };
+  const master = mkCult(6), disciple = mkCult(2);
+  assert(probe.formMasterDisciple(master, disciple, '散修拜師') === true
+    && disciple.masterId === master.id && master.discipleIds.includes(disciple.id),
+    '散修拜散修強者雙向建立');
+  assert(probe.formMasterDisciple(master, mkCult(6), '散修拜師') === false,
+    '境界差距不足不可拜師');
+  const partnerCand = mkCult(2);
+  partnerCand.partnerId = master.id; master.partnerId = partnerCand.id;
+  assert(probe.formMasterDisciple(master, partnerCand, '散修拜師') === false,
+    '道侶不可拜師（禁忌）');
+  master.partnerId = null; partnerCand.partnerId = null;
+  const sibling = mkCult(2);
+  master.parentIds = [424242]; sibling.parentIds = [424242];
+  assert(probe.formMasterDisciple(master, sibling, '散修拜師') === false,
+    '手足不可拜師（禁忌）');
+  master.parentIds = []; sibling.parentIds = [];
+  // 親傳上限：填滿後不可再收
+  const capMaster = mkCult(4); // 上限 4
+  for (let i = 0; i < probe.maxDisciples(capMaster); i++)
+    assert(probe.formMasterDisciple(capMaster, mkCult(1), '散修拜師') === true, '上限內可收徒');
+  assert(probe.formMasterDisciple(capMaster, mkCult(1), '散修拜師') === false,
+    '親傳弟子達上限不可再收');
+  // 衣缽傳承：師尊隕落，弟子繼承並留 formerMaster
+  master.technique = { name: '探針師門真經', grade: 4, since: probe.year };
+  const progressBefore = disciple.progress || 0;
+  const inheritBefore = probe.stats.masterInheritances;
+  probe.kill(master, '壽元耗盡，坐化而去', true, { cat: 'sitting' });
+  assert(!disciple.masterId && disciple.formerMasterId === master.id
+    && probe.stats.masterInheritances === inheritBefore + 1
+    && (disciple.progress || 0) > progressBefore,
+    '師尊隕落衣缽傳承（弟子繼承遺產/留痕）');
+  // 叛師：結仇、惡業、formerMaster
+  const m2 = mkCult(6), d2 = mkCult(3);
+  probe.formMasterDisciple(m2, d2, '散修拜師');
+  const betrayBefore = probe.stats.discipleBetrayals;
+  const badBefore = d2.karmaBad || 0;
+  probe.betrayMaster(m2, d2, null);
+  assert(probe.stats.discipleBetrayals === betrayBefore + 1
+    && !d2.masterId && d2.formerMasterId === m2.id && d2.betrayedMaster
+    && (d2.karmaBad || 0) > badBefore
+    && probe.grudges.some(g => g.holderName === m2.name && g.targetName === d2.name && g.blood),
+    '叛師結血仇並結惡業');
+  // 掌門繼承與分裂（在還原副本上強制觸發）
+  const gov = World.deserialize(world.toSaveString());
+  const sect = [...gov.sects].sort((x, y) =>
+    gov.agents.filter(a => a.alive && a.sectId === y.id).length
+    - gov.agents.filter(a => a.alive && a.sectId === x.id).length)[0];
+  assert(sect, '內政探針需宗門');
+  const members0 = gov.agents.filter(a => a.alive && a.sectId === sect.id);
+  assert(members0.length >= 6, `內政探針宗門成員足夠（${members0.length}）`);
+  const oldLeader = gov.agents.find(a => a.id === sect.leaderId);
+  const genBefore = sect.leaderGeneration, succBefore = gov.stats.leaderSuccessions;
+  gov.kill(oldLeader, '隕落於宗門大戰', true, { cat: 'war' });
+  gov.governanceYear(false);
+  const newLeader = gov.agents.find(a => a.id === sect.leaderId);
+  assert(newLeader && newLeader.alive && newLeader.sectId === sect.id && newLeader.id !== oldLeader.id
+    && sect.leaderGeneration === genBefore + 1
+    && gov.stats.leaderSuccessions === succBefore + 1,
+    '掌門戰死後繼承（新掌門為在世成員、代數+1）');
+  // 分裂：長老叛門自立，新宗掌門/成員/仇恨/關係不變量
+  const sectCountBefore = gov.sects.length;
+  const rebel = gov.agents.filter(a => a.alive && a.sectId === sect.id && a.id !== sect.leaderId)
+    .sort((x, y) => y.realm - x.realm)[0];
+  sect.cohesion = 30; sect.internalTension = 85; sect.lastSplitYear = -999;
+  const split = gov.splitSect(sect, rebel, '長老叛門自立');
+  assert(split && gov.sects.length === sectCountBefore + 1
+    && split.leaderId === rebel.id && rebel.sectId === split.id
+    && gov.stats.sectSplits >= 1,
+    '內鬥分裂出新宗，叛門長老為新掌門');
+  assert(gov.agents.filter(a => a.alive && a.sectId === split.id).length >= 2
+    && gov.agents.filter(a => a.alive && a.sectId === sect.id).length >= 2,
+    '分裂後兩宗皆有成員');
+  assert(gov.grudgeBetween(sect.id, split.id) > 0
+    && !gov.allianceBetween(sect.id, split.id)
+    && gov.relationBetween(sect.id, split.id) !== 'ally',
+    '分裂兩宗結仇且不同盟（關係不變量）');
+  gov.governanceYear(false);
+  for (const s of [sect, split]) {
+    const l = gov.agents.find(a => a.id === s.leaderId);
+    assert(l && l.alive && l.sectId === s.id, `分裂後掌門有效（${s.name}）`);
+  }
+  // 存檔 round-trip：師徒對數/掌門/凝聚力一致
+  const restored = World.deserialize(world.toSaveString());
+  assert(restored.governanceStats().pairs === gs.pairs, 'round-trip 師徒對數一致');
+  assert(restored.sects.every((s, i) => s.leaderId === world.sects[i].leaderId
+    && Math.abs(s.cohesion - world.sects[i].cohesion) < 0.01
+    && (s.elderIds || []).length === (world.sects[i].elderIds || []).length),
+    'round-trip 掌門/凝聚力/長老一致');
+  // 舊存檔（無師徒/內政欄位＋失效參照）載入預設與修復
+  const oldData = JSON.parse(world.toSaveString());
+  for (const a of oldData.agents) {
+    for (const k of ['masterSince','masterBond','masterOrigin','formerMasterId',
+      'formerMasterName','discipleIds','betrayedMaster','betrayedYear']) delete a[k];
+  }
+  // 保留部分 masterId 但指向不存在者，驗證修復
+  const someDisciple = oldData.agents.find(a => a.alive && a.masterId);
+  if (someDisciple) someDisciple.masterId = 999999999;
+  for (const s of oldData.sects) {
+    for (const k of ['leaderId','leaderName','leaderSince','leaderGeneration','elderIds',
+      'heirId','cohesion','discipline','internalTension','pendingSuccession',
+      'lastSuccessionYear','lastSplitYear','founderId','splitFrom']) delete s[k];
+  }
+  if (oldData.sects[0]) { oldData.sects[0].leaderId = 999999999; oldData.sects[0].elderIds = [999999999]; }
+  for (const k of ['masterFormed','masterTransmissions','masterRescues','masterInheritances',
+    'discipleBetrayals','masterFeuds','masterPurges','leaderSuccessions','leaderRetirements',
+    'successionDisputes','sectSplits','elderRebellions','internalStrife']) delete oldData.stats[k];
+  const oldLoaded = World.deserialize(JSON.stringify(oldData));
+  assert(oldLoaded, '舊存檔（無師徒/內政欄位）可載入');
+  const oldById = new Map(oldLoaded.agents.map(a => [a.id, a]));
+  for (const a of oldLoaded.agents) {
+    if (!a.alive || !a.masterId) continue;
+    const m = oldById.get(a.masterId);
+    assert(m && m.alive && m.discipleIds.includes(a.id),
+      '舊存檔失效 masterId 修復且師徒對稱');
+  }
+  for (const s of oldLoaded.sects) {
+    const members = oldLoaded.agents.filter(a => a.alive && a.sectId === s.id);
+    assert(Number.isFinite(s.cohesion) && s.cohesion >= 0 && s.cohesion <= 100,
+      '舊存檔凝聚力預設有界');
+    if (!members.length) continue;
+    const l = oldById.get(s.leaderId);
+    assert(l && l.alive && l.sectId === s.id,
+      `舊存檔掌門參照修復（${s.name}）`);
+    assert((s.elderIds || []).every(id => { const e = oldById.get(id);
+      return e && e.alive && e.sectId === s.id && e.id !== s.leaderId; }),
+      '舊存檔長老參照修復');
+  }
+  for (let y = 0; y < 30; y++) oldLoaded.tick();
+  assert(Number.isFinite(oldLoaded.governanceStats().avgCohesion),
+    '舊存檔載入後續演師徒/內政正常');
+  console.log('師徒內政通過（當世師徒' + gs.pairs + '對 名師' + gs.masters.length + '位'
+    + '；拜師' + st.masterFormed + ' 傳功' + st.masterTransmissions + ' 護道' + st.masterRescues
+    + ' 衣缽' + st.masterInheritances + ' 叛師' + st.discipleBetrayals + ' 反目' + st.masterFeuds
+    + ' 清理門戶' + st.masterPurges
+    + '；掌門更替' + st.leaderSuccessions + ' 退位' + st.leaderRetirements
+    + ' 爭議' + st.successionDisputes + ' 分裂' + st.sectSplits
+    + ' 長老叛門' + st.elderRebellions + ' 內鬥' + st.internalStrife
+    + '；平均凝聚力' + gs.avgCohesion.toFixed(1) + ' 門規' + gs.avgDiscipline.toFixed(1)
+    + ' 張力' + gs.avgTension.toFixed(1) + '）');
 }
 
 
