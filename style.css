@@ -105,3 +105,9 @@ footer strong{color:var(--gold2)}
 .log-tools select{background:#0d151d;color:var(--gold2);border:1px solid var(--line);border-radius:6px;font:inherit;font-size:13px}
 #log-more[hidden]{display:none}
 .event-log li{overflow-wrap:anywhere}
+.basin{font-size:14px}
+.basin select{max-width:100%;padding:7px;background:#0d151d;color:var(--gold2);border:1px solid var(--line);border-radius:6px}
+.basin progress{accent-color:var(--gold);max-width:100%}
+.basin strong,.basin summary{color:var(--gold2)}
+.basin summary{cursor:pointer}
+#basin-notes{white-space:pre-line;max-height:12em;overflow:auto;line-height:1.8}
