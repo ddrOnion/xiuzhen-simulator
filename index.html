@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261217-log1">
+<link rel="stylesheet" href="style.css?v=20261217-basin1">
 </head>
 <body>
 <header>
@@ -54,6 +54,24 @@
       <div id="tile-tooltip" class="tooltip" hidden></div>
     </div>
     <div class="legend" id="legend"></div>
+    <section class="interventions basin">
+      <h3>聚寶仙盆 · 天道指定主角</h3>
+      <div id="basin-choice">
+        <p class="meta-line">點選名單會暫停時間。選定後，凡人將覺醒五行雜靈根，直到隕落或飛升才能另選傳人。</p>
+        <select id="basin-heir" aria-label="指定凡人"></select>
+        <button class="btn primary" id="basin-bind">認主 · 40 功德</button>
+      </div>
+      <div id="basin-active" hidden>
+        <strong id="basin-title"></strong>
+        <p class="meta-line" id="basin-stats"></p>
+        <progress id="basin-meter" max="100" aria-label="下品靈石"></progress>
+        <span id="basin-stock"></span>
+        <button class="btn" id="basin-use">煉化 30 枚</button>
+      </div>
+      <p class="meta-line">金圈標示主角，修煉速度 ×4。每年增加 1 枚靈石，另每存 10 枚多生 1 枚。達 60 枚後，每年有 8% 機會引來強者奪走 30 枚。</p>
+      <p class="meta-line">每次煉化增加本境 25% 修為，瓶頸降低 10。修為滿時立即衝關，仍有隕落風險。</p>
+      <details><summary>歷代傳人紀事 · 最近 40 筆</summary><div id="basin-notes"></div></details>
+    </section>
     <div class="interventions">
       <h3>天道干預 <small>（消耗功德，功德隨歲月與修士晉升回復）</small></h3>
       <div class="intervention-btns">
@@ -180,6 +198,6 @@
   <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
   <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
 </footer>
-<script src="game.js?v=20261217-log1"></script>
+<script src="game.js?v=20261217-basin1"></script>
 </body>
 </html>
