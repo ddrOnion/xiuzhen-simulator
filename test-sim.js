@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -94,6 +94,11 @@ console.log(`量劫: 已渡過${st.calamities}次 化解${st.calamitiesAverted}�
   console.log('道心榜:', ds.daoBoard.slice(0,5).map(a=>`${a.name}(${REALMS[a.realm].name},道心${Math.round(world.daoHeartOf(a))})`).join(' ') || '無');
 }
 
+{
+  const vs = world.veinStats();
+  console.log(`洞天靈脈: 靈脈${vs.veins}處(下${vs.counts[1]}/中${vs.counts[2]}/上${vs.counts[3]}/極${vs.counts[4]}/龍${vs.counts[5]}) 平均靈氣${vs.avgQi.toFixed(1)} 枯竭${vs.exhausted} 洞天${vs.caves}處 建築${vs.buildingLevels}級` 
+    + `（資源戰${st.resourceWars} 攻方得手${st.resourceWarWins} 龍脈爭奪${st.dragonWars} 易主${st.dragonTransfers} 洞天攻破${st.caveCaptured} 建成${st.buildingsBuilt} 受損${st.buildingsDamaged} 枯竭${st.veinExhausted} 恢復${st.veinRecovered} 探洞${st.caveExplorations} 妖王佔脈${st.demonVeinOccupied}）`);
+}
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
 assert(world.cumulative[2] > 0, '應有人築基');
 assert(world.year === years, '年數正確');
@@ -477,7 +482,8 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   const setFields=(peak,disc,terr,asc,prestige,wealth)=>{
     ps.peakRealm=peak;ps.disciples=disc;ps.territory=new Set(Array.from({length:terr},(_,i)=>i));
     ps.techniques=[];ps.resources=0;ps.fame=0;ps.wealth=wealth;ps.karmaGood=0;ps.karmaBad=0;
-    ps.ascendedCount=asc;ps.guardianTier=0;ps.prestige=prestige;ps.evil=false;ps.rankSince=probe.year-20;};
+    ps.ascendedCount=asc;ps.guardianTier=0;ps.prestige=prestige;ps.evil=false;ps.rankSince=probe.year-20;
+    ps.veinScore=0;ps.buildings={herbGarden:0,alchemyRoom:0,library:0,arena:0,spiritArray:0};};
   setFields(9,5000,225,0,1000,10000); // 分數約 86-93（聖地遲滯帶，未達晉升門檻 94）
   const bandScore=probe.sectRankScore(ps);
   assert(bandScore>=SECT_RANK_DOWN[2]&&bandScore<SECT_RANK_UP[2],
@@ -1105,6 +1111,149 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 平均瓶頸' + ds.avgBottleneck.toFixed(1)
     + '；歷代閉關' + st.seclusions + '次/' + st.seclusionYears + '人年 頓悟' + st.enlightenments
     + '次 心魔事件' + st.heartDemonEvents + '次 走火入魔隕落' + st.deviationDeaths + '人）');
+}
+
+
+// 洞天福地・靈脈經營・宗門資源戰：有界/上限/事件/探針/舊存檔/仙盆不回歸
+{
+  const vs = world.veinStats();
+  const veinInvariant = (w, label) => {
+    for (const t of w.tiles) {
+      assert(Number.isInteger(t.veinGrade) && t.veinGrade >= 0 && t.veinGrade <= 5,
+        `${label} 靈脈品階合法（${t.veinGrade}）`);
+      assert(Number.isFinite(t.veinQi) && t.veinQi >= 0 && t.veinQi <= VEIN_QI_MAX,
+        `${label} 靈脈靈氣有界不負（${t.veinQi}）`);
+      if (!t.veinGrade) assert(t.veinQi === 0, `${label} 無靈脈格靈氣為零`);
+      assert(Number.isInteger(t.caveLevel) && t.caveLevel >= 0 && t.caveLevel <= 5,
+        `${label} 洞天開發等級有界（${t.caveLevel}）`);
+      if (t.resource !== 'paradise') assert(t.caveLevel === 0, `${label} 非洞天格無開發等級`);
+    }
+    for (const s of w.sects) {
+      for (const k of BUILDING_KEYS)
+        assert(Number.isInteger(s.buildings[k]) && s.buildings[k] >= 0 && s.buildings[k] <= BUILDING_MAX,
+          `${label} 建築 ${k} 等級有界（${s.name} ${s.buildings[k]}）`);
+      assert(w.buildingTotal(s) <= w.buildingCap(s),
+        `${label} 建築總量不超洞天容量（${s.name} ${w.buildingTotal(s)}/${w.buildingCap(s)}）`);
+      assert(Number.isFinite(s.veinScore) && s.veinScore >= 0
+        && Number.isFinite(s.veinBonus) && s.veinBonus >= -0.04 && s.veinBonus <= 0.09,
+        `${label} 宗門靈脈分/加成有界（${s.name}）`);
+      assert(Number.isFinite(s.wealth) && s.wealth >= 0, `${label} 宗門財富不負（${s.name}）`);
+    }
+    for (const k of ['veinExhausted','veinRecovered','dragonWars','dragonTransfers',
+      'buildingsBuilt','buildingsDamaged','caveCaptured','resourceWars','resourceWarWins',
+      'caveExplorations','demonVeinOccupied'])
+      assert(Number.isFinite(w.stats[k]) && w.stats[k] >= 0, `${label} 統計 ${k} 非負有限`);
+    // 關係不變量（資源戰不得製造同盟+仇敵並存）
+    for (const al of w.alliances)
+      assert(!w.grudges.some(g => g.holderSectId && g.targetSectId
+        && ((g.holderSectId === al.a && g.targetSectId === al.b)
+          || (g.holderSectId === al.b && g.targetSectId === al.a))),
+        `${label} 同盟與仇敵不並存`);
+  };
+  veinInvariant(world, '主世界');
+  assert(vs.veins > 30 && vs.counts[5] >= 1, `靈脈遍布且龍脈存續（${vs.veins}處 龍脈${vs.counts[5]}）`);
+  assert(vs.avgQi > 5 && vs.avgQi <= 100, `平均靈氣合理（${vs.avgQi.toFixed(1)}）`);
+  if (years >= 1000) {
+    assert(st.resourceWars > 0, `資源戰有發生（${st.resourceWars}次）`);
+    assert(st.buildingsBuilt > 0 && vs.buildingLevels > 0,
+      `洞天建築有建成且現存（建成${st.buildingsBuilt} 現存${vs.buildingLevels}級）`);
+    assert(st.caveExplorations > 0, `散修洞府探索有發生（${st.caveExplorations}次）`);
+    assert(st.demonVeinOccupied > 0, `妖王盤踞靈脈有發生（${st.demonVeinOccupied}次）`);
+    assert(world.sects.some(s => (s.veinScore || 0) > 0), '有宗門經營靈脈');
+  }
+  // 探針：開採衰減/休養恢復/枯竭/建築容量/資源戰分配/仙盆捲入
+  const probe = new World('vein-probe');
+  for (let y = 0; y < 160; y++) probe.tick();
+  assert(probe.sects.length >= 2, '探針世界已有宗門');
+  const sect = probe.sects[0];
+  const dragon = probe.tiles.find(t => t.resource === 'dragonVein');
+  assert(dragon && dragon.veinGrade === 5, '龍脈品階為五階');
+  // 把龍脈劃入宗門領地，貪採應衰減、休養應恢復
+  for (const s of probe.sects) s.territory.delete(dragon.y * 96 + dragon.x);
+  sect.territory.add(dragon.y * 96 + dragon.x); dragon.sectId = sect.id;
+  sect.disciples = 9000; sect.evil = true; sect.wealth = 50000;
+  probe.refreshSectVein(sect);
+  assert(sect.dragonVeins >= 1 && sect.veinBonus > 0, '宗門佔龍脈得靈脈加成');
+  dragon.veinQi = 90;
+  probe.chance = () => false; // 不休養，強制開採
+  for (let i = 0; i < 30; i++) probe.sectVeinYear(sect);
+  assert(dragon.veinQi < 90, `過度開採靈氣衰減（90→${dragon.veinQi.toFixed(1)}）`);
+  sect.evil = false; dragon.veinQi = 20;
+  probe.chance = () => true; // 休養
+  for (let i = 0; i < 10; i++) probe.sectVeinYear(sect);
+  assert(dragon.veinQi > 20, `休養靈氣恢復（20→${dragon.veinQi.toFixed(1)}）`);
+  delete probe.chance;
+  // 建築容量：超量建築正規化裁回容量
+  for (const k of BUILDING_KEYS) sect.buildings[k] = BUILDING_MAX;
+  probe.normalizeVeinState();
+  assert(probe.buildingTotal(sect) <= probe.buildingCap(sect), '建築超容量正規化裁減');
+  // 資源戰分配：攻方勝得龍脈+惡業+結仇；守方勝得賠償+善業
+  const attacker = probe.sects.find(s => s !== sect) || sect;
+  if (attacker !== sect) {
+    const badBefore = attacker.karmaBad || 0;
+    probe.resolveResourceWar(attacker, sect, attacker, sect, dragon, []);
+    assert(dragon.sectId === attacker.id && attacker.territory.has(dragon.y * 96 + dragon.x),
+      '資源戰攻方勝，龍脈易主分配');
+    assert((attacker.karmaBad || 0) > badBefore, '掠奪龍脈積惡業');
+    assert(probe.grudges.some(g => g.holderSectId === sect.id && g.targetSectId === attacker.id),
+      '失龍脈宗門結仇');
+    const wealthBefore = sect.wealth || 0; attacker.wealth = 10000;
+    // 換回守方再戰：守方勝守住並得賠償
+    attacker.territory.delete(dragon.y * 96 + dragon.x);
+    sect.territory.add(dragon.y * 96 + dragon.x); dragon.sectId = sect.id;
+    probe.resolveResourceWar(attacker, sect, sect, attacker, dragon, []);
+    assert(dragon.sectId === sect.id && (sect.wealth || 0) > wealthBefore,
+      '資源戰守方勝，守住龍脈並得賠償');
+  }
+  // 仙盆不回歸：認主/增殖/煉化/資源戰捲入
+  const heir = probe.agents.find(a => probe.canInherit(a));
+  if (heir && !probe.basinOwner()) {
+    probe.merit = 100;
+    assert(probe.bindBasin(heir.id), '仙盆認主不回歸');
+    heir.sectId = sect.id; heir.x = dragon.x; heir.y = dragon.y;
+    probe.basin.stones = 50;
+    probe.basinInResourceWar(attacker, sect, sect, dragon);
+    assert(probe.basin.stones > 50 && probe.basin.stones <= 100,
+      `主角捲入資源戰仙盆得靈石且有界（${probe.basin.stones}）`);
+    assert(probe.basin.notes.some(n => n.includes('資源戰')), '歷代傳人紀事記錄資源戰');
+    probe.basin.stones = 30;
+    assert(probe.refineBasin(), '仙盆煉化不回歸');
+  }
+  veinInvariant(probe, '探針');
+  // 舊存檔：刪除靈脈/建築欄位+畸形值，載入推導、round-trip、續演
+  const legacy = JSON.parse(world.toSaveString());
+  delete legacy.tiles.veins; delete legacy.tiles.cave;
+  for (const s of legacy.sects) {
+    delete s.buildings; delete s.veinScore; delete s.veinBonus;
+    delete s.veinCount; delete s.veinBest; delete s.dragonVeins; delete s.paradiseCount;
+  }
+  for (const k of ['veinExhausted','dragonWars','buildingsBuilt','resourceWars','caveExplorations'])
+    delete legacy.stats[k];
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded, '舊存檔（無靈脈/建築欄位）可載入');
+  veinInvariant(loaded, '舊存檔載入後');
+  assert(loaded.veinStats().veins > 30, '舊存檔靈脈依地形資源推導');
+  assert(loaded.stats.resourceWars === 0 && loaded.stats.buildingsBuilt === 0,
+    '舊存檔新統計預設為 0');
+  // 畸形值夾值
+  const broken = JSON.parse(world.toSaveString());
+  broken.tiles.veins = [[0, 99, -50], [10, 'x', 9999], [999999, 5, 50]];
+  broken.tiles.cave = [[0, 99]];
+  if (broken.sects[0]) broken.sects[0].buildings = { herbGarden: 99, library: 'x', arena: -3 };
+  const fixed = World.deserialize(JSON.stringify(broken));
+  assert(fixed, '畸形靈脈/建築存檔可載入不崩潰');
+  veinInvariant(fixed, '畸形存檔修復後');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded, '舊存檔修復後 round-trip');
+  veinInvariant(reloaded, 'round-trip 後');
+  for (let y = 0; y < 30; y++) reloaded.tick();
+  veinInvariant(reloaded, '舊存檔續演30年後');
+  console.log('洞天靈脈通過（靈脈' + vs.veins + '處 龍脈' + vs.counts[5]
+    + ' 平均靈氣' + vs.avgQi.toFixed(1) + ' 洞天' + vs.caves + '處 建築' + vs.buildingLevels + '級'
+    + '；資源戰' + st.resourceWars + ' 攻方得手' + st.resourceWarWins
+    + ' 龍脈爭奪' + st.dragonWars + ' 易主' + st.dragonTransfers
+    + ' 洞天攻破' + st.caveCaptured + ' 建成' + st.buildingsBuilt
+    + ' 枯竭' + st.veinExhausted + ' 探洞' + st.caveExplorations + '）');
 }
 
 

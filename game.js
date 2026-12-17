@@ -151,6 +151,23 @@ const BOTTLENECK_BONUS_CAP = 0.04;   // 瓶頸全消衝關加成封頂 +4%
 const DAO_HEART_BREAK_CAP = 0.05;    // 道心衝關加成/懲罰封頂 ±5%
 const DAO_HEART_TRIB_CAP = 0.10;     // 道心天劫減免/加重封頂 ±10%
 const HEART_DEMON_P_CAP = 0.16;      // 衝關心魔劫機率封頂
+/* 洞天福地・靈脈經營・宗門資源戰：靈脈五階（龍脈為五階），靈氣 0..100
+   開採衰減、休養恢復；洞天建築五類各 Lv.0..5，總量受洞天福地數封頂；
+   所有修煉/招收/戰力加成皆小幅封頂，不動搖境界金字塔。 */
+const VEIN_GRADES=[null,
+  {name:'下品靈脈',icon:'脈',power:1},{name:'中品靈脈',icon:'脈',power:2.2},
+  {name:'上品靈脈',icon:'脈',power:4.2},{name:'極品靈脈',icon:'脈',power:7.5},
+  {name:'龍脈',icon:'龍',power:13}];
+const VEIN_QI_MAX=100;
+const BUILDING_TYPES={
+  herbGarden:{name:'藥園',icon:'❀',desc:'靈植師培育靈草，丹藥產出提升'},
+  alchemyRoom:{name:'煉丹房',icon:'⚗',desc:'煉丹師開爐煉丹，丹藥產出與供給提升'},
+  library:{name:'藏經閣',icon:'📜',desc:'功法典籍匯聚，修煉與傳承底蘊提升'},
+  arena:{name:'演武場',icon:'⚔',desc:'弟子切磋演武，大比與宗門戰力提升'},
+  spiritArray:{name:'聚靈陣',icon:'☯',desc:'聚攏天地靈氣，靈脈恢復與護宗大陣供養提升'},
+};
+const BUILDING_KEYS=Object.keys(BUILDING_TYPES);
+const BUILDING_MAX=5; // 每類建築等級上限
 
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
@@ -245,9 +262,12 @@ discipleBetrayals:0,masterFeuds:0,masterPurges:0,
 leaderSuccessions:0,leaderRetirements:0,successionDisputes:0,
 sectSplits:0,elderRebellions:0,internalStrife:0,
 seclusions:0,seclusionYears:0,enlightenments:0,
-heartDemonEvents:0,deviationDeaths:0};
+heartDemonEvents:0,deviationDeaths:0,
+veinExhausted:0,veinRecovered:0,dragonWars:0,dragonTransfers:0,
+buildingsBuilt:0,buildingsDamaged:0,caveCaptured:0,resourceWars:0,
+resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
-    this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
+    this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
   rand(){return this.rng()}
@@ -317,6 +337,237 @@ heartDemonEvents:0,deviationDeaths:0};
     place('dragonVein',3,t=>t.type==='spiritMt');
   }
   resourceCounts(){const c={};for(const t of this.tiles)if(t.resource)c[t.resource]=(c[t.resource]||0)+1;return c}
+
+  /* ============ 洞天福地・靈脈經營 ============ */
+  veinGradeForTile(t,rand){
+    if(!t||t.type==='ocean')return 0;
+    const r=rand===undefined?this.rng():rand;
+    if(t.resource==='dragonVein')return 5;
+    if(t.resource==='paradise')return r<0.35?4:3;
+    if(t.resource==='spiritMine')return r<0.18?3:r<0.58?2:1;
+    if(t.resource==='spring')return r<0.3?2:1;
+    if(t.type==='spiritMt')return r<0.22?2:1;
+    return 0;
+  }
+  initVeins(deterministic){ // 品階/靈氣以座標雜湊推導，不耗 RNG（不擾動既有世界生成軌跡）
+    for(let i=0;i<this.tiles.length;i++){
+      const t=this.tiles[i];
+      const pseudo=((i*2654435761)>>>0)/4294967296;
+      const grade=this.veinGradeForTile(t,pseudo);
+      t.veinGrade=grade;
+      t.veinQi=grade?Math.round(62+pseudo*36):0;
+      t.veinExhausted=false;
+      if(t.resource==='paradise'&&!Number.isFinite(t.caveLevel))t.caveLevel=0;
+      else if(t.resource!=='paradise')t.caveLevel=0;
+    }
+  }
+  ensureBuildings(s){
+    if(!s.buildings||typeof s.buildings!=='object')s.buildings={};
+    for(const k of BUILDING_KEYS){
+      const v=Number(s.buildings[k]);
+      s.buildings[k]=Number.isFinite(v)?Math.max(0,Math.min(BUILDING_MAX,Math.floor(v))):0;
+    }
+    return s.buildings;
+  }
+  buildingTotal(s){this.ensureBuildings(s);return BUILDING_KEYS.reduce((sum,k)=>sum+s.buildings[k],0);}
+  buildingCap(s){ // 山門洞府可建 3 級；每處洞天福地另增 5 級容量，總上限 18
+    const caves=(s.resByType&&s.resByType.paradise)||0;
+    return Math.min(18,3+caves*5+(s.rank||0));
+  }
+  sectVeinSummary(s){
+    let count=0,best=0,score=0,qiSum=0,dragon=0,paradise=0,exhausted=0;
+    if(s&&s.territory)for(const idx of s.territory){
+      const t=this.tiles[idx];if(!t)continue;
+      if(t.resource==='paradise')paradise++;
+      const g=t.veinGrade||0;if(!g)continue;
+      count++;best=Math.max(best,g);qiSum+=t.veinQi||0;
+      score+=VEIN_GRADES[g].power*Math.max(0,Math.min(1,(t.veinQi||0)/100));
+      if(g>=5)dragon++;
+      if((t.veinQi||0)<15)exhausted++;
+    }
+    return {count,best,score,avgQi:count?qiSum/count:0,dragon,paradise,exhausted};
+  }
+  refreshSectVein(s){
+    const v=this.sectVeinSummary(s);
+    s.veinCount=v.count;s.veinBest=v.best;s.veinScore=v.score;
+    s.veinAvgQi=v.avgQi;s.dragonVeins=v.dragon;s.paradiseCount=v.paradise;
+    // 修煉加成封頂 +9%，靈脈枯竭反噬至 -4%
+    s.veinBonus=Math.max(-0.04,Math.min(0.09,Math.sqrt(v.score)*0.016-(v.exhausted?0.012:0)));
+    return v;
+  }
+  normalizeVeinState(){ // 載入/年末/存檔前：夾值、修復畸形、建築不超容量（確定性，不耗 RNG）
+    let any=false;
+    for(let i=0;i<this.tiles.length;i++){
+      const t=this.tiles[i];
+      if(t.veinGrade===undefined){any=true;break;}
+    }
+    if(any)this.initVeins(true);
+    for(const t of this.tiles){
+      let g=Math.floor(Number(t.veinGrade));
+      if(!Number.isFinite(g))g=this.veinGradeForTile(t,((t.y*W+t.x)*2654435761>>>0)/4294967296);
+      if(t.resource==='dragonVein')g=Math.max(4,Math.min(5,g||5));
+      t.veinGrade=Math.max(0,Math.min(5,g));
+      const q=Number(t.veinQi);
+      t.veinQi=t.veinGrade?(Number.isFinite(q)?Math.max(0,Math.min(VEIN_QI_MAX,q)):75):0;
+      t.veinExhausted=!!t.veinGrade&&t.veinQi<12;
+      const cl=Number(t.caveLevel);
+      t.caveLevel=t.resource==='paradise'&&Number.isFinite(cl)
+        ?Math.max(0,Math.min(5,Math.floor(cl))):0;
+    }
+    for(const s of this.sects){
+      this.ensureBuildings(s);
+      // 領地資源快取可能未更新（載入時），先重算再裁建築容量
+      if(s.territory&&(!s.resByType||s._resCacheSize!==s.territory.size)){
+        s.resByType={};s.resources=0;
+        for(const idx of s.territory){const r=this.tiles[idx]&&this.tiles[idx].resource;
+          if(r){s.resources++;s.resByType[r]=(s.resByType[r]||0)+1}}
+        s._resCacheSize=s.territory.size;
+      }
+      let excess=this.buildingTotal(s)-this.buildingCap(s);
+      for(const k of [...BUILDING_KEYS].reverse()){
+        if(excess<=0)break;
+        const cut=Math.min(s.buildings[k],excess);
+        s.buildings[k]-=cut;excess-=cut;
+      }
+      this.refreshSectVein(s);
+    }
+  }
+  veinStats(){
+    const counts=[0,0,0,0,0,0];let qiSum=0,veins=0,exhausted=0,caves=0,caveLevels=0;
+    for(const t of this.tiles){
+      const g=t.veinGrade||0;
+      if(g){counts[g]++;veins++;qiSum+=t.veinQi||0;if((t.veinQi||0)<15)exhausted++;}
+      if(t.resource==='paradise'){caves++;caveLevels+=t.caveLevel||0;}
+    }
+    const buildingLevels=this.sects.reduce((sum,s)=>sum+this.buildingTotal(s),0);
+    const top=[...this.sects].sort((a,b)=>(b.veinScore||0)-(a.veinScore||0))[0]||null;
+    return {counts,veins,avgQi:veins?qiSum/veins:0,exhausted,caves,caveLevels,buildingLevels,top};
+  }
+  damageBuildings(s,amount,cause){
+    if(!s||!(amount>0))return 0;
+    this.ensureBuildings(s);
+    let left=amount,damaged=0;
+    const keys=BUILDING_KEYS.filter(k=>s.buildings[k]>0);
+    while(left>0&&keys.length){
+      const k=this.pick(keys);
+      if(s.buildings[k]<=0){keys.splice(keys.indexOf(k),1);continue;}
+      s.buildings[k]--;damaged++;left--;
+      if(s.buildings[k]<=0)keys.splice(keys.indexOf(k),1);
+    }
+    if(damaged){
+      this.stats.buildingsDamaged=(this.stats.buildingsDamaged||0)+damaged;
+      this.log(`🏚【${s.name}】洞天建築受損（${cause||'戰火'}），${damaged} 處建築降級，弟子連夜搶修。`,'bad');
+    }
+    return damaged;
+  }
+  sectVeinYear(s){ // 開採/休養/建築經營：耗靈石與弟子人力，逐級升級
+    this.ensureBuildings(s);
+    const before=this.refreshSectVein(s);
+    const spiritArray=s.buildings.spiritArray||0;
+    const disciples=s.disciples||0;
+    // 開採強度：弟子愈多、品階愈高採得愈狠；靈氣低時多數宗門休養（魔道更貪）
+    const greedy=s.evil?1.35:1;
+    let harvested=0;
+    if(s.territory)for(const idx of s.territory){
+      const t=this.tiles[idx];const g=t&&t.veinGrade||0;if(!g)continue;
+      const resting=t.veinQi<32&&(((this.year*31+idx*17)%100)/100)<(s.evil?0.22:0.72); // 正道多休養，魔道貪採易枯竭（確定性，不耗 RNG）
+      if(resting){
+        t.veinQi=Math.min(VEIN_QI_MAX,t.veinQi+1.7+spiritArray*0.40+this.qi*0.6);
+      }else{
+        const drain=(0.155+g*0.072)*greedy*Math.min(2.2,0.35+disciples/2600)
+          *(1-spiritArray*0.045);
+        const regen=0.13+g*0.040+spiritArray*0.10+this.qi*0.08;
+        t.veinQi=Math.max(0,Math.min(VEIN_QI_MAX,t.veinQi+regen-drain));
+        harvested+=Math.max(0,drain-regen)*VEIN_GRADES[g].power;
+      }
+      if(t.veinQi<12&&!t.veinExhausted){
+        t.veinExhausted=true;this.stats.veinExhausted=(this.stats.veinExhausted||0)+1;
+        s.cohesion=Math.max(0,(s.cohesion===undefined?55:s.cohesion)-3);
+        s.moraleShock=Math.min(0.3,(s.moraleShock||0)+0.06);
+        if(g>=3||this.chance(0.25))
+          this.log(`🌑【${s.name}】領地${VEIN_GRADES[g].name}靈氣枯竭（靈氣${Math.round(t.veinQi)}）！過度開採反噬山門，弟子修煉滯澀，宗門聲勢衰敗。`,'major');
+        if(g>=5&&this.chance(0.12)){t.veinGrade=4;
+          this.log(`🐉【${s.name}】龍脈靈氣耗盡，龍氣潰散，降為極品靈脈，天下修士無不扼腕。`,'major');}
+      }else if(t.veinQi>=45&&t.veinExhausted){
+        t.veinExhausted=false;this.stats.veinRecovered=(this.stats.veinRecovered||0)+1;
+        this.log(`🌿【${s.name}】休養靈脈有成，${VEIN_GRADES[t.veinGrade].name}靈氣恢復至 ${Math.round(t.veinQi)}，山門重現生機。`,'good');
+      }
+    }
+    if(harvested>0)s.wealth=(s.wealth||0)+harvested*1.15*this.market.priceIndex; // 開採靈石入庫
+    this.refreshSectVein(s);
+    // 洞天建築：有洞天福地者優先開發，耗靈石＋弟子人力（職業弟子加權）
+    const cap=this.buildingCap(s),total=this.buildingTotal(s);
+    const labor=(s.professions||0)+(s.alchemists||0)+(s.forgers||0)+(s.arrayMasters||0)
+      +disciples*0.004;
+    if(total<cap&&(s.wealth||0)>900&&disciples>60){
+      const prefs=[];
+      if((s.resByType&&s.resByType.herb)||(s.alchemists||0)>0)prefs.push('herbGarden','alchemyRoom');
+      if((s.techniques||[]).length>=2)prefs.push('library');
+      prefs.push('arena','spiritArray','alchemyRoom','library');
+      const key=prefs.find(k=>s.buildings[k]<BUILDING_MAX)||BUILDING_KEYS.find(k=>s.buildings[k]<BUILDING_MAX);
+      if(key){
+        const cost=Math.round((420+s.buildings[key]*520+total*90)*this.market.priceIndex);
+        const p=Math.min(0.30,0.05+labor*0.006+before.paradise*0.035+(s.rank||0)*0.02);
+        if((s.wealth||0)>cost+600&&(((this.year*13+s.id*29)%100)/100)<p){ // 確定性建造節奏，不耗 RNG
+          s.wealth-=cost;s.buildings[key]++;
+          this.stats.buildingsBuilt=(this.stats.buildingsBuilt||0)+1;
+          // 洞天福地本身開發等級隨建築總量提升（地圖標記/易主掠奪用）
+          if(s.territory)for(const idx of s.territory){
+            const t=this.tiles[idx];
+            if(t&&t.resource==='paradise')
+              t.caveLevel=Math.max(t.caveLevel||0,Math.min(5,Math.ceil(this.buildingTotal(s)/3)));
+          }
+          if(s.buildings[key]>=3||before.paradise>0)
+            this.log(`🏯【${s.name}】經營洞天福地，${BUILDING_TYPES[key].icon}${BUILDING_TYPES[key].name}升至 Lv.${s.buildings[key]}（耗靈石 ${cost.toLocaleString()}），${BUILDING_TYPES[key].desc}。`,'good');
+        }
+      }
+    }
+    // 建築維護：無力維護時緩慢荒廢
+    const upkeep=this.buildingTotal(s)*14*this.market.priceIndex;
+    if(upkeep>0){
+      if((s.wealth||0)>=upkeep)s.wealth-=upkeep;
+      else if(this.chance(0.10))this.damageBuildings(s,1,'無力維護');
+    }
+    this.refreshSectVein(s);
+  }
+  veinYear(){ // 無主靈脈休養恢復；妖王盤踞者被抽取靈氣
+    for(const t of this.tiles){
+      if(!t.veinGrade||t.sectId)continue;
+      t.veinQi=Math.min(VEIN_QI_MAX,(t.veinQi||0)+0.35+t.veinGrade*0.08+this.qi*0.12);
+      if(t.veinQi>=45)t.veinExhausted=false;
+    }
+    for(const s of this.sects)this.sectVeinYear(s);
+  }
+  caveExploreYear(){ // 散修洞府遺跡探索（與秘境分開：小機緣、小風險）
+    if(!this.chance(0.07))return;
+    const sites=this.tiles.filter(t=>(t.resource==='ruin'||t.resource==='paradise')&&!t.sectId);
+    if(!sites.length)return;
+    const owner=this.basinOwner();
+    const pool=this.livingCultivators().filter(a=>!a.sectId&&a.realm>=1&&!this.isSecluded(a));
+    const a=owner&&!owner.sectId&&this.chance(0.35)?owner:(pool.length?this.pick(pool):null);
+    if(!a)return;
+    const t=this.pick(sites);
+    a.x=t.x;a.y=t.y;
+    this.stats.caveExplorations=(this.stats.caveExplorations||0)+1;
+    if(this.chance(0.08)){
+      a.injuredUntil=Math.max(a.injuredUntil||0,this.year+this.ri(1,4));
+      a.progress=Math.max(0,a.progress-0.15);
+      if(a.realm>=3||this.basin?.id===a.id)
+        this.log(`🕳 散修 ${a.name} 探索${RESOURCES[t.resource].name}時觸動禁制，重傷遁走。`,'bad');
+      if(this.basin?.id===a.id)this.basinNote(a,'探索洞府遺跡觸動禁制，重傷而歸。','bad');
+      return;
+    }
+    a.progress+=0.22+this.rng()*0.35;a.luck=Math.min(2.6,a.luck+0.04);
+    if(t.veinGrade)t.veinQi=Math.max(0,t.veinQi-2);
+    if(this.chance(0.10))this.gainPersonalTechnique(a,this.rollTechniqueGrade('ruin'),'洞府遺跡');
+    if(this.basin?.id===a.id){
+      const got=this.ri(3,10);
+      this.basin.stones=Math.min(100,this.basin.stones+got);
+      this.basinNote(a,`探索${RESOURCES[t.resource].name}得機緣，仙盆靈石 +${got}。`);
+    }else if(a.realm>=3||a.chosen){
+      this.log(`🕳 散修 ${a.name} 探索${RESOURCES[t.resource].name}，得古修遺澤，修為精進。`,'good');
+    }
+  }
 
   placeVillages(){
     const pool=this.tiles.filter(t=>['plains','forest','beach','hill','bamboo'].includes(t.type)&&!t.resource);
@@ -521,6 +772,8 @@ heartDemonEvents:0,deviationDeaths:0};
     this.poolYear();
     this.relationsYear(); // 戰鬥/結仇/同盟/尋仇/追殺令
     this.familyYear(); // 道侶兒女：結緣/感情/雙修/生育/親子事件/修真世家
+    this.veinYear(); // 洞天福地・靈脈經營：開採/休養/建築（供本年產出與戰爭結算）
+    this.caveExploreYear(); // 散修洞府遺跡探索
      this.sectYear();
     this.masterYear(); // 師徒傳承：拜師/傳功/護道/叛師/反目（依 sectYear 新局）
     this.governanceYear(true); // 宗門內政：掌門/長老/嫡傳/凝聚力/繼承爭議/內鬥分裂
@@ -537,6 +790,7 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.normalizeMasterRelations(); // 年末師徒對稱/上限/禁忌再裁決（後段死亡/飛升/秘境亦涵蓋）
     this.governanceYear(false); // 年末內政修復：掌門必為在世宗門成員（後段隕落/飛升即補繼承）
     this.normalizeDaoState(); // 年末道心/瓶頸夾值、閉關到期/失效裁決（後段死亡/飛升亦涵蓋）
+    this.normalizeVeinState(); // 年末靈脈靈氣/建築容量裁決（戰爭易主後亦有界）
   }
 
   /* 聚合弟子池：凡人測靈根→煉氣大軍，逐級淘汰形成金字塔 */
@@ -600,7 +854,8 @@ const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.2
     if(a.sectId){r*=1.55;const s=this.sectById(a.sectId);
       if(s&&s.professions)r*=1+Math.min(0.35,s.professions*0.05);
       if(s)r*=1+(s.pillBonus||0)*0.6+(s.artifactBonus||0)*0.4+(s.techniqueBonus||0)
-        +(((s.cohesion===undefined?55:s.cohesion)-50)*0.0006); // 丹藥/法寶/功法＋凝聚力（凝聚力±3%封頂）
+        +(s.veinBonus||0)+(((s.buildings&&s.buildings.arena)||0)*0.004)
+        +(((s.cohesion===undefined?55:s.cohesion)-50)*0.0006); // 丹藥/法寶/功法/靈脈/演武場＋凝聚力
       const tt=this.tile(a.x,a.y);
       if(tt&&tt.sectId===a.sectId&&tt.resource)r*=1.3; // 宗門領地內的資源加成
     }
@@ -622,6 +877,7 @@ if(t.type==='spiritMt')r*=1.45;
       if(t.resource==='paradise')r*=1.8;
       if(t.resource==='dragonVein')r*=2.0;
       if(t.resource==='spring'||t.resource==='herb')r*=1.25;
+      if(t.veinGrade)r*=1+Math.min(0.22,t.veinGrade*0.028*((t.veinQi||0)/100)); // 靈脈品階×靈氣濃度
       if(t.qiBoost>0)r*=1+t.qiBoost;
     }
     if(this.basin?.id===a.id)r*=4;
@@ -702,6 +958,7 @@ if(this.chance(0.35))this.gainPersonalTechnique(a,this.pick([3,3,4]),'奇遇傳�
     if(!t)return -9;
     let s=t.type==='spiritMt'?1.2:t.type==='forest'||t.type==='bamboo'?0.5:0.1;
     if(t.resource)s+=['paradise','dragonVein'].includes(t.resource)?1.6:0.7;
+    if(t.veinGrade)s+=t.veinGrade*0.28*((t.veinQi||0)/100); // 強者擇靈脈而居
     return s;
   }
 
@@ -813,6 +1070,7 @@ this.stats['tribDeaths'+bucket]++;
       const t=this.tile(a.x,a.y);
       if(t&&t.type!=='ocean'&&!t.resource){
         t.resource=this.chance(0.5)?'ruin':'paradise';
+        if(t.resource==='paradise'){t.veinGrade=Math.max(t.veinGrade||0,3);t.veinQi=Math.max(t.veinQi||0,78);t.caveLevel=0;}
         this.log(`${a.name} 坐化之地化為${RESOURCES[t.resource].name}，留待後世有緣人。`,'major');
       }
     }
@@ -838,6 +1096,8 @@ this.stats['tribDeaths'+bucket]++;
       founder:founder.name,founded:this.year,
       x:home.x,y:home.y,members:1,peakRealm:founder.realm,prestige:founder.realm*10,
       territory:new Set(),radius:2,disciples:0,professions:0,resources:0,resByType:{},
+      buildings:{herbGarden:0,alchemyRoom:0,library:0,arena:0,spiritArray:0},
+      veinCount:0,veinBest:0,veinScore:0,veinAvgQi:0,veinBonus:0,dragonVeins:0,paradiseCount:0,
       pills:12,artifacts:4,pillBonus:0,artifactBonus:0,alchemists:0,forgers:0,
       fame:0,tournamentWins:0,techniques:[],techniqueBonus:0,
 wealth:200+founder.realm*140,guardianBeast:null,guardianTier:0,
@@ -863,6 +1123,7 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
 +Math.min(2.5,Math.log10((s.wealth||0)+10)*0.55) // 財富供養護山大陣/招攬客卿
 +(s.guardianTier||0)*0.8+(s.techniqueBonus||0)*6
 +this.karmaFactor(s)*1.4+(s.rank||0)*1.1
++Math.min(2.2,Math.sqrt(s.veinScore||0)*0.28)+((s.buildings&&s.buildings.arena)||0)*0.35 // 靈脈供養＋演武場
 +(((s.cohesion===undefined?55:s.cohesion)-50)*0.02); // 共業/品階/凝聚力（凝聚力戰力±1封頂）
   }
   /* ============ 宗門品階與護宗大陣 ============ */
@@ -886,6 +1147,7 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
       +Math.min(4.5,karmaMerit*0.03)
       +Math.min(10,(s.ascendedCount||0)*2.5)
       +Math.min(3.5,(s.guardianTier||0)*0.5)
+      +Math.min(7,Math.sqrt(s.veinScore||0)*0.75)+Math.min(4,this.buildingTotal(s)*0.28) // 靈脈/洞天經營
       +Math.log10((s.prestige||0)+10)*2;
   }
   /* 遲滯判定：升階看 UP 門檻，守階只需不低於 DOWN 門檻 */
@@ -920,7 +1182,8 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
     const effMasters=(s.arrayMasters||0)+(s.disciples||0)*0.0008; // 無名弟子中約 0.08% 兼修陣法
     const mines=(s.resByType&&s.resByType.spiritMine)||0;
     const support=Math.min(ARRAY_MAX,0.4+Math.sqrt(effMasters)*0.95+Math.min(1.2,mines*0.2)
-      +Math.min(1.2,(s.wealth||0)/25000)+(s.rank||0)*0.35); // 可支撐等級（陣法師邊際遞減）
+      +Math.min(1.2,(s.wealth||0)/25000)+(s.rank||0)*0.35
+      +((s.buildings&&s.buildings.spiritArray)||0)*0.32+Math.min(0.9,Math.sqrt(s.veinScore||0)*0.10)); // 聚靈陣/靈脈供養大陣
     const price=this.market?this.market.priceIndex:1;
     const upkeep=s.arrayLevel*s.arrayLevel*2.2*price; // 年度維護靈石（與宗門年收入同量級，不抽乾財富）
     const paid=Math.min(s.wealth||0,upkeep);
@@ -1049,8 +1312,10 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
     const effAlchemists=(s.alchemists||0)+s.disciples*0.008;
     const effForgers=(s.forgers||0)+s.disciples*0.008;
     const pillCap=60+s.disciples*0.08, artifactCap=30+s.disciples*0.04;
+    this.ensureBuildings(s);
     const pillProd=effAlchemists*(0.75+(res.herb||0)*0.07+(res.flame||0)*0.55
-      +(res.spring||0)*0.08+(res.treasure||0)*0.25+(res.paradise||0)*0.15)*(0.7+this.qi*0.3);
+      +(res.spring||0)*0.08+(res.treasure||0)*0.25+(res.paradise||0)*0.15
+      +s.buildings.herbGarden*0.16+s.buildings.alchemyRoom*0.22)*(0.7+this.qi*0.3); // 藥園/煉丹房
     const artifactProd=effForgers*(0.42+(res.spiritMine||0)*0.05+(res.beast||0)*0.05
       +(res.swordTomb||0)*0.28+(res.flame||0)*0.24+(res.ruin||0)*0.08)*(0.7+this.qi*0.3);
     s.pills=(s.pills||0)+pillProd; s.artifacts=(s.artifacts||0)+artifactProd;
@@ -1065,7 +1330,7 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
     if(s.artifacts>artifactCap)s.artifacts=artifactCap+(s.artifacts-artifactCap)*0.8;
     s.pills=Math.max(0,s.pills); s.artifacts=Math.max(0,s.artifacts);
     // 供給加成：依人均庫存，封頂避免突破率失控
-    s.pillBonus=Math.min(0.18,s.pills/(s.disciples+50)*0.9);
+    s.pillBonus=Math.min(0.20,s.pills/(s.disciples+50)*0.9+s.buildings.alchemyRoom*0.004);
     s.artifactBonus=Math.min(0.12,s.artifacts/(s.disciples+50)*0.7);
   }
   inventoryTotals(){
@@ -1470,6 +1735,8 @@ x:home.x,y:home.y,members:factionList.length,peakRealm:rebel.realm,
 prestige:rebel.realm*10,territory:new Set(),radius:2,
 disciples:Math.max(factionList.length,Math.round((s.disciples||0)*share)),
 professions:0,resources:0,resByType:{},
+buildings:Object.fromEntries(BUILDING_KEYS.map(k=>[k,Math.floor(((s.buildings&&s.buildings[k])||0)*share)])),
+veinCount:0,veinBest:0,veinScore:0,veinAvgQi:0,veinBonus:0,dragonVeins:0,paradiseCount:0,
 pills:movedPills,artifacts:movedArt,pillBonus:0,artifactBonus:0,alchemists:0,forgers:0,
 fame:Math.round((s.fame||0)*0.2),tournamentWins:0,techniques:movedTechs,techniqueBonus:0,
 wealth:movedWealth,guardianBeast:null,guardianTier:0,
@@ -1494,6 +1761,7 @@ const transfer=[...s.territory]
 .slice(0,Math.floor(s.territory.size*0.16));
 for(const idx of transfer){s.territory.delete(idx);sect.territory.add(idx);this.tiles[idx].sectId=sect.id;}
 this.damageArray(s,0.8,'宗門分裂');
+this.refreshSectVein(s);this.refreshSectVein(sect);
 // 跨宗師徒名分了結（父母師承除外）
 const byId=this.agentById();
 for(const a of members){
@@ -3171,7 +3439,8 @@ return (s.techniques||[]).reduce((sum,t)=>sum+Math.pow(t.grade,1.6),0);
 }
 sectTechniqueBonus(s){ // 修煉加成封頂 +25%，突破另取其七成，避免金字塔失衡
 const core=this.coreTechnique(s);
-s.techniqueBonus=Math.min(0.20,Math.sqrt(this.libraryDepth(s))*0.02+(core?core.grade*0.012:0));
+s.techniqueBonus=Math.min(0.20,Math.sqrt(this.libraryDepth(s))*0.02+(core?core.grade*0.012:0)
++(((s.buildings&&s.buildings.library)||0)*0.006)); // 藏經閣建築底蘊
 return s.techniqueBonus;
 }
 gainTechnique(sect,grade,source,opts){
@@ -3239,13 +3508,17 @@ const nests=this.tiles.filter(t=>t.resource==='beast'
 if(!nests.length)return;
 const nest=this.pick(nests);
 const tier=this.qi>1.3&&this.chance(0.3)?4:3;
+const veinTile=this.tiles.filter(t=>t.veinGrade>=2&&Math.hypot(t.x-nest.x,t.y-nest.y)<=6)
+.sort((x,y)=>this.resourceObjectiveScore(y)-this.resourceObjectiveScore(x))[0]||null;
 const king={id:this.nextDemonId++,name:this.pick(DEMON_SPECIES)+'・'+this.pick(GIVEN),
 tier,x:nest.x,y:nest.y,age:0,power:tier*10+this.rng()*8,transformed:false,
 alive:true,state:'wild',sectId:null,hoard:this.ri(100,600),bornYear:this.year,
-lifespan:520+tier*260+this.ri(0,300),karmaGood:0,karmaBad:this.ri(30,90)}; // 妖王天生帶業障
+lifespan:520+tier*260+this.ri(0,300),karmaGood:0,karmaBad:this.ri(30,90),
+veinIdx:veinTile?veinTile.y*W+veinTile.x:null}; // 妖王盤踞靈脈，天生帶業障
+if(veinTile)this.stats.demonVeinOccupied=(this.stats.demonVeinOccupied||0)+1;
 this.demonKings.push(king);this.stats.demonKingsBorn++;
 const owner=nest.sectId?this.sectById(nest.sectId):null;
-this.log(`妖氣沖天！${TERRAINS[nest.type].name}妖獸巢穴孕育出${this.demonLabel(king)}，盤踞一方${owner?'，與【'+owner.name+'】領地相鄰，靈脈之爭一觸即發':''}。`,'major');
+this.log(`妖氣沖天！${TERRAINS[nest.type].name}妖獸巢穴孕育出${this.demonLabel(king)}，盤踞一方${veinTile?'，佔據'+VEIN_GRADES[veinTile.veinGrade].name+'抽取靈氣':''}${owner?'，與【'+owner.name+'】領地相鄰，靈脈之爭一觸即發':''}。`,'major');
 }
 killDemonKing(king,cause,sect){
 if(!king.alive)return;
@@ -3327,6 +3600,17 @@ this.stats.techniquesLost++;this.sectTechniqueBonus(sect);
 this.log('妖王攻入山門，藏經閣遭焚，《'+burned.name+'》就此失傳。','bad');
 }
 this.damageArray(sect,1.3,'妖王進犯');
+this.damageBuildings(sect,1,'妖王攻山');
+const obj=this.bestResourceObjective(sect);
+if(obj&&this.chance(0.65)){
+  const idx=obj.tile.y*W+obj.tile.x;
+  sect.territory.delete(idx);obj.tile.sectId=null;
+  obj.tile.veinQi=Math.max(0,(obj.tile.veinQi||0)-12);
+  king.x=obj.tile.x;king.y=obj.tile.y;king.veinIdx=idx;
+  this.stats.demonVeinOccupied=(this.stats.demonVeinOccupied||0)+1;
+  this.log('🐺 '+this.demonLabel(king)+'盤踞【'+sect.name+'】'+(obj.tile.resource?RESOURCES[obj.tile.resource].name:VEIN_GRADES[obj.tile.veinGrade].name)+'，抽取靈氣滋養妖力！','major');
+}
+this.refreshSectVein(sect);
 this.log('【'+sect.name+'】不敵妖王，退讓 '+spoils.length+' 格領地，被掠走靈石 '+Math.round(loot)+' 枚，元氣受損。','bad');
 this.addGrudge({sectId:sect.id},{sectId:null,name:king.name},30,`妖王${king.name}奪靈脈掠山門`,false);
 }else if(sect.peakRealm>=king.tier&&!sect.guardianBeast&&this.chance(0.18)){
@@ -3355,6 +3639,11 @@ for(const king of this.demonKings){
 if(!king.alive)continue;
 king.age++;
 king.power+=this.qi*0.05+(king.state==='guardian'?0.04:0); // 靈氣滋養妖力
+if(king.state==='wild'&&Number.isInteger(king.veinIdx)&&this.tiles[king.veinIdx]){
+  const vt=this.tiles[king.veinIdx];
+  if(vt.veinGrade){const drain=Math.min(vt.veinQi||0,0.22+vt.veinGrade*0.07);
+    vt.veinQi-=drain;king.power+=drain*0.05;king.hoard+=Math.round(drain*2);}
+}
 king.hoard+=this.ri(0,3);
 if(king.age>king.lifespan&&this.chance(0.05)){
 this.killDemonKing(king,'壽元耗盡，坐化於巢穴深處',null);continue;
@@ -3390,7 +3679,8 @@ const res=s.resByType||{};
 const prosp=this.market.prosperity/100;
 let income=s.disciples*0.010*prosp+s.members*0.9
 +(res.spiritMine||0)*16*this.market.priceIndex+(res.herb||0)*3.5
-+(res.paradise||0)*6+(res.dragonVein||0)*10+(res.beast||0)*2.5;
+ +(res.paradise||0)*6+(res.dragonVein||0)*10+(res.beast||0)*2.5
++Math.min(45,(s.veinScore||0)*0.65)+this.buildingTotal(s)*3.5; // 靈脈開採/洞天經營收入
 // 丹藥/法寶盈餘售予坊市（庫存轉財富，價格隨物價指數）
 const pillExcess=Math.max(0,(s.pills||0)-(40+s.disciples*0.05));
 const artExcess=Math.max(0,(s.artifacts||0)-(20+s.disciples*0.025));
@@ -3478,6 +3768,104 @@ grade>=4?'major':'good');
 }
 
 
+  resourceObjectiveScore(t){
+    if(!t)return 0;
+    let score=(t.veinGrade||0)*11+((t.veinQi||0)/6);
+    if(t.resource==='dragonVein')score+=95;
+    else if(t.resource==='paradise')score+=62+(t.caveLevel||0)*9;
+    else if(t.resource==='spiritMine')score+=38;
+    else if(t.resource==='spring')score+=16;
+    return score;
+  }
+  bestResourceObjective(sect){
+    let best=null,bestScore=0;
+    if(sect&&sect.territory)for(const idx of sect.territory){
+      const t=this.tiles[idx],score=this.resourceObjectiveScore(t);
+      if(score>bestScore){bestScore=score;best=t;}
+    }
+    return bestScore>=42?{tile:best,score:bestScore}:null;
+  }
+  pickResourceWar(){
+    const candidates=[];
+    for(const defender of this.sects){
+      const obj=this.bestResourceObjective(defender);
+      if(!obj)continue;
+      for(const attacker of this.sects){
+        if(attacker===defender||this.allianceBetween(attacker.id,defender.id))continue;
+        const dist=Math.hypot(attacker.x-defender.x,attacker.y-defender.y);
+        if(dist>52)continue;
+        const ratio=this.sectStrength(attacker)/Math.max(1,this.sectStrength(defender));
+        if(ratio<0.48)continue;
+        const need=Math.max(0,(defender.veinScore||0)-(attacker.veinScore||0));
+        const desire=obj.score+need*1.4+(attacker.evil?18:0)
+          +((defender.rank||0)>=2&&obj.tile.veinGrade>=5?26:0)-dist*0.55;
+        candidates.push({attacker,defender,tile:obj.tile,score:obj.score,desire});
+      }
+    }
+    if(!candidates.length)return null;
+    candidates.sort((x,y)=>y.desire-x.desire);
+    return this.pick(candidates.slice(0,Math.min(8,candidates.length)));
+  }
+  basinInResourceWar(attacker,defender,winner,tile){
+    const owner=this.basinOwner();if(!owner||!tile)return;
+    const involved=owner.sectId===attacker.id||owner.sectId===defender.id;
+    const near=Math.hypot(owner.x-tile.x,owner.y-tile.y)<=18;
+    if(!involved&&!(near&&this.chance(0.45)))return;
+    const objName=tile.resource?RESOURCES[tile.resource].name:VEIN_GRADES[tile.veinGrade].name;
+    if(involved&&owner.sectId===winner.id){
+      const got=this.ri(4,14);
+      this.basin.stones=Math.min(100,this.basin.stones+got);
+      owner.progress=Math.min(1.05,owner.progress+0.10);
+      this.basinNote(owner,`捲入${objName}資源戰並隨宗門獲勝，仙盆靈石 +${got}。`);
+    }else if(involved){
+      const lost=Math.min(this.basin.stones,this.ri(3,12));
+      this.basin.stones-=lost;
+      if(this.chance(0.35))owner.injuredUntil=Math.max(owner.injuredUntil||0,this.year+this.ri(1,3));
+      this.basinNote(owner,`捲入${objName}資源戰，宗門敗退，仙盆靈石 -${lost}。`,'bad');
+    }else{
+      const got=this.ri(3,10);
+      this.basin.stones=Math.min(100,this.basin.stones+got);
+      this.addKarma(owner,0,6); // 趁亂奪寶，結小惡業；後續寶光奪寶仍走既有 basinYear
+      this.basinNote(owner,`趁${objName}資源戰混亂奪寶，仙盆靈石 +${got}。`);
+    }
+  }
+  resolveResourceWar(attacker,defender,winner,loser,tile,spoils){
+    if(!tile)return;
+    const objName=tile.resource?RESOURCES[tile.resource].name:VEIN_GRADES[tile.veinGrade||1].name;
+    const isDragon=tile.resource==='dragonVein'||tile.veinGrade>=5;
+    const isCave=tile.resource==='paradise';
+    this.stats.resourceWars=(this.stats.resourceWars||0)+1;
+    if(isDragon)this.stats.dragonWars=(this.stats.dragonWars||0)+1;
+    if(winner===attacker){
+      this.stats.resourceWarWins=(this.stats.resourceWarWins||0)+1;
+      const idx=tile.y*W+tile.x;
+      defender.territory.delete(idx);attacker.territory.add(idx);tile.sectId=attacker.id;
+      if(isDragon)this.stats.dragonTransfers=(this.stats.dragonTransfers||0)+1;
+      if(isCave){
+        this.stats.caveCaptured=(this.stats.caveCaptured||0)+1;
+        tile.caveLevel=Math.max(0,(tile.caveLevel||0)-1); // 攻破掠奪，洞天受損易主
+        this.damageBuildings(defender,this.ri(1,2),'洞天攻破');
+        const lootPills=Math.min(defender.pills||0,this.ri(5,20));
+        defender.pills-=lootPills;attacker.pills=(attacker.pills||0)+lootPills;
+      }
+      tile.veinQi=Math.max(0,(tile.veinQi||0)-this.ri(6,16)); // 戰火損耗靈脈
+      this.addKarma(attacker,0,isDragon?42:isCave?30:20); // 掠奪靈脈洞天，惡業深重
+      if(attacker.strongest&&attacker.strongest.alive)this.addKarma(attacker.strongest,0,12);
+      this.addGrudge({sectId:defender.id},{sectId:attacker.id},isDragon?58:42,
+        `${objName}遭【${attacker.name}】奪取`,isDragon);
+      this.log(`${isDragon?'🐉 龍脈易主':isCave?'✦ 洞天易主':'⛏ 資源易主'}！【${attacker.name}】攻下【${defender.name}】${objName}（${VEIN_GRADES[tile.veinGrade||1].name}，靈氣${Math.round(tile.veinQi)}），戰後分配歸【${attacker.name}】經營，【${defender.name}】含恨結仇。`,'major');
+    }else{
+      const reparations=Math.min(attacker.wealth||0,Math.round(180+this.resourceObjectiveScore(tile)*4));
+      attacker.wealth-=reparations;defender.wealth=(defender.wealth||0)+reparations;
+      tile.veinQi=Math.max(0,(tile.veinQi||0)-this.ri(2,7));
+      if(!defender.evil)this.addKarma(defender,isDragon?24:16,0); // 守護靈脈洞天，積善業
+      this.addKarma(attacker,0,10);
+      this.log(`🛡【${defender.name}】守住${objName}，擊退【${attacker.name}】進犯，獲賠靈石 ${reparations.toLocaleString()} 枚，山門聲望大振。`,'major');
+    }
+    this.basinInResourceWar(attacker,defender,winner,tile);
+    this.refreshSectVein(attacker);this.refreshSectVein(defender);
+  }
+
  sectYear(){
     this._sectMap=new Map(this.sects.map(s=>[s.id,s]));
     const bySect={};
@@ -3507,6 +3895,7 @@ grade>=4?'major':'good');
     const poolTotal=this.pool[1]+this.pool[2];
     const weights=this.sects.map(s=>(Math.max(1,s.prestige)+s.territory.size*2+Math.min(150,(s.wealth||0)*0.012))
        *(1-(s.moraleShock||0))*(1+this.karmaFactor(s)*0.10)*(1+(s.rank||0)*0.08)
+       *(1+(s.veinBonus||0)*0.9+this.buildingTotal(s)*0.006) // 靈脈洞天吸引弟子投靠
        *(0.85+((s.cohesion===undefined?55:s.cohesion)/100)*0.3)); // 富宗/功德/品階/凝聚力招收更廣
     const wSum=weights.reduce((a,b)=>a+b,0)||1;
     this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
@@ -3548,7 +3937,16 @@ for(const idx of s.territory)this.tiles[idx].sectId=null;
         if(ga&&gb){a=ga;b=gb;this.stats.warsTriggered++;hotWar=true;}
       }
       let rankChallenge=false;
-      if(!hotWar){ /* 高品階招忌：低品階聯手挑戰、魔道覬覦聖地/道統 */
+      let resourceWar=null;
+      if(!hotWar&&this.chance(0.52)){ /* 資源戰：為龍脈/洞天/礦脈宣戰，目標明確 */
+        resourceWar=this.pickResourceWar();
+        if(resourceWar){a=resourceWar.attacker;b=resourceWar.defender;
+          if((b.rank||0)>=2&&resourceWar.tile.veinGrade>=5){
+            rankChallenge=true;this.stats.rankChallenges=(this.stats.rankChallenges||0)+1;
+          }
+        }
+      }
+      if(!hotWar&&!resourceWar){ /* 高品階招忌：低品階聯手挑戰、魔道覬覦聖地/道統 */
         const high=this.sects.filter(s=>(s.rank||0)>=2);
         if(high.length&&this.chance(0.38)){
           const target=this.pick(high);
@@ -3565,6 +3963,13 @@ for(const idx of s.territory)this.tiles[idx].sectId=null;
       if(a!==b&&this.allianceBetween(a.id,b.id))b=null; // 同盟不開戰（背盟另為事件）
       if(a&&b&&a!==b){
         const righteousVsEvil=a.evil!==b.evil;
+        const warObjective=resourceWar?resourceWar.tile
+          :(()=>{const o=this.bestResourceObjective(b);return o&&this.chance(0.55)?o.tile:null;})();
+        if(resourceWar){
+          const t=resourceWar.tile;
+          const objName=t.resource?RESOURCES[t.resource].name:VEIN_GRADES[t.veinGrade].name;
+          this.log(`⚔ 資源戰宣戰！【${a.name}】覬覦【${b.name}】${objName}（${VEIN_GRADES[t.veinGrade].name}，靈氣${Math.round(t.veinQi)}${t.resource==='paradise'?'，洞天開發Lv.'+(t.caveLevel||0):''}），傳檄天下，盟友助戰、勝者得靈脈經營權！`,'major');
+        }
         this.log(rankChallenge
           ?`${a.evil&&!b.evil?'魔道覬覦':'道統爭奪'}！【${a.name}】挑戰${this.rankLabel(b)}【${b.name}】，欲奪其聲望與領地，血戰於${this.pick(this.villages).name}外。`
           :righteousVsEvil
@@ -3593,6 +3998,16 @@ for(const idx of s.territory)this.tiles[idx].sectId=null;
                         -Math.hypot(this.tiles[y].x-winner.x,this.tiles[y].y-winner.y))
           .slice(0,loser===b?Math.max(1,this.ri(3,10)-Math.floor((b.arrayLevel||0)/2)):this.ri(3,10)); // 守方大陣護住核心領地，戰利品減少
         for(const idx of spoils){loser.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id}
+        if(warObjective)this.resolveResourceWar(a,b,winner,loser,warObjective,spoils);
+        else{ // 一般宗門戰偶然奪得龍脈/洞天，亦記錄易主
+          for(const idx of spoils){const t=this.tiles[idx];
+            if(t.resource==='dragonVein'){this.stats.dragonTransfers=(this.stats.dragonTransfers||0)+1;
+              this.log(`🐉【${winner.name}】戰中奪得龍脈，龍氣易主，天下側目！`,'major');}
+            if(t.resource==='paradise'){this.stats.caveCaptured=(this.stats.caveCaptured||0)+1;
+              t.caveLevel=Math.max(0,(t.caveLevel||0)-1);}
+          }
+        }
+        this.refreshSectVein(winner);this.refreshSectVein(loser);
         this.maxTerritory=Math.max(this.maxTerritory,winner.territory.size);
         if(spoils.length)this.log(`【${winner.name}】大勝，奪取【${loser.name}】${spoils.length} 格領地與資源。`,'major');
 this.damageArray(loser,Math.min(2.0,0.7+Math.abs(aPower-bPower)*0.035),'宗門大戰'); // 大敗者護宗大陣受損
@@ -3659,7 +4074,8 @@ if(winner.strongest&&winner.strongest.alive)this.addKarma(winner.strongest,0,36)
       score:(s.eliteScore||0)+s.peakRealm*8+Math.log10(s.disciples+10)*6+(s.rank||0)*3
 +Math.min(10,(s.artifacts||0)*0.05)+this.alliesOf(s.id).length*3
 +Math.min(9,Math.log10((s.wealth||0)+10)*2.2)+(s.guardianTier||0)*3.5
-+(s.techniqueBonus||0)*22+(((s.cohesion===undefined?55:s.cohesion)-50)*0.08)
++(s.techniqueBonus||0)*22+(((s.buildings&&s.buildings.arena)||0)*2.4)
++(((s.cohesion===undefined?55:s.cohesion)-50)*0.08) // 演武場弟子戰力
 +(this.rng()-0.5)*36})) // 臨場發揮＋盟友/財富/護宗靈獸/功法/凝聚力助陣
       .sort((a,b)=>b.score-a.score);
     const fameGain=[30,15,8];
@@ -3740,11 +4156,15 @@ this.holdAuction();
       const resTiles=this.tiles.filter(t=>t.resource);
       if(resTiles.length&&this.chance(0.5)){
         const t=this.pick(resTiles);const old=RESOURCES[t.resource].name;t.resource=null;
+        t.caveLevel=0;if(t.type!=='spiritMt'){t.veinGrade=0;t.veinQi=0;t.veinExhausted=false;}
+        else{t.veinGrade=Math.min(t.veinGrade||1,2);t.veinQi=Math.min(t.veinQi||0,35);}
         this.log(`${old}靈氣耗盡，化為凡土。`,'bad');
       }else{
         const t=this.pick(this.landTiles());
         if(t&&!t.resource){t.resource=this.pick(['spiritMine','spring','herb','paradise']);
-          this.log(`地底靈脈湧動，${TERRAINS[t.type].name}新生成【${RESOURCES[t.resource].name}】！`,'good');}
+          t.veinGrade=this.veinGradeForTile(t);t.veinQi=t.veinGrade?this.ri(70,98):0;
+          t.veinExhausted=false;t.caveLevel=0;
+          this.log(`地底靈脈湧動，${TERRAINS[t.type].name}新生成【${RESOURCES[t.resource].name}】${t.veinGrade?'（'+VEIN_GRADES[t.veinGrade].name+'）':''}！`,'good');}
       }
     }else if(r<0.082){ // 天材地寶出世
       this.log(`${this.pick(['九葉靈芝','萬年參王','菩提子','悟道茶樹','蟠桃','人參果','玄天仙藤'])}出世，異香飄百里，引來群修爭奪！`,'major');
@@ -4094,6 +4514,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.cleanupRelations(); // 存檔前裁決，衝突狀態不寫回存檔
     this.normalizeMasterRelations(); // 存檔前師徒對稱/上限/禁忌裁決
     this.governanceYear(false); // 存檔前掌門/長老/嫡傳修復（確定性，不擲骰）
+    this.normalizeVeinState(); // 存檔前靈脈/建築裁決，異常狀態不寫回存檔
     const plain=v=>JSON.parse(JSON.stringify(v));
     const sects=this.sects.map(s=>{
       const o={...s,territory:[...s.territory]};
@@ -4154,6 +4575,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         elev:this.tiles.map(t=>Math.max(0,Math.min(35,Math.round(t.elev/1.2*35))).toString(36)).join(''),
         qiBoost:this.tiles.map((t,i)=>t.qiBoost?[i,Math.round(t.qiBoost*100)/100]:null).filter(Boolean),
         // 領地歸屬逐格編碼（宗門 territory Set 可能重疊，不能只靠 Set 重建 sectId）
+        veins:this.tiles.map((t,i)=>t.veinGrade?[i,t.veinGrade,Math.round(t.veinQi||0)]:null).filter(Boolean),
+        cave:this.tiles.map((t,i)=>t.resource==='paradise'&&(t.caveLevel||0)>0?[i,t.caveLevel]:null).filter(Boolean),
         sect:this.tiles.map(t=>{
           if(!t.sectId)return '0';
           const i=this.sects.findIndex(s=>s.id===t.sectId);
@@ -4224,7 +4647,10 @@ discipleBetrayals:0,masterFeuds:0,masterPurges:0,
 leaderSuccessions:0,leaderRetirements:0,successionDisputes:0,
 sectSplits:0,elderRebellions:0,internalStrife:0,
 seclusions:0,seclusionYears:0,enlightenments:0,
-heartDemonEvents:0,deviationDeaths:0},w.stats);
+heartDemonEvents:0,deviationDeaths:0,
+veinExhausted:0,veinRecovered:0,dragonWars:0,dragonTransfers:0,
+buildingsBuilt:0,buildingsDamaged:0,caveCaptured:0,resourceWars:0,
+resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -4261,6 +4687,16 @@ heartDemonEvents:0,deviationDeaths:0},w.stats);
       if(Array.isArray(d.tiles.qiBoost))
         for(const e of d.tiles.qiBoost)
           if(Array.isArray(e)&&w.tiles[e[0]])w.tiles[e[0]].qiBoost=e[1]||0;
+      // 靈脈/洞天欄位：新存檔還原品階與靈氣；舊存檔依地形資源確定性推導
+      w.initVeins(true);
+      if(Array.isArray(d.tiles.veins))
+        for(const e of d.tiles.veins)
+          if(Array.isArray(e)&&w.tiles[e[0]]){
+            w.tiles[e[0]].veinGrade=e[1];w.tiles[e[0]].veinQi=e[2];
+          }
+      if(Array.isArray(d.tiles.cave))
+        for(const e of d.tiles.cave)
+          if(Array.isArray(e)&&w.tiles[e[0]])w.tiles[e[0]].caveLevel=e[1];
       for(const v of w.villages){const t=w.tile(v.x,v.y);if(t)t.village=v;}
       // sects 重建：territory 陣列還原 Set、回填 tile.sectId、重算 strongest
       w.sects=d.sects;
@@ -4282,6 +4718,14 @@ heartDemonEvents:0,deviationDeaths:0},w.stats);
           s.rank=w.rankForScore(s.rankScore,0);s.rankSince=w.year;
         }
         if(!Number.isFinite(s.rankSince))s.rankSince=w.year;
+        // 洞天建築預設：舊存檔無此欄位時依弟子/財富估計（不超容量，normalize 再裁）
+        if(!s.buildings||typeof s.buildings!=='object'){
+          const est=Math.min(6,Math.floor((s.disciples||0)/1400+(s.wealth||0)/9000));
+          s.buildings={herbGarden:0,alchemyRoom:0,library:0,arena:0,spiritArray:0};
+          const order=['arena','library','alchemyRoom','herbGarden','spiritArray'];
+          for(let i=0;i<est;i++)s.buildings[order[i%order.length]]++;
+        }
+        w.ensureBuildings(s);
       }
       // 道統唯一性裁決（舊存檔推算或損壞存檔可能出現多席道統）
       for(const evilFlag of [false,true]){
@@ -4304,6 +4748,7 @@ heartDemonEvents:0,deviationDeaths:0},w.stats);
       for(const s of w.sects)w.ensureGovernanceFields(s);
       w.governanceYear(false); // 掌門必為在世宗門成員；無掌門欄位舊存檔依德高/境界推選
       w.normalizeDaoState(); // 舊存檔無道心/瓶頸/閉關欄位：依業力推導、異常值夾值、閉關硬上限裁決
+      w.normalizeVeinState(); // 舊存檔無靈脈/建築欄位：推導品階、建築夾容量、重算宗門靈脈
       for(const f of w.fallen){const dh=w.daoNum(f.daoHeart);
         f.daoHeart=Number.isFinite(dh)?Math.max(0,Math.min(100,Math.round(dh))):null;
         if(f.daoNote!==null&&typeof f.daoNote!=='string')f.daoNote=null;}
@@ -4337,7 +4782,7 @@ heartDemonEvents:0,deviationDeaths:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -4463,6 +4908,19 @@ if(typeof document!=='undefined'){
       ctx.globalAlpha=0.30;ctx.fillStyle=s.color;
       for(const idx of s.territory){const t=world.tiles[idx];ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE)}
       ctx.globalAlpha=1;
+    }
+    // 洞天福地開發標記（金色「洞」）與龍脈光環
+    for(const t of world.tiles){
+      if(t.resource==='dragonVein'&&(t.veinGrade||0)>=5){
+        ctx.strokeStyle='rgba(255,214,10,0.75)';ctx.lineWidth=1.2;
+        ctx.beginPath();ctx.arc(t.x*TILE+4,t.y*TILE+4,6.5,0,Math.PI*2);ctx.stroke();
+      }
+      if(t.resource==='paradise'&&(t.caveLevel||0)>0){
+        ctx.fillStyle='#ffe98a';ctx.font='bold 7px serif';
+        ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.shadowColor='#ffe98a';ctx.shadowBlur=4;
+        ctx.fillText('洞',t.x*TILE+4,t.y*TILE-1);ctx.shadowBlur=0;
+      }
     }
     // 村莊（像素小屋）
     for(const v of world.villages){
@@ -4633,6 +5091,9 @@ ctx.fillText('妖',x,y+0.5);
     const inv=world.inventoryTotals();
     $('stat-pills').textContent=fmt(Math.floor(inv.pills));
     $('stat-artifacts').textContent=fmt(Math.floor(inv.artifacts));
+const veinStatEl=$('stat-vein');
+if(veinStatEl){const vs=world.veinStats();
+  veinStatEl.textContent='龍脈'+vs.counts[5]+' · 洞天'+vs.caves+' · 建築'+vs.buildingLevels+'級';}
 const marketEl=$('stat-market');
 if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價'+world.market.priceIndex.toFixed(2);
     $('stat-merit').textContent=Math.floor(world.merit);
@@ -4682,10 +5143,36 @@ btn.disabled=world.merit<c;});
         +' 次 · 大陣告破 '+(world.stats.arrayBroken||0)+' 次';
     }
     $('sect-list').innerHTML=sects.length?sects.map(s=>
-      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''} <span class="meta">[${s.alignment}]</span>
+      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''}${s.veinBest?' <span class="meta">'+(s.dragonVeins?'🐉龍脈':'⛰'+VEIN_GRADES[s.veinBest].name)+'·靈氣'+Math.round(s.veinAvgQi||0)+'</span>':''}${world.buildingTotal(s)?' <span class="meta">🏯洞天建築'+world.buildingTotal(s)+'級</span>':''} <span class="meta">[${s.alignment}]</span>
        <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · ${(()=>{const c=world.coreTechnique(s);return c?'📜《'+c.name+'》'+TECHNIQUE_GRADES[c.grade].name+' · ':''})()}💰${fmt(Math.round(s.wealth||0))}靈石${s.guardianBeast?' · 🐺護宗'+s.guardianBeast:''} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 👑掌門${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老${(s.elderIds||[]).length}人 · 凝聚力${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規${Math.round(s.discipline===undefined?55:s.discipline)}${(s.internalTension||0)>=55?' · ⚠內鬥張力'+Math.round(s.internalTension):''} · 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年${world.karmaIcon(s)?' · '+world.karmaIcon(s):''} · 共業善${Math.round(s.karmaGood||0)}/惡${Math.round(s.karmaBad||0)}</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
 
+    const veinEl=$('vein-stats');
+    if(veinEl){
+      const vs=world.veinStats();
+      veinEl.textContent='靈脈 '+vs.veins+' 處（下品'+vs.counts[1]+' · 中品'+vs.counts[2]
+        +' · 上品'+vs.counts[3]+' · 極品'+vs.counts[4]+' · 🐉龍脈'+vs.counts[5]
+        +'）· 平均靈氣 '+Math.round(vs.avgQi)+' · 枯竭 '+vs.exhausted+' 處'
+        +' ｜ 洞天福地 '+vs.caves+' 處（開發總Lv.'+vs.caveLevels+'）· 天下建築 '+vs.buildingLevels+' 級'
+        +' ｜ 歷代資源戰 '+(world.stats.resourceWars||0)+' 次（攻方得手 '+(world.stats.resourceWarWins||0)
+        +'）· 龍脈爭奪 '+(world.stats.dragonWars||0)+' · 龍脈易主 '+(world.stats.dragonTransfers||0)
+        +' · 洞天攻破 '+(world.stats.caveCaptured||0)+' · 建築建成 '+(world.stats.buildingsBuilt||0)
+        +' · 靈脈枯竭 '+(world.stats.veinExhausted||0)+' · 散修探洞 '+(world.stats.caveExplorations||0);
+      const veinListEl=$('vein-list');
+      if(veinListEl){
+        const topVein=[...world.sects].sort((x,y)=>(y.veinScore||0)-(x.veinScore||0)).slice(0,6);
+        veinListEl.innerHTML=topVein.length?topVein.map(s=>{
+          const b=BUILDING_KEYS.filter(k=>s.buildings&&s.buildings[k]>0)
+            .map(k=>BUILDING_TYPES[k].icon+BUILDING_TYPES[k].name+'Lv.'+s.buildings[k]).join(' ');
+          return '<li><span class="sect-dot" style="background:'+s.color+'"></span><b>'+s.name+'</b>'
+            +' <span class="meta">'+(s.dragonVeins?'🐉龍脈×'+s.dragonVeins+' · ':'')
+            +(s.veinBest?VEIN_GRADES[s.veinBest].name+' · 靈脈'+(s.veinCount||0)+'處 · 平均靈氣'+Math.round(s.veinAvgQi||0)
+              +' · 修煉'+((s.veinBonus||0)>=0?'+':'')+Math.round((s.veinBonus||0)*100)+'%':'無靈脈')
+            +(s.paradiseCount?' · ✦洞天×'+s.paradiseCount:'')
+            +(b?' · '+b:' · 洞天未建')+'</span></li>';
+        }).join(''):'<li class="meta">尚無宗門經營靈脈。</li>';
+      }
+    }
     const chosen=world.livingChosen();
     $('chosen-list').innerHTML=(chosen.length?chosen.map(a=>{
       const sect=a.sectId?world.sectById(a.sectId):null;
@@ -4907,7 +5394,7 @@ const daoEl=$('dao-stats');
       `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
     const resHtml=Object.entries(RESOURCES).map(([k,r])=>
       `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
-    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門</span>';
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈</span>';
   }
 
   function refresh(){draw();renderPanels()}
@@ -4986,8 +5473,9 @@ const daoEl=$('dao-stats');
     if(!t){tooltip.hidden=true;return}
     let html=`<b>${TERRAINS[t.type].name}</b>`;
     if(t.resource)html+=`<br><span style="color:${RESOURCES[t.resource].color}">${RESOURCES[t.resource].icon} ${RESOURCES[t.resource].name}</span><br>${RESOURCES[t.resource].desc}`;
+    if(t.veinGrade)html+=`<br>⛰ ${VEIN_GRADES[t.veinGrade].name} · 靈氣 ${Math.round(t.veinQi||0)}/100${(t.veinQi||0)<15?' · ⚠枯竭':''}${t.resource==='paradise'?' · ✦洞天開發 Lv.'+(t.caveLevel||0):''}`;
     if(t.village)html+=`<br>🏠 ${t.village.name}（人口 ${fmt(t.village.pop)}）`;
-    if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br><span style="color:${s.color}">⬢ ${s.name} 領地</span>（${s.alignment} · 弟子 ${fmt(s.disciples)} · 領地 ${s.territory.size} 格）<br>👑掌門 ${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老 ${(s.elderIds||[]).length} 人 · 凝聚力 ${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規 ${Math.round(s.discipline===undefined?55:s.discipline)}`;}
+    if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br><span style="color:${s.color}">⬢ ${s.name} 領地</span>（${s.alignment} · 弟子 ${fmt(s.disciples)} · 領地 ${s.territory.size} 格）<br>👑掌門 ${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老 ${(s.elderIds||[]).length} 人 · 凝聚力 ${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規 ${Math.round(s.discipline===undefined?55:s.discipline)}${s.veinBest?'<br>⛰ 宗門靈脈：'+VEIN_GRADES[s.veinBest].name+'等 '+(s.veinCount||0)+' 處 · 平均靈氣 '+Math.round(s.veinAvgQi||0)+(world.buildingTotal(s)?' · 🏯洞天建築 '+world.buildingTotal(s)+' 級':''):''}`;}
     for(const k of world.demonKings){
 if(k.alive&&Math.abs(k.x-x)<=1&&Math.abs(k.y-y)<=1){
 const gs=k.state==='guardian'?world.sectById(k.sectId):null;
