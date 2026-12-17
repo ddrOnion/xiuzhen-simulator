@@ -4478,6 +4478,44 @@ ctx.fillText('妖',x,y+0.5);
   }
 
   function fmt(n){return n.toLocaleString('zh-TW')}
+  const logQuery=$('log-query'), logKind=$('log-kind'), logList=$('event-log');
+  const logPageSize=80;
+  let logLimit=logPageSize;
+  function renderEvents(){
+    const query=logQuery.value.trim().toLowerCase(), kind=logKind.value;
+    const matches=world.events.filter(e=>
+      (!kind || (e.kind||'normal')===kind) &&
+      (!query || String(e.text).toLowerCase().includes(query)));
+    const visible=matches.slice(-logLimit).reverse();
+    $('log-count').textContent=matches.length
+      ? '保留 '+world.events.length+' 筆 · 符合 '+matches.length+' 筆 · 顯示最新 '+visible.length+' 筆'
+      : world.events.length ? '找不到符合的事件，請調整條件或重設。' : '尚無事件。';
+    $('log-more').hidden=matches.length<=logLimit;
+    logList.replaceChildren(...visible.map(e=>{
+      const item=document.createElement('li'), year=document.createElement('span');
+      if(['major','good','bad'].includes(e.kind))item.className=e.kind;
+      year.className='yr';
+      year.textContent='第'+e.year+'年';
+      item.append(year,String(e.text));
+      return item;
+    }));
+  }
+  function resetLogPage(){
+    logLimit=logPageSize;
+    logList.scrollTop=0;
+    renderEvents();
+  }
+  logQuery.addEventListener('input',resetLogPage);
+  logKind.addEventListener('change',resetLogPage);
+  $('log-reset').onclick=()=>{
+    logQuery.value=logKind.value='';
+    resetLogPage();
+  };
+  $('log-more').onclick=()=>{
+    logLimit+=logPageSize;
+    renderEvents();
+  };
+
   function renderPanels(){
     $('stat-year').textContent='第 '+fmt(world.year)+' 年';
     $('stat-pop').textContent=fmt(world.population());
@@ -4749,8 +4787,7 @@ const daoEl=$('dao-stats');
         +' · 瓶頸'+Math.round(a.bottleneck||0)+'</span></li>').join('')
         :'<li class="meta">尚無築基修士，道心榜未立。</li>';
     }
-$('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
-      `<li class="${e.kind}"><span class="yr">第${e.year}年</span>${e.text}</li>`).join('');
+    renderEvents();
 
     // 干預成本與停用狀態已於上方依業力動態更新
   }
