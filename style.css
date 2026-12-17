@@ -100,3 +100,8 @@ footer strong{color:var(--gold2)}
 .rank-badge.rank-3{background:#ffd60a;box-shadow:0 0 8px rgba(255,214,10,.55)}
 
 #family-stats{border-top:none;padding-top:0;margin:0 0 8px}
+.log-tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
+.log-tools input{min-width:0}
+.log-tools select{background:#0d151d;color:var(--gold2);border:1px solid var(--line);border-radius:6px;font:inherit;font-size:13px}
+#log-more[hidden]{display:none}
+.event-log li{overflow-wrap:anywhere}
