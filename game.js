@@ -141,6 +141,16 @@ const MAX_ELDERS = 5;
 const MAX_SECTS_SPLIT = 36; // 內鬥分裂後宗門總數上限（防無限分裂）
 const MASTER_BONUS_CAP = 0.06; // 師尊傳功修煉加成封頂 +6%
 const MASTER_ORIGINS=['同宗長老收徒','散修拜師','血脈傳承','天才爭搶','救命之恩拜師','掌門親傳'];
+/* 閉關悟道・道心心魔・瓶頸突破：道心/瓶頸皆 0..100 有界；
+   閉關有硬上限年數必出關；所有加成/懲罰封頂且小幅，不動搖金字塔。 */
+const DAO_HEART_DEFAULT = 55;      // 道心預設（舊存檔依業力推導）
+const SECLUSION_MAX_YEARS = 30;    // 閉關硬上限：到期必出關，死亡/飛升即清除
+const SECLUSION_RATE_BONUS = 0.18; // 閉關修煉加成封頂 +18%
+const BOTTLENECK_PENALTY_CAP = 0.12; // 瓶頸衝關懲罰封頂 -12%
+const BOTTLENECK_BONUS_CAP = 0.04;   // 瓶頸全消衝關加成封頂 +4%
+const DAO_HEART_BREAK_CAP = 0.05;    // 道心衝關加成/懲罰封頂 ±5%
+const DAO_HEART_TRIB_CAP = 0.10;     // 道心天劫減免/加重封頂 ±10%
+const HEART_DEMON_P_CAP = 0.16;      // 衝關心魔劫機率封頂
 
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
@@ -233,7 +243,9 @@ dualCultivationYears:0,partnerHeals:0,partnerRescues:0,
 masterFormed:0,masterTransmissions:0,masterRescues:0,masterInheritances:0,
 discipleBetrayals:0,masterFeuds:0,masterPurges:0,
 leaderSuccessions:0,leaderRetirements:0,successionDisputes:0,
-sectSplits:0,elderRebellions:0,internalStrife:0};
+sectSplits:0,elderRebellions:0,internalStrife:0,
+seclusions:0,seclusionYears:0,enlightenments:0,
+heartDemonEvents:0,deviationDeaths:0};
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
@@ -347,7 +359,9 @@ sectSplits:0,elderRebellions:0,internalStrife:0};
       partnerId:null,partnerName:null,partnerSince:null,partnerBond:0,partnerOrigin:null,
       formerPartnerName:null,widowedYear:null,mourningUntil:0,heartSealed:false,injuredUntil:0,
       masterId:null,masterName:null,masterSince:null,masterBond:0,masterOrigin:null,
-      formerMasterId:null,formerMasterName:null,discipleIds:[]};
+      formerMasterId:null,formerMasterName:null,discipleIds:[],
+      daoHeart:null,bottleneck:0,seclusionUntil:0,seclusionSince:0,
+      seclusionCooldownUntil:0,enlightenments:0};
   }
   rollRoot(){
     const total=ROOT_GRADES.reduce((s,g)=>s+g.weight,0);
@@ -362,6 +376,7 @@ sectSplits:0,elderRebellions:0,internalStrife:0};
   awaken(a,silent){
     const presetRoot=a.root,presetBody=a.body; // 子嗣/氣運之子預設靈根體質不被重擲覆蓋
     a.realm=1;a.progress=0;a.root=presetRoot||this.rollRoot();a.peak=1;
+    this.ensureDaoFields(a); // 覺醒時依業力/封心推導道心（子嗣/轉世承業力）
     if(!presetBody&&this.chance(0.012))a.body=this.pick(SPECIAL_BODIES);
     this.cumulative[1]++;this.totalAwakened++;
     const notable=a.root.mult>=1.8||a.body;
@@ -461,12 +476,14 @@ this.marketYear(); // 坊市：繁榮度與靈石物價隨勢力、供給、戰�
 if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.chosenYear();
      this.karmaYear(); // 業力因果：善惡報應、贖罪、圍剿、報恩
+ this.daoYear(); // 閉關悟道：閉關起訖/頓悟、道心與瓶頸演化
  this.ascensionYear(); // 飛升上界：渡劫期以上強者飛升，上界仙人降下仙緣/傳訊
     this.dynastyYear();
     this.worldEvents();
     this.cleanupRelations(); // tick 結束再裁決一次：本年後段系統新建的關係也不得同盟+仇敵並存
     this.normalizeMasterRelations(); // 年末師徒對稱/上限/禁忌再裁決（後段死亡/飛升/秘境亦涵蓋）
     this.governanceYear(false); // 年末內政修復：掌門必為在世宗門成員（後段隕落/飛升即補繼承）
+    this.normalizeDaoState(); // 年末道心/瓶頸夾值、閉關到期/失效裁決（後段死亡/飛升亦涵蓋）
   }
 
   /* 聚合弟子池：凡人測靈根→煉氣大軍，逐級淘汰形成金字塔 */
@@ -539,6 +556,9 @@ r*=1+0.06*this.karmaFactor(a); // 功德護持道心清明；業障纏身修煉�
 if(a.partnerId)r*=1.02+Math.min(0.03,Math.max(0,(a.partnerBond||50))/100*0.03); // 雙修功法：感情越深加成越高（封頂+5%）
 if(a.masterId)r*=1+this.masterBonus(a); // 師尊傳功指點（封頂+6%，見 masterBonus）
 if(a.heartSealed)r*=1.12; // 封心絕情：斷情絕愛，修煉加速（心魔另增）
+if(this.isSecluded(a))r*=1+SECLUSION_RATE_BONUS; // 閉關悟道：心無旁騖（封頂+18%）
+r*=1+(this.daoHeartOf(a)-DAO_HEART_DEFAULT)/100*0.04; // 道心清明修煉順（約±1.8%）
+if((a.progress||0)>0.7&&(a.bottleneck||0)>0)r*=1-Math.min(0.05,(a.bottleneck||0)/100*0.05); // 瓶頸滯澀（封頂-5%）
 if(a.clanTier)r*=1+Math.min(0.03,a.clanTier*0.01); // 世家底蘊供養
 if((a.injuredUntil||0)>this.year)r*=0.55; // 重傷未癒，道侶療傷可縮短
 const aSectK=a.sectId?this.sectById(a.sectId):null;
@@ -561,12 +581,18 @@ if(t.type==='spiritMt')r*=1.45;
       return this.kill(a,'壽元耗盡，坐化而去',a.realm>=4,{cat:a.realm>=6?'sitting':'lifespan'});
     }
  // 走火入魔 / 心魔：惡業招心魔，善業鎮道心
-const heartP=0.0016*(1+0.9*Math.max(0,-this.karmaFactor(a)))*(1-0.45*Math.max(0,this.karmaFactor(a)))*(a.heartSealed?2.2:1)*(a.partnerId?1-Math.min(0.35,Math.max(0,(a.partnerBond||50))/100*0.35):1); // 道侶護法鎮心魔；封心者心魔更盛
+const daoH=this.daoHeartOf(a);
+const heartP=Math.min(0.01,0.0016*(1+0.9*Math.max(0,-this.karmaFactor(a)))*(1-0.45*Math.max(0,this.karmaFactor(a)))*(a.heartSealed?2.2:1)*(a.partnerId?1-Math.min(0.35,Math.max(0,(a.partnerBond||50))/100*0.35):1)
+*(1+Math.max(0,45-daoH)/45*0.9)*(1-Math.max(0,daoH-70)/30*0.35) // 道心低招心魔、道心高鎮心魔
+*(1+Math.min(100,a.bottleneck||0)/100*0.35)*(this.isSecluded(a)?0.55:1)); // 瓶頸鬱結招心魔；閉關靜修壓制
 if(this.chance(heartP)){
+this.stats.heartDemonEvents=(this.stats.heartDemonEvents||0)+1;
 if((a.karmaBad||0)>=50)this.stats.karmaHeartDemons++;
-      if(this.chance(0.35))return this.kill(a,'走火入魔，爆體而亡',a.realm>=3,{cat:'deviation'});
+this.adjustDaoHeart(a,-5);a.bottleneck=Math.min(100,(a.bottleneck||0)+8);
+      if(this.chance(0.35)){this.stats.deviationDeaths=(this.stats.deviationDeaths||0)+1;
+        return this.kill(a,daoH<30?'道心崩潰，心魔噬體，走火入魔而亡':'走火入魔，爆體而亡',a.realm>=3,{cat:'deviation'});}
       a.progress=Math.max(0,a.progress-0.4);
-      if(a.realm>=4)this.log(`${a.name} 心魔入侵，閉關三年方才壓制。`,'bad');
+      if(a.realm>=4)this.log(`${a.name} 心魔入侵，道心受損（道心${Math.round(this.daoHeartOf(a))}），閉關三年方才壓制。`,'bad');
     }
     // 奪舍（高階老怪對低階下手，罕見）
     if(a.realm<=2&&this.chance(0.00035)){
@@ -576,27 +602,29 @@ if((a.karmaBad||0)>=50)this.stats.karmaHeartDemons++;
 if((a.karmaBad||0)>=50&&this.chance(0.010)){
 const shed=Math.min(a.karmaBad,this.ri(10,30));
 a.karmaBad-=shed;a.progress=Math.max(0,a.progress-0.25);this.stats.karmaAtonements++;
+this.adjustDaoHeart(a,3);a.bottleneck=Math.max(0,(a.bottleneck||0)-10); // 修心贖罪，道心漸明、瓶頸鬆動
 if(a.realm>=4)this.log(`${a.name} 業障深重，閉關修心贖罪，散去惡業 ${shed}，道心漸明。`,'good');
 }else if(a.realm>=2&&this.chance(0.010)){
 const sect=a.sectId?this.sectById(a.sectId):null;
 if(sect&&sect.evil)this.addKarma(a,0,this.ri(3,8)); // 魔道日常作惡，業障漸積
 else this.addKarma(a,this.ri(1,5),0); // 護佑凡人/傳道授業，善業漸積
 }
-// 遷移：尋靈地 / 入宗門
-    if(this.chance(0.05))this.wander(a);
-    if(!a.sectId&&this.sects.length&&this.chance(this.sects.length<=2&&a.realm>=3?0.022:0.06))this.joinSect(a); // 宗門稀少時高階散修保留開宗機會
-    if(a.realm>=2&&!a.profession&&this.chance(0.01)){
+// 遷移：尋靈地 / 入宗門（閉關中不問世事：不遷移、不入宗、不兼修、不收靈獸）
+    const secluded=this.isSecluded(a);
+    if(!secluded&&this.chance(0.05))this.wander(a);
+    if(!secluded&&!a.sectId&&this.sects.length&&this.chance(this.sects.length<=2&&a.realm>=3?0.022:0.06))this.joinSect(a); // 宗門稀少時高階散修保留開宗機會
+    if(!secluded&&a.realm>=2&&!a.profession&&this.chance(0.01)){
       a.profession=this.pick(PROFESSIONS);
       if(a.realm>=3)this.log(`${a.name} 兼修${a.profession}之道，小有所成。`,'good');
     }
-    if(a.realm>=2&&!a.pet&&this.chance(0.002)){
+    if(!secluded&&a.realm>=2&&!a.pet&&this.chance(0.002)){
       a.pet=this.pick(['赤焰虎','青鸞幼鳥','玄龜','九尾靈狐','雷鷹','碧水蛟','尋寶鼠']);
       a.luck=Math.min(2.4,a.luck+0.08);
       this.log(`${a.name} 收服靈獸【${a.pet}】為夥伴，戰力大增。`,'good');
     }
     // 道侶/兒女由 familyYear 中央處理（結緣途徑、感情、生育、世家）
     // 氣運之子奇遇不斷：墜崖得傳承、坊市撿漏、古洞府認主……
-    if(a.chosen&&this.chance(0.02)){
+    if(!secluded&&a.chosen&&this.chance(0.02)){
       a.progress+=0.3;a.luck=Math.min(2.8,a.luck+0.05);
 if(this.chance(0.35))this.gainPersonalTechnique(a,this.pick([3,3,4]),'奇遇傳承');
       this.log(`氣運之子 ${a.name} ${this.pick(['墜崖不死，反得上古傳承','於坊市低價淘得蒙塵古寶','誤入古修洞府，禁制自行開啟','救下重傷妖王，得其精血洗髓'])}，修為精進！`,'major');
@@ -625,6 +653,17 @@ if(this.chance(0.35))this.gainPersonalTechnique(a,this.pick([3,3,4]),'奇遇傳�
 
   attemptBreakthrough(a){
     const from=a.realm,to=a.realm+1;
+    // 心魔劫：道心低/瓶頸鬱結/惡業深重者衝關先過心魔（機率封頂，道侶師尊護法可壓制）
+    const heartDemonP=this.heartDemonBreakP(a);
+    if(heartDemonP>0&&this.chance(heartDemonP)){
+      this.stats.heartDemonEvents=(this.stats.heartDemonEvents||0)+1;
+      this.adjustDaoHeart(a,-4);a.bottleneck=Math.min(100,(a.bottleneck||0)+10);
+      if(this.chance(0.18)){this.stats.deviationDeaths=(this.stats.deviationDeaths||0)+1;
+        return this.kill(a,`衝擊${REALMS[to].name}時心魔劫至，道心崩潰，走火入魔而亡`,a.realm>=3,{cat:'deviation'});}
+      a.progress=0.3;a.injuredUntil=Math.max(a.injuredUntil||0,this.year+this.ri(2,5));
+      if(a.realm>=4||a.chosen)this.log(`😈 ${a.name} 衝擊【${REALMS[to].name}】時心魔劫至，幻象叢生，強行壓制後元氣大傷，道心受損（道心${Math.round(this.daoHeartOf(a))}），衝關功虧一簣。`,'major');
+      return;
+    }
     let p=REALMS[from].rate*(0.72+a.luck*0.28)*(a.root?Math.min(1.35,0.65+a.root.mult*0.28):1);
     if(a.sectId){p*=1.12;const s=this.sectById(a.sectId);
       if(s){
@@ -638,6 +677,7 @@ if(a.masterId)p*=1+Math.min(0.04,this.masterBonus(a)*0.6); // 師尊傳功護持
  if(a.body)p*=1.15;
 if(a.chosen)p*=1.15;
 if(a.technique)p*=1+a.technique.grade*0.02;
+p*=this.breakthroughDaoFactor(a); // 瓶頸懲罰/全消加成＋道心加成（皆封頂，見 breakthroughDaoFactor）
     p=Math.min(0.97,p);
     a.progress=0;
     if(this.chance(p)){
@@ -651,6 +691,8 @@ if(a.partnerId)tribDeath*=1-Math.min(0.14,Math.max(0,(a.partnerBond||50))/100*0.
 if(a.masterId)tribDeath*=1-Math.min(0.08,Math.max(0,(a.masterBond||50))/100*0.08); // 師尊護道分擔天劫（封頂-8%）
 const tribSect=a.sectId?this.sectById(a.sectId):null;
 if(tribSect&&tribSect.evil&&(a.karmaBad||0)>=60)tribDeath*=1.18; // 魔道業火反噬
+tribDeath*=1-Math.max(-1,Math.min(1,(this.daoHeartOf(a)-DAO_HEART_DEFAULT)/45))*DAO_HEART_TRIB_CAP; // 道心圓滿減劫、道心崩壞劫更重（±10%封頂）
+if((a.bottleneck||0)>70)tribDeath*=1.05; // 瓶頸未破強行衝關，天劫反噬略重
 tribDeath=Math.max(0.005,Math.min(0.85,tribDeath));
 const bucket=this.karmaNet(a)<=-60?'Bad':this.karmaNet(a)>=60?'Good':'Neutral';
 this.stats['tribAttempts'+bucket]++;
@@ -660,6 +702,8 @@ this.stats['tribDeaths'+bucket]++;
         }
       }
       a.realm=to;a.peak=Math.max(a.peak,to);
+      this.adjustDaoHeart(a,2); // 破境明心，道心更堅
+      a.bottleneck=Math.max(0,(a.bottleneck||0)*0.25-5); // 瓶頸隨破境大半消散
       this.cumulative[to]++;
       this.merit=Math.min(200,this.merit+to*1.5);
       if(to>=3){
@@ -686,6 +730,8 @@ this.stats['tribDeaths'+bucket]++;
       if(a.sectId){const s=this.sectById(a.sectId);if(s&&a.realm>s.peakRealm)s.peakRealm=a.realm;}
     }else{
       a.progress=0.25;
+      a.bottleneck=Math.min(100,(a.bottleneck||0)+12); // 衝關失敗，瓶頸更堅
+      this.adjustDaoHeart(a,-1.5);
       if(this.chance(0.06))return this.kill(a,`衝擊${REALMS[to].name}失敗，反噬而亡`,a.realm>=4,{cat:'breakthrough'});
       if(a.realm>=5)this.log(`${a.name} 衝擊${REALMS[to].name}失敗，元氣大傷。`,'bad');
     }
@@ -694,6 +740,7 @@ this.stats['tribDeaths'+bucket]++;
   kill(a,cause,notable,opts){
     if(!a.alive)return;
     a.alive=false;this.totalDeaths++;
+    a.seclusionUntil=0;a.seclusionSince=0; // 隕落即出關，閉關狀態不殘留
     this.onMasterDeparture(a,'death',opts||{}); // 師尊隕落：衣缽傳承、弟子 formerMaster 留痕供復仇判定
     this.onLeaderDeparture(a,(opts&&opts.cat==='war')?'戰死':(opts&&(opts.cat==='sitting'||opts.cat==='lifespan'))?'坐化':'隕落');
     this.onFamilyDeath(a,cause,opts||{}); // 道侶殉情/復仇/封心、子女繼承遺產（殉情遞迴已防護）
@@ -1013,6 +1060,7 @@ maxDisciples(master){return!master?0:master.realm>=7?6:master.realm>=5?5:4;} // 
 isParentOf(master,disciple){return!!(disciple&&disciple.parentIds&&master&&disciple.parentIds.includes(master.id));}
 masterCompatible(master,disciple){
 if(!master||!disciple||master.id===disciple.id||!master.alive||!disciple.alive)return false;
+if(this.isSecluded(master)||this.isSecluded(disciple))return false; // 閉關中不收徒/不拜師
 this.ensureMasterFields(master);this.ensureMasterFields(disciple);
 this.ensureFamilyFields(master);this.ensureFamilyFields(disciple);
 if(disciple.realm<1||disciple.masterId)return false;
@@ -1157,6 +1205,7 @@ const sect=a.sectId?this.sectById(a.sectId):null;
 const core=sect?this.coreTechnique(sect):null;
 let techInherited=false;
 for(const d of disciples){
+this.adjustDaoHeart(d,mode==='ascend'?-3:-7); // 師尊隕落/飛升，弟子道心受創
 d.progress=Math.min(1.05,(d.progress||0)+(d===chief?0.22:0.10)+a.realm*0.01); // 遺產/修為指點
 d.luck=Math.min(2.6,(d.luck||1)+0.04);
 if(a.technique&&d.realm>=1&&(!d.technique||d.technique.grade<a.technique.grade)
@@ -1271,6 +1320,7 @@ const p=Math.min(0.55,0.10+(gap<14?0.16:0)+(clash?0.14:0)
 +Math.max(0,50-s.cohesion)*0.004+s.internalTension*0.002);
 if(this.chance(p)){
 disputed=true;
+this.adjustDaoHeart(winner,-4);this.adjustDaoHeart(runner,-4); // 繼承爭議，雙方道心受損
 this.stats.successionDisputes=(this.stats.successionDisputes||0)+1;
 s.internalTension=Math.min(100,s.internalTension+22);
 s.cohesion=Math.max(0,s.cohesion-7);
@@ -1407,8 +1457,10 @@ s.lastSplitYear=this.year;
 this.stats.sectSplits=(this.stats.sectSplits||0)+1;
 if(/叛門|長老/.test(reason||''))this.stats.elderRebellions=(this.stats.elderRebellions||0)+1;
 this.addKarma(rebel,0,26); // 叛門分裂，結惡業
+this.adjustDaoHeart(rebel,-8); // 叛門自立，道心大傷
 this.addGrudge({sectId:s.id},{sectId:sect.id},48,'宗門分裂之恨',false);
 const oldLeader=s.leaderId?byId.get(s.leaderId):null;
+if(oldLeader&&oldLeader.alive)this.adjustDaoHeart(oldLeader,-5);
 if(oldLeader&&oldLeader.alive)this.addGrudge(oldLeader,rebel,45,'叛門分裂，恩斷義絕',false);
 this.updateEldersHeir(sect,factionList);
 const remain=this.agents.filter(a=>a.alive&&a.sectId===s.id);
@@ -1515,6 +1567,7 @@ if(s.internalTension>62&&members.length>=5&&this.chance(0.03)){
 const foe=this.sortByLeaderScore(members.filter(a=>a.id!==s.leaderId),s,null)[0];
 if(foe&&leader&&leader.alive){
 this.stats.internalStrife=(this.stats.internalStrife||0)+1;
+this.adjustDaoHeart(leader,-4);this.adjustDaoHeart(foe,-4); // 宗門內鬥，道心受損
 s.cohesion=Math.max(0,s.cohesion-4);s.internalTension=Math.max(0,s.internalTension-10);
 this.log(`🏯宗門內鬥！掌門 ${leader.name} 與 ${foe.name} 一派刀兵相見，門規蕩然。`,'major');
 this.fight(leader,foe,'宗門內鬥',{revenge:true});
@@ -1533,6 +1586,7 @@ this.stats.discipleBetrayals=(this.stats.discipleBetrayals||0)+1;
 if(sect){sect.cohesion=Math.max(0,(sect.cohesion===undefined?55:sect.cohesion)-6);
 sect.internalTension=Math.min(100,(sect.internalTension||0)+10);}
 this.dissolveMasterDisciple(disciple,'叛師');
+this.adjustDaoHeart(disciple,-10);this.adjustDaoHeart(master,-6); // 叛師：雙方道心大傷
 disciple.betrayedMaster=true;disciple.betrayedYear=this.year;
 this.addKarma(disciple,0,48); // 欺師滅祖，惡業深重
 this.addGrudge(master,disciple,68,'弟子叛師，欺師滅祖',true);
@@ -1588,6 +1642,8 @@ if(this.chance(0.012+bond/100*0.008)){
 this.stats.masterTransmissions=(this.stats.masterTransmissions||0)+1;
 disciple.progress=Math.min(1.05,(disciple.progress||0)
 +(0.03+this.rng()*0.05)/(1+disciple.realm*0.35)); // 傳功指點（境界越高相對增益越小）
+disciple.bottleneck=Math.max(0,(disciple.bottleneck||0)-3); // 師尊指點關竅，瓶頸鬆動
+this.adjustDaoHeart(disciple,0.3);this.adjustDaoHeart(master,0.2); // 傳道授業，道心漸明
 disciple.masterBond=Math.min(100,bond+1.5);
 if(this.chance(0.15)){if(sect&&sect.evil)this.addKarma(master,0,1);
 else this.addKarma(master,this.ri(1,2),0);} // 傳道授業，善業漸積
@@ -1629,6 +1685,7 @@ if(this.isParentOf(master,disciple))pBetray*=0.35; // 叛親師更罕見
 pBetray=Math.min(0.002,pBetray);
 if(pBetray>0&&this.chance(pBetray)){this.betrayMaster(master,disciple,sect);continue;}
 if(bond<25&&this.chance(0.008)){
+this.adjustDaoHeart(master,-6);this.adjustDaoHeart(disciple,-6); // 師徒反目，道心大傷
 this.stats.masterFeuds=(this.stats.masterFeuds||0)+1;
 this.dissolveMasterDisciple(disciple,'師徒反目');
 this.addGrudge(master,disciple,42,'師徒反目，恩斷義絕',false);
@@ -1701,6 +1758,176 @@ avgDiscipline:avg('discipline'),avgTension:avg('internalTension'),
 totalElders:leaders.reduce((n,x)=>n+x.elders.length,0)};
 }
 
+
+/* ============ 閉關悟道・道心心魔・瓶頸突破 ============ */
+/* 不變量：道心/瓶頸恆在 0..100；閉關僅限在世築基以上，
+   seclusionUntil 恆在 (year, year+30] 或為 0（未閉關），到期/死亡/飛升必清除，
+   無人能永久閉關。舊存檔缺欄位時道心依業力/封心推導、瓶頸依修為進度推導；
+   異常/字串/超界值於載入、年末與存檔前正規化（normalizeDaoState）。 */
+daoNum(v){ // 舊存檔容錯：數字字串亦可讀，其餘視為缺值
+if(typeof v==='number'&&Number.isFinite(v))return v;
+if(typeof v==='string'&&v.trim()!==''&&Number.isFinite(Number(v)))return Number(v);
+return NaN;}
+derivedDaoHeart(a){ // 缺值推導：善業護持道心、惡業/封心傷道心
+return Math.max(5,Math.min(95,DAO_HEART_DEFAULT+18*this.karmaFactor(a)-(a.heartSealed?8:0)));}
+daoHeartOf(a){const v=a?this.daoNum(a.daoHeart):NaN;
+return Number.isFinite(v)?Math.max(0,Math.min(100,v)):this.derivedDaoHeart(a||{});}
+adjustDaoHeart(a,delta){if(!a||!Number.isFinite(delta))return;
+a.daoHeart=Math.max(0,Math.min(100,this.daoHeartOf(a)+delta));}
+isSecluded(a){return !!(a&&a.alive&&a.realm>=2&&Number.isFinite(a.seclusionUntil)
+&&a.seclusionUntil>this.year);}
+ensureDaoFields(a){
+if(!a)return a;
+const dh=this.daoNum(a.daoHeart);
+a.daoHeart=Number.isFinite(dh)?Math.max(0,Math.min(100,Math.round(dh*10)/10))
+:Math.round(this.derivedDaoHeart(a)*10)/10;
+const bn=this.daoNum(a.bottleneck);
+a.bottleneck=Number.isFinite(bn)?Math.max(0,Math.min(100,Math.round(bn*10)/10))
+:Math.max(0,Math.min(30,((a.progress||0)-0.7)*60)); // 舊存檔：修為近衝關者瓶頸略高
+let until=this.daoNum(a.seclusionUntil);
+if(a.alive&&a.realm>=2&&Number.isFinite(until)&&until>0&&until<=this.year){
+// 到期出關（確定性、不擲骰：載入/年末/存檔前正規化皆可安全執行）
+a.seclusionUntil=0;a.seclusionSince=0;
+if(until>=this.year-1){ // 剛到期者功行圓滿；久遠殘留僅清除
+a.daoHeart=Math.max(0,Math.min(100,a.daoHeart+1.5));
+a.bottleneck=Math.max(0,a.bottleneck-8);
+const cd0=this.daoNum(a.seclusionCooldownUntil);
+a.seclusionCooldownUntil=Math.max(Number.isFinite(cd0)?cd0:0,this.year+6+Math.min(10,a.realm));}
+}else if(!a.alive||a.realm<2||!Number.isFinite(until)||until<=this.year){
+a.seclusionUntil=0;a.seclusionSince=0;
+}else{
+until=Math.min(Math.floor(until),this.year+SECLUSION_MAX_YEARS); // 硬上限：最長再閉 30 年
+let since=this.daoNum(a.seclusionSince);
+if(!Number.isFinite(since)||since>this.year||since>=until)since=this.year;
+if(until-since>SECLUSION_MAX_YEARS)since=until-SECLUSION_MAX_YEARS;
+a.seclusionUntil=until;a.seclusionSince=Math.floor(since);
+}
+const cd=this.daoNum(a.seclusionCooldownUntil);
+a.seclusionCooldownUntil=Number.isFinite(cd)
+?Math.max(0,Math.min(Math.floor(cd),this.year+60)):0;
+const en=this.daoNum(a.enlightenments);
+a.enlightenments=Number.isFinite(en)?Math.max(0,Math.floor(en)):0;
+return a;}
+normalizeDaoState(){ // 載入/年末/存檔前裁決（確定性，不擲骰）
+for(const a of this.agents)this.ensureDaoFields(a);
+for(const k of ['seclusions','seclusionYears','enlightenments',
+'heartDemonEvents','deviationDeaths']){
+const v=this.daoNum(this.stats[k]);
+this.stats[k]=Number.isFinite(v)?Math.max(0,Math.floor(v)):0;}
+}
+breakthroughDaoFactor(a){ // 瓶頸＋道心對衝關率的淨倍率（有界約 0.83..1.09）
+const bn=Math.max(0,Math.min(100,a.bottleneck||0));
+let f=1-Math.min(BOTTLENECK_PENALTY_CAP,bn/100*BOTTLENECK_PENALTY_CAP);
+if(bn<15)f+=BOTTLENECK_BONUS_CAP*(1-bn/15); // 瓶頸全消，心無掛礙
+f*=1+Math.max(-1,Math.min(1,(this.daoHeartOf(a)-DAO_HEART_DEFAULT)/45))*DAO_HEART_BREAK_CAP;
+return f;}
+heartDemonBreakP(a){ // 衝關心魔劫機率（封頂；道侶/師尊護法鎮心魔）
+const dh=this.daoHeartOf(a),bn=Math.max(0,Math.min(100,a.bottleneck||0));
+let p=0;
+if(dh<40)p+=(40-dh)/40*0.10;
+if(bn>70)p+=(bn-70)/30*0.05;
+if((a.karmaBad||0)>=90)p+=0.03;
+if(a.heartSealed)p+=0.03;
+if(a.partnerId)p*=1-Math.min(0.35,Math.max(0,(a.partnerBond||50))/100*0.35);
+if(a.masterId)p*=1-Math.min(0.25,Math.max(0,(a.masterBond||50))/100*0.25);
+return Math.min(HEART_DEMON_P_CAP,Math.max(0,p));}
+seclusionDuration(realm){ // 境界越高閉關越久，恆在 3..30 年
+const lo=Math.min(12,2+realm),hi=Math.min(SECLUSION_MAX_YEARS,Math.round(4+realm*2.6));
+return this.ri(Math.max(3,lo),Math.max(3,hi));}
+startSeclusion(a,reason){
+if(!a||!a.alive||a.realm<2||this.isSecluded(a))return false;
+this.ensureDaoFields(a);
+const dur=this.seclusionDuration(a.realm);
+a.seclusionSince=this.year;a.seclusionUntil=this.year+dur;
+this.stats.seclusions=(this.stats.seclusions||0)+1;
+if(a.realm>=6||a.chosen||this.chance(0.03))
+this.log(`🧘 ${this.agentLabel(a)}${reason?'因'+reason+'，':''}封閉洞府，閉關悟道（預計 ${dur} 年），${(a.bottleneck||0)>=50?'欲破瓶頸（瓶頸'+Math.round(a.bottleneck)+'）':'靜參大道'}，不問世事。`,'good');
+return true;}
+endSeclusion(a,reason){
+if(!a||!(a.seclusionUntil>0))return false;
+const years=Math.max(0,this.year-(a.seclusionSince||this.year));
+a.seclusionUntil=0;a.seclusionSince=0;
+a.seclusionCooldownUntil=this.year+this.ri(4,14)+Math.min(10,a.realm);
+this.adjustDaoHeart(a,1.5); // 出關明心
+a.bottleneck=Math.max(0,(a.bottleneck||0)-8);
+if(a.realm>=6||a.chosen||years>=15)
+this.log(`🧘 ${this.agentLabel(a)}閉關 ${years} 年後${reason||'功行圓滿'}出關，道心${Math.round(this.daoHeartOf(a))}、瓶頸${Math.round(a.bottleneck||0)}，氣息愈發深沉。`,'good');
+return true;}
+tryEnlightenment(a){ // 悟道頓悟：閉關中稀有觸發，境界越高越罕（氣運/體質/功法/道心助之）
+if(!this.isSecluded(a))return false;
+let p=0.0015*Math.pow(0.65,Math.max(0,a.realm-3));
+p*=(0.6+0.4*Math.min(2.4,a.luck||1))*(a.body?1.5:1)
+*(a.technique?1+a.technique.grade*0.12:1)*(a.chosen?2:1)
+*(0.7+this.daoHeartOf(a)/100*0.6)*(1-Math.min(100,a.bottleneck||0)/250);
+if(!this.chance(Math.min(0.006,p)))return false;
+this.stats.enlightenments=(this.stats.enlightenments||0)+1;
+a.enlightenments=(a.enlightenments||0)+1;
+a.progress=Math.min(1.05,(a.progress||0)+(0.45+this.rng()*0.55)/(1+a.realm*0.12));
+if(a.progress>=1&&this.chance(0.5))a.progress=1.01; // 頓悟衝關，一鼓作氣
+a.bottleneck=Math.max(0,(a.bottleneck||0)-45);
+this.adjustDaoHeart(a,this.ri(6,10));
+a.luck=Math.min(2.8,(a.luck||1)+0.03);
+this.log(`✨🧘 悟道頓悟！${this.agentLabel(a)}閉關之中忽有所悟，天地異象，靈氣成漩，瓶頸頓消、道心大進（道心${Math.round(this.daoHeartOf(a))}），修為躍升！`,'major');
+return true;}
+daoYear(){
+this.normalizeDaoState();
+const leaderIds=new Set(this.sects.map(x=>x.leaderId).filter(Boolean));
+for(const a of [...this.agents]){
+if(!a.alive||a.realm<1)continue;
+const secluded=this.isSecluded(a);
+// 道心演化：趨向業力/感情決定的常態，緩變有界
+const sect=a.sectId?this.sectById(a.sectId):null;
+let target=DAO_HEART_DEFAULT+20*this.karmaFactor(a);
+if((a.karmaBad||0)>=90)target-=10; // 惡業深重，道心蒙塵
+if(a.partnerId&&(a.partnerBond||0)>=70)target+=4; // 道侶感情深厚，道心安定
+if(a.masterId&&(a.masterBond||0)>=70)target+=3; // 師徒情深
+if(a.heartSealed)target-=10;
+if(sect&&sect.evil)target-=4;
+target=Math.max(8,Math.min(94,target));
+const dh=this.daoHeartOf(a);
+a.daoHeart=Math.max(0,Math.min(100,dh+Math.max(-0.35,Math.min(0.35,target-dh))
++(this.rng()-0.5)*0.12+(secluded?0.22:0))); // 閉關靜修養道心
+if(a.realm>=2&&this.karmaNet(a)>60&&this.chance(0.02))this.adjustDaoHeart(a,1.5); // 傳道行善
+if((a.karmaBad||0)>=90&&this.chance(0.05))this.adjustDaoHeart(a,-2);
+// 瓶頸演化：修為近衝關而未破則鬱結；丹藥/師尊/道侶/閉關可疏解
+let bn=a.bottleneck||0;
+if((a.progress||0)>=0.6)bn+=(a.progress-0.55)*8*(1+a.realm*0.08);
+else if((a.progress||0)<0.45)bn-=0.8;
+if(secluded)bn-=4+a.realm*0.4; // 閉關悟道疏解瓶頸
+if(sect&&(sect.pillBonus||0)>0&&(a.progress||0)>=0.7&&this.chance(0.10))bn-=4; // 丹藥沖關
+if(a.partnerId&&(a.partnerBond||0)>=70&&this.chance(0.06)){bn-=3;this.adjustDaoHeart(a,0.4);} // 道侶護法
+a.bottleneck=Math.max(0,Math.min(100,bn));
+// 閉關生命週期：計年、頓悟、到期必出關
+if(secluded){
+this.stats.seclusionYears=(this.stats.seclusionYears||0)+1;
+if((a.injuredUntil||0)>this.year&&this.chance(0.3))
+a.injuredUntil=Math.max(this.year,a.injuredUntil-1); // 閉關療傷
+this.tryEnlightenment(a);
+if(a.alive&&this.year>=a.seclusionUntil)this.endSeclusion(a);
+continue;
+}
+if(a.realm<2||this.year<(a.seclusionCooldownUntil||0))continue;
+let p=0.007+bn/100*0.028+((a.progress||0)>0.8?0.018:0)
++(this.daoHeartOf(a)<35?0.012:0)+(a.realm>=7?0.008:0);
+if(leaderIds.has(a.id))p*=0.45; // 掌門俗務纏身，較少長閉關
+if(a.chosen)p*=0.8;
+if(this.chance(Math.min(0.07,p)))
+this.startSeclusion(a,bn>=55?'瓶頸難破':this.daoHeartOf(a)<35?'道心動搖':null);
+}
+}
+daoStats(){
+this.normalizeDaoState();
+const cult=this.livingCultivators().filter(a=>a.realm>=2);
+const secluded=cult.filter(a=>this.isSecluded(a))
+.sort((x,y)=>y.realm-x.realm||x.seclusionUntil-y.seclusionUntil);
+const avg=cult.length?cult.reduce((n,a)=>n+this.daoHeartOf(a),0)/cult.length:0;
+const avgBn=cult.length?cult.reduce((n,a)=>n+(a.bottleneck||0),0)/cult.length:0;
+return {secluded,secludedCount:secluded.length,avgDaoHeart:avg,avgBottleneck:avgBn,
+daoBoard:[...cult].sort((x,y)=>this.daoHeartOf(y)-this.daoHeartOf(x)||y.realm-x.realm).slice(0,6),
+enlightenmentBoard:[...cult].filter(a=>(a.enlightenments||0)>0)
+.sort((x,y)=>(y.enlightenments-x.enlightenments)||y.realm-x.realm).slice(0,6)};
+}
+
   /* ============ 隕落榜 / 結仇 / 同盟 / 戰鬥 ============ */
    /* ============ 業力因果 ============ */
 ensureKarma(o){if(o){o.karmaGood=Math.max(0,Math.min(KARMA_CAP,o.karmaGood||0));
@@ -1731,6 +1958,7 @@ const victimEvil=(vSect&&vSect.evil)||(victim.karmaBad||0)>=90
 ||this.bounties.some(b=>b.targetId===victim.id);
 if(victimEvil&&!(kSect&&kSect.evil)){
 this.addKarma(killer,20+victim.realm*7,opts.assassination?10:0); // 斬妖除魔積善業
+this.adjustDaoHeart(killer,2); // 斬妖除魔，道心清明
 return;
 }
 let bad=opts.assassination?48:opts.revenge?12:reason==='殺人奪寶'?42:26;
@@ -1738,6 +1966,7 @@ bad+=victim.realm*8;
 if(victim.chosen)bad+=70; // 殺氣運之子，天怒人怨
 if(victim.realm<=1)bad+=18; // 欺凌弱小
 this.addKarma(killer,0,bad);
+this.adjustDaoHeart(killer,-Math.min(8,bad/12)); // 殺戮結惡業，道心蒙塵
 if((killer.karmaBad||0)>=160&&this.chance(0.5))
 this.log(`${killer.name} 惡業滔天（惡業${Math.round(killer.karmaBad)}），黑氣纏身，正道修士人人得而誅之！`,'major');
 }
@@ -1779,7 +2008,7 @@ const righteous=cult.filter(a=>{const s=a.sectId?this.sectById(a.sectId):null;re
 if(righteous.length){
 const a=this.pick(righteous),v=this.pick(this.villages);
 const deed=this.pick(['護佑','斬妖除魔於','傳道授業於','施藥救人於']);
-this.addKarma(a,this.ri(8,20),0);
+this.addKarma(a,this.ri(8,20),0);this.adjustDaoHeart(a,2); // 傳道行善，道心漸明
 if(a.realm>=4)this.log(`${a.name} ${deed}${v.name}，百姓焚香禮拜，善業漸積（善業${Math.round(a.karmaGood)}）。`,'good');
 }
 }
@@ -1790,7 +2019,7 @@ if(evils.length){
 const a=this.pick(evils),v=this.pick(this.villages);
 const loss=Math.round(v.pop*0.02);
 v.pop=Math.max(80,v.pop-loss);
-this.addKarma(a,0,110);
+this.addKarma(a,0,110);this.adjustDaoHeart(a,-12); // 屠村惡業，道心崩壞
 this.stats.karmaRetributions++;
 this.log(`魔道屠村！${this.agentLabel(a)}血洗${v.name}，凡人死傷 ${loss.toLocaleString()} 人，惡業滔天，天怒人怨！`,'major');
 this.issueBounty(a,{name:v.name+'百姓',sectId:null,realm:0});
@@ -1855,6 +2084,8 @@ sectName(id){const s=id?this.sectById(id):null;return s?s.name:'散修'}
    karmaGood:Math.round(a.karmaGood||0),karmaBad:Math.round(a.karmaBad||0),
 karmaNet:Math.round(this.karmaNet(a)),
 karmaNote:this.karmaNet(a)<=-90?'業障纏身而亡':this.karmaNet(a)>=110?'功德圓滿':null,
+  daoHeart:Math.round(this.daoHeartOf(a)),
+  daoNote:cat==='deviation'?'心魔噬體，道心崩潰':this.daoHeartOf(a)<25?'道心崩潰，心魔纏身':this.daoHeartOf(a)>=85?'道心圓滿':null,
   partnerName:a.partnerName||a.formerPartnerName||null,
   masterName:a.masterName||a.formerMasterName||null,
   discipleCount:a._discipleCountAtDeath||0,wasLeader:!!a._wasLeader,
@@ -2090,6 +2321,11 @@ else if((killer.karmaBad||0)>=90)this.issueBounty(killer,victim); // 惡業滔�
   if(!attacker||!defender||!attacker.alive||!defender.alive||attacker.id===defender.id)return null;
   if(attacker.sectId&&defender.sectId&&attacker.sectId!==defender.sectId
   &&this.allianceBetween(attacker.sectId,defender.sectId)&&!opts.betrayal)return 'allied'; // 盟友不可相殘（背盟為顯式事件）
+  if(this.isSecluded(attacker))return 'secluded'; // 閉關中不主動出手
+  if(this.isSecluded(defender)){
+    if(this.chance(0.7))return 'secluded'; // 洞府禁制護持，避戰不出
+    this.endSeclusion(defender,'被強敵驚擾');this.adjustDaoHeart(defender,-3); // 被迫出關，道心受擾
+  }
   this.stats.battles++;
   const ap=this.combatPower(attacker),dp=this.combatPower(defender);
   const diff=ap-dp;
@@ -2288,7 +2524,7 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
   }
   }
   // 日常衝突：爭奪資源/天材地寶/殺人奪寶/護道
-  const fighters=this.agents.filter(a=>a.alive&&a.realm>=2);
+  const fighters=this.agents.filter(a=>a.alive&&a.realm>=2&&!this.isSecluded(a)); // 閉關者不捲入日常衝突
   const attempts=1;
   for(let i=0;i<attempts;i++){
   if(fighters.length<2||!this.chance(Math.min(0.72,0.38*this.calamityMult('fight'))))continue;
@@ -2357,6 +2593,7 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
   }
   partnerCompatible(a,b){
     if(!a||!b||a.id===b.id||!a.alive||!b.alive)return false;
+    if(this.isSecluded(a)||this.isSecluded(b))return false; // 閉關中不結新緣
     if(a.partnerId||b.partnerId||a.heartSealed||b.heartSealed)return false;
     if(this.year<(a.mourningUntil||0)||this.year<(b.mourningUntil||0))return false;
     if(Math.abs(a.realm-b.realm)>2)return false;
@@ -2381,6 +2618,7 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
     a.partnerId=b.id;a.partnerName=b.name;a.partnerSince=this.year;a.partnerBond=bond;a.partnerOrigin=origin;
     b.partnerId=a.id;b.partnerName=a.name;b.partnerSince=this.year;b.partnerBond=bond;b.partnerOrigin=origin;
     a.heartSealed=false;b.heartSealed=false;
+    this.adjustDaoHeart(a,2);this.adjustDaoHeart(b,2); // 結緣共修，道心安定
     this.stats.partnerFormed=(this.stats.partnerFormed||0)+1;
     if(remarried)this.stats.partnerRemarried=(this.stats.partnerRemarried||0)+1;
     // 師門聯姻連動宗門關係：同盟加固、宿怨未深者藉聯姻結盟
@@ -2402,17 +2640,20 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
     b.partnerId=null;b.partnerName=null;b.partnerBond=0;
     a.mourningUntil=this.year+this.ri(2,8);b.mourningUntil=this.year+this.ri(2,8);
     if(mode==='feud'){
+      this.adjustDaoHeart(a,-7);this.adjustDaoHeart(b,-7); // 道侶反目，道心大傷
       this.stats.partnerFeuds=(this.stats.partnerFeuds||0)+1;
       this.addGrudge(a,b,42,'道侶反目，恩斷義絕',false);
       this.addGrudge(b,a,36,'道侶反目，恩斷義絕',false);
       if(Math.max(a.realm,b.realm)>=4||this.chance(0.25))this.log(`💔 ${a.name} 與 ${b.name} 感情破裂、反目成仇，昔日道侶今日仇敵，江湖唏噓。`,'major');
     }else{
+      this.adjustDaoHeart(a,-2);this.adjustDaoHeart(b,-2);
       this.stats.partnerDivorces=(this.stats.partnerDivorces||0)+1;
       this.addKarma(a,4,0);this.addKarma(b,4,0);
       if(Math.max(a.realm,b.realm)>=4||this.chance(0.20))this.log(`💔 ${a.name} 與 ${b.name} 感情漸淡，和離分手，各自修行，江湖再見亦是故人。`,'bad');
     }
   }
   fertilityP(a,b){
+    if(this.isSecluded(a)||this.isSecluded(b))return 0; // 閉關中不育子嗣
     const maxRealm=Math.max(a.realm,b.realm);
     if(maxRealm<2)return 0;
     let p=FERTILITY_BY_REALM[Math.min(16,maxRealm)]||0.001;
@@ -2499,13 +2740,15 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
     const children=this.agents.filter(p=>p.alive&&p.parentIds&&p.parentIds.includes(a.id));
     if(children.length){
       let techInherited=false;
-      for(const child of children)if(this.inheritFromParent(child,a,cause))techInherited=true;
+      for(const child of children){this.adjustDaoHeart(child,-4); // 父母隕落，道心受創
+        if(this.inheritFromParent(child,a,cause))techInherited=true;}
       if(a.realm>=3||techInherited)this.stats.inheritanceEvents=(this.stats.inheritanceEvents||0)+1;
       if(a.realm>=4)this.log(`${a.name} 隕落，子女${children.map(c=>c.name).join('、')}繼承其遺產${techInherited?'與功法傳承':''}${killer?'，立誓為父/母報仇雪恨':''}。`,'major');
     }
     const partner=a.partnerId?this.agents.find(p=>p.alive&&p.id===a.partnerId):null;
     if(!partner)return;
     const bond=a.partnerBond||partner.partnerBond||50;
+    this.adjustDaoHeart(partner,-Math.min(18,8+bond/10)); // 道侶隕落，道心大傷、心魔易生
     // 先解除倖存者道侶關係（死者保留 partnerId 供隕落榜/親屬結仇判定）
     partner.formerPartnerName=a.name;partner.widowedYear=this.year;
     partner.partnerId=null;partner.partnerName=null;partner.partnerBond=0;
@@ -2533,7 +2776,7 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
       if(partner.realm>=4||bond>=72)this.log(`🗡 ${partner.name} 抱著道侶 ${a.name} 的遺物立下血誓：不殺${killer.name}，誓不為人！`,'major');
     }
     if(bond>=70&&this.chance(0.11)){
-      partner.heartSealed=true;
+      partner.heartSealed=true;this.adjustDaoHeart(partner,-6);
       this.stats.heartSealed=(this.stats.heartSealed||0)+1;
       this.log(`${partner.name} 道侶隕落後封心絕情，斷情絕愛專心大道，修煉雖速，心魔亦盛。`,'major');
     }else if(bond>=55&&a.realm>=4){
@@ -2554,6 +2797,7 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
       partner.formerPartnerName=a.name;partner.widowedYear=this.year;
       partner.partnerId=null;partner.partnerName=null;partner.partnerBond=0;
       partner.mourningUntil=this.year+Math.round(10+bond/4);
+      this.adjustDaoHeart(partner,-4); // 道侶飛升，思念傷道心（亦為追隨之念）
       if(bond>=65&&this.chance(0.45)){
         partner.heartSealed=true;this.stats.heartSealed=(this.stats.heartSealed||0)+1;
         this.log(`${partner.name} 目送道侶 ${a.name} 飛升，封心絕情，誓要追隨其腳步登臨上界。`,'major');
@@ -3455,7 +3699,7 @@ this.gainTechnique(this.pick(this.sects),this.rollTechniqueGrade('ruin'),'古修
   }
   /* 秘境探索：修士入內，有人隕落、有人得機緣/法寶/丹藥，影響人數與宗門庫存 */
   exploreSecretRealm(n){
-    const pool=this.livingCultivators();
+    const pool=this.livingCultivators().filter(a=>!this.isSecluded(a)); // 閉關者不入秘境
     if(!pool.length)return;
     this.stats.secretRuns++;this.lastSecretYear=this.year;
     const entrants=[];
@@ -3611,6 +3855,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       if(!this.chance(p))continue;
        if(this.chance(Math.max(0.03,0.15-0.09*this.karmaFactor(a)))){ // 飛升劫失敗（善業減劫）：天門復閉，重傷閉關
         a.progress=Math.max(0,a.progress-0.5);
+        a.bottleneck=Math.min(100,(a.bottleneck||0)+15);this.adjustDaoHeart(a,-3);
         a.luck=Math.max(0.4,a.luck-0.1);
         this.log(`${a.name}（${REALMS[a.realm].name}）引動飛升天劫，卻功虧一簣，天門復閉，重傷閉關。`,'major');
         continue;
@@ -3648,7 +3893,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.onMasterDeparture(a,'ascend',{}); // 師尊飛升：衣缽傳承、弟子繼承
     this.onLeaderDeparture(a,'飛升'); // 掌門飛升：繼承爭議/嫡傳繼位由內政裁決
     this.onFamilyAscension(a); // 道侶守候/封心、子女繼承
-    a.alive=false;a.ascended=true;
+    a.alive=false;a.ascended=true;a.seclusionUntil=0;a.seclusionSince=0; // 飛升即出關
     const idx=this.agents.indexOf(a);
     if(idx>=0)this.agents.splice(idx,1); // 離開下界，不再佔具名名額（飛升榜留名）
     this.bounties=this.bounties.filter(b=>b.targetId!==a.id);
@@ -3788,6 +4033,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
      ascended、calamity、events（截斷最近 300 筆控大小）、merit、year 等。
      函數與暫存參照（sect.strongest、_sectMap、_land）不存，還原時重建。 */
   serialize(){
+    this.normalizeDaoState(); // 存檔前道心/瓶頸夾值、閉關裁決，異常狀態不寫回存檔
     this.cleanupRelations(); // 存檔前裁決，衝突狀態不寫回存檔
     this.normalizeMasterRelations(); // 存檔前師徒對稱/上限/禁忌裁決
     this.governanceYear(false); // 存檔前掌門/長老/嫡傳修復（確定性，不擲骰）
@@ -3830,6 +4076,12 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
           if(!o[k])delete o[k];
         if(Array.isArray(o.discipleIds)&&!o.discipleIds.length)delete o.discipleIds;
         if(!o.heartSealed)delete o.heartSealed;
+        // 閉關悟道欄位：預設值省略（道心凡人省略、瓶頸近零省略、未閉關省略）
+        if(o.realm<1||o.daoHeart===null||o.daoHeart===undefined)delete o.daoHeart;
+        if(!(o.bottleneck>=2))delete o.bottleneck;
+        if(!o.seclusionUntil){delete o.seclusionUntil;delete o.seclusionSince;}
+        if(!(o.seclusionCooldownUntil>this.year))delete o.seclusionCooldownUntil;
+        if(!o.enlightenments)delete o.enlightenments;
         if(!o.rebelled)delete o.rebelled;
         if(!o.betrayedMaster)delete o.betrayedMaster;
         delete o.masterRealmCache;delete o._discipleCountAtDeath;delete o._wasLeader;
@@ -3912,7 +4164,9 @@ dualCultivationYears:0,partnerHeals:0,partnerRescues:0,
 masterFormed:0,masterTransmissions:0,masterRescues:0,masterInheritances:0,
 discipleBetrayals:0,masterFeuds:0,masterPurges:0,
 leaderSuccessions:0,leaderRetirements:0,successionDisputes:0,
-sectSplits:0,elderRebellions:0,internalStrife:0},w.stats);
+sectSplits:0,elderRebellions:0,internalStrife:0,
+seclusions:0,seclusionYears:0,enlightenments:0,
+heartDemonEvents:0,deviationDeaths:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -3991,6 +4245,10 @@ sectSplits:0,elderRebellions:0,internalStrife:0},w.stats);
       w.normalizeMasterRelations();
       for(const s of w.sects)w.ensureGovernanceFields(s);
       w.governanceYear(false); // 掌門必為在世宗門成員；無掌門欄位舊存檔依德高/境界推選
+      w.normalizeDaoState(); // 舊存檔無道心/瓶頸/閉關欄位：依業力推導、異常值夾值、閉關硬上限裁決
+      for(const f of w.fallen){const dh=w.daoNum(f.daoHeart);
+        f.daoHeart=Number.isFinite(dh)?Math.max(0,Math.min(100,Math.round(dh))):null;
+        if(f.daoNote!==null&&typeof f.daoNote!=='string')f.daoNote=null;}
       w.cleanupRelations(); // 舊存檔可能含同盟+仇恨衝突/已滅宗門殘留，載入即裁決
       return w;
     }catch(e){return null;}
@@ -4014,7 +4272,7 @@ sectSplits:0,elderRebellions:0,internalStrife:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -4206,6 +4464,17 @@ ctx.fillText('妖',x,y+0.5);
       ctx.shadowColor='#ffd60a';ctx.shadowBlur=3;
       ctx.fillText('掌',x,y);ctx.shadowBlur=0;marks++;
     }}
+    // 閉關標記（青色「閉」字，上限防渲染負擔）
+    {let marks=0;
+    for(const a of world.agents){
+      if(marks>=60)break;
+      if(!world.isSecluded(a))continue;
+      const x=a.x*TILE+4,y=a.y*TILE-1;
+      ctx.fillStyle='#3ec6a7';ctx.font='bold 7px serif';
+      ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.shadowColor='#3ec6a7';ctx.shadowBlur=3;
+      ctx.fillText('閉',x,y);ctx.shadowBlur=0;marks++;
+    }}
   }
 
   function fmt(n){return n.toLocaleString('zh-TW')}
@@ -4249,8 +4518,8 @@ btn.disabled=world.merit<c;});
       const title=leaderIds.has(a.id)?' 👑掌門':elderIds.has(a.id)?' 🏯長老':'';
       const masterInfo=a.masterName?' · 🎓師從'+a.masterName
         :((a.discipleIds||[]).length?' · 🎓弟子'+a.discipleIds.length+'人':'');
-      return `<li>${a.chosen?'⭐':''}<b>${a.name}</b>${title}${world.karmaIcon(a)?' '+world.karmaIcon(a):''} <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
-        <span class="meta">${a.age}歲 · 善業${Math.round(a.karmaGood||0)}/惡業${Math.round(a.karmaBad||0)} · ${a.root?a.root.label:''}${a.body?' · '+a.body.name:''}${sect?' · '+sect.name:' · 散修'}${masterInfo}${a.partnerName?' · 💞道侶'+a.partnerName+'（感情'+Math.round(a.partnerBond||0)+'）':a.heartSealed?' · ❄封心絕情':''}${a.childrenCount?' · 子女'+a.childrenCount+'人':''}${a.clanName?' · '+a.clanName:''}</span></li>`;
+      return `<li>${a.chosen?'⭐':''}<b>${a.name}</b>${title}${world.isSecluded(a)?' 🧘閉關中':''}${world.karmaIcon(a)?' '+world.karmaIcon(a):''} <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+        <span class="meta">${a.age}歲 · 道心${Math.round(world.daoHeartOf(a))}${(a.bottleneck||0)>=60?' · ⚠瓶頸'+Math.round(a.bottleneck):''}${world.isSecluded(a)?' · 閉關至第'+a.seclusionUntil+'年':''} · 善業${Math.round(a.karmaGood||0)}/惡業${Math.round(a.karmaBad||0)} · ${a.root?a.root.label:''}${a.body?' · '+a.body.name:''}${sect?' · '+sect.name:' · 散修'}${masterInfo}${a.partnerName?' · 💞道侶'+a.partnerName+'（感情'+Math.round(a.partnerBond||0)+'）':a.heartSealed?' · ❄封心絕情':''}${a.childrenCount?' · 子女'+a.childrenCount+'人':''}${a.clanName?' · '+a.clanName:''}</span></li>`;
     }).join(''):'<li class="meta">尚無修士，等待靈根覺醒…</li>';
 
     const sects=[...world.sects].sort((a,b)=>b.prestige-a.prestige).slice(0,12);
@@ -4314,7 +4583,7 @@ const fallenEl=$('fallen-list');
       fallenEl.innerHTML=world.fallen.length?world.fallen.slice(0,15).map(f=>
         `<li>${f.chosen?'⭐':''}<b>${f.name}</b> <span class="realm-tag" style="background:${REALMS[f.realm].color}">${REALMS[f.realm].name}</span>
          <span class="meta">第${f.year}年 · 享年${f.age}歲 · ${f.sect}</span>
-         <div class="fallen-cause">${DEATH_CAUSES[f.cat]?DEATH_CAUSES[f.cat].icon:''} ${f.cause}${f.karmaNote?' · '+f.karmaNote+'（善業'+(f.karmaGood||0)+'/惡業'+(f.karmaBad||0)+'）':''}${f.familyNote?' · 💞'+f.familyNote:''}${f.masterNote?' · 🎓'+f.masterNote:''}${f.familyName?' · '+f.familyName:''}</div></li>`
+         <div class="fallen-cause">${DEATH_CAUSES[f.cat]?DEATH_CAUSES[f.cat].icon:''} ${f.cause}${f.karmaNote?' · '+f.karmaNote+'（善業'+(f.karmaGood||0)+'/惡業'+(f.karmaBad||0)+'）':''}${f.daoNote?' · ☯'+f.daoNote+'（道心'+f.daoHeart+'）':''}${f.familyNote?' · 💞'+f.familyNote:''}${f.masterNote?' · 🎓'+f.masterNote:''}${f.familyName?' · '+f.familyName:''}</div></li>`
       ).join(''):'<li class="meta">尚無金丹以上強者隕落。</li>';
     }
     const grudgeEl=$('grudge-list');
@@ -4454,6 +4723,32 @@ const govEl=$('governance-stats');
           +(m.masterName?' · 師從'+m.masterName:'')+'</span></li>';
       }).join(''):'<li class="meta">尚無名師收徒，師徒傳承未興。</li>';
     }
+const daoEl=$('dao-stats');
+    if(daoEl){
+      const ds=world.daoStats();
+      daoEl.textContent='閉關中 '+ds.secludedCount+' 人 · 平均道心（築基以上）'+Math.round(ds.avgDaoHeart)
+        +' · 平均瓶頸 '+Math.round(ds.avgBottleneck)
+        +' ｜ 歷代閉關 '+fmt(st.seclusions||0)+' 次（'+fmt(st.seclusionYears||0)+' 人年）'
+        +' · 悟道頓悟 '+(st.enlightenments||0)+' 次 · 心魔事件 '+fmt(st.heartDemonEvents||0)
+        +' 次 · 走火入魔隕落 '+(st.deviationDeaths||0)+' 人';
+      const secEl=$('seclusion-list');
+      if(secEl)secEl.innerHTML=ds.secluded.length?ds.secluded.slice(0,6).map(a=>
+        '<li>🧘<b>'+a.name+'</b> <span class="realm-tag" style="background:'+REALMS[a.realm].color+'">'+REALMS[a.realm].name+'</span>'
+        +' <span class="meta">'+(a.sectId?world.sectName(a.sectId):'散修')
+        +' · 閉關至第'+a.seclusionUntil+'年（已閉'+Math.max(0,world.year-(a.seclusionSince||world.year))+'年）'
+        +' · 道心'+Math.round(world.daoHeartOf(a))+' · 瓶頸'+Math.round(a.bottleneck||0)
+        +((a.enlightenments||0)?' · 頓悟'+a.enlightenments+'次':'')+'</span></li>').join('')
+        :'<li class="meta">當世無人閉關，修士皆在紅塵打滾。</li>';
+      const daoListEl=$('dao-list');
+      if(daoListEl)daoListEl.innerHTML=ds.daoBoard.length?ds.daoBoard.map(a=>
+        '<li>☯<b>'+a.name+'</b> <span class="realm-tag" style="background:'+REALMS[a.realm].color+'">'+REALMS[a.realm].name+'</span>'
+        +' <span class="meta">道心'+Math.round(world.daoHeartOf(a))
+        +' · '+(a.sectId?world.sectName(a.sectId):'散修')
+        +(world.isSecluded(a)?' · 🧘閉關中':'')
+        +((a.enlightenments||0)?' · 頓悟'+a.enlightenments+'次':'')
+        +' · 瓶頸'+Math.round(a.bottleneck||0)+'</span></li>').join('')
+        :'<li class="meta">尚無築基修士，道心榜未立。</li>';
+    }
 $('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
       `<li class="${e.kind}"><span class="yr">第${e.year}年</span>${e.text}</li>`).join('');
 
@@ -4466,7 +4761,7 @@ $('event-log').innerHTML=world.events.slice(-80).reverse().map(e=>
       `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
     const resHtml=Object.entries(RESOURCES).map(([k,r])=>
       `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
-    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸）</span>';
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門</span>';
   }
 
   function refresh(){draw();renderPanels()}
@@ -4554,7 +4849,7 @@ html+='<br><span style="color:#ff8a5c">🐺 '+world.demonLabel(k)+'</span><br>'+
 }}
 const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
       .sort((a,b)=>b.realm-a.realm).slice(0,4);
-    for(const a of here)html+=`<br>· ${a.name}（${REALMS[a.realm].name}，${a.age}歲）${world.sects.some(s=>s.leaderId===a.id)?' 👑掌門':''}${a.masterName?' · 🎓師從'+a.masterName:''}${(a.discipleIds||[]).length?' · 弟子'+a.discipleIds.length+'人':''}`;
+    for(const a of here)html+=`<br>· ${a.name}（${REALMS[a.realm].name}，${a.age}歲）${world.sects.some(s=>s.leaderId===a.id)?' 👑掌門':''}${world.isSecluded(a)?' 🧘閉關中（至第'+a.seclusionUntil+'年）':''} · 道心${Math.round(world.daoHeartOf(a))}${(a.bottleneck||0)>=40?' · 瓶頸'+Math.round(a.bottleneck):''}${a.masterName?' · 🎓師從'+a.masterName:''}${(a.discipleIds||[]).length?' · 弟子'+a.discipleIds.length+'人':''}`;
     tooltip.innerHTML=html;tooltip.hidden=false;
     const wrap=canvas.parentElement.getBoundingClientRect();
     tooltip.style.left=Math.min(wrap.width-270,ev.clientX-wrap.left+14)+'px';

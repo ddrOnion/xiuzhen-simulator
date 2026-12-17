@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -84,6 +84,14 @@ console.log(`量劫: 已渡過${st.calamities}次 化解${st.calamitiesAverted}�
     + ` 分裂${st.sectSplits} 長老叛門${st.elderRebellions} 內鬥${st.internalStrife}）`);
   console.log('掌門榜:', gs.leaders.slice(0,5).map(x=>`${x.sect.name} 掌門${x.leader?x.leader.name:'—'}(第${x.sect.leaderGeneration}代) 長老${x.elders.length} 凝聚力${Math.round(x.sect.cohesion)}`).join('；') || '無');
   console.log('名師榜:', gs.masters.slice(0,5).map(x=>`${x.master.name}(${REALMS[x.master.realm].name}) 弟子${x.discipleCount}人`).join('；') || '無');
+}
+
+{
+  const ds = world.daoStats();
+  console.log(`閉關悟道: 閉關中${ds.secludedCount}人 平均道心${ds.avgDaoHeart.toFixed(1)} 平均瓶頸${ds.avgBottleneck.toFixed(1)}`
+    + `（歷代閉關${st.seclusions}次 ${st.seclusionYears}人年 頓悟${st.enlightenments}次 心魔事件${st.heartDemonEvents}次 走火入魔隕落${st.deviationDeaths}人）`);
+  console.log('閉關榜:', ds.secluded.slice(0,5).map(a=>`${a.name}(${REALMS[a.realm].name},至第${a.seclusionUntil}年,道心${Math.round(world.daoHeartOf(a))})`).join(' ') || '無');
+  console.log('道心榜:', ds.daoBoard.slice(0,5).map(a=>`${a.name}(${REALMS[a.realm].name},道心${Math.round(world.daoHeartOf(a))})`).join(' ') || '無');
 }
 
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
@@ -933,6 +941,170 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 長老叛門' + st.elderRebellions + ' 內鬥' + st.internalStrife
     + '；平均凝聚力' + gs.avgCohesion.toFixed(1) + ' 門規' + gs.avgDiscipline.toFixed(1)
     + ' 張力' + gs.avgTension.toFixed(1) + '）');
+}
+
+
+// 閉關悟道・道心心魔・瓶頸突破：有界/必出關/禁忌/封頂、事件發生、探針、舊存檔回歸
+{
+  const ds = world.daoStats();
+  const daoInvariant = (w, label) => {
+    for (const a of w.agents) {
+      assert(Number.isFinite(a.daoHeart) && a.daoHeart >= 0 && a.daoHeart <= 100,
+        `${label} 道心有界（${a.name} ${a.daoHeart}）`);
+      assert(Number.isFinite(a.bottleneck) && a.bottleneck >= 0 && a.bottleneck <= 100,
+        `${label} 瓶頸有界（${a.name} ${a.bottleneck}）`);
+      assert(Number.isInteger(a.enlightenments) && a.enlightenments >= 0,
+        `${label} 頓悟次數為非負整數（${a.name}）`);
+      if (a.seclusionUntil > 0) {
+        assert(a.alive && a.realm >= 2, `${label} 閉關者必在世且築基以上（${a.name}）`);
+        assert(a.seclusionUntil > w.year && a.seclusionUntil <= w.year + SECLUSION_MAX_YEARS,
+          `${label} 閉關必在硬上限內結束（${a.name} 至第${a.seclusionUntil}年，現第${w.year}年）`);
+        assert(a.seclusionSince <= w.year && a.seclusionUntil - a.seclusionSince <= SECLUSION_MAX_YEARS,
+          `${label} 閉關總長不超硬上限（${a.name}）`);
+      }
+      if (!a.alive) assert(!a.seclusionUntil, `${label} 隕落者無閉關殘留（${a.name}）`);
+    }
+    for (const k of ['seclusions','seclusionYears','enlightenments','heartDemonEvents','deviationDeaths'])
+      assert(Number.isFinite(w.stats[k]) && w.stats[k] >= 0, `${label} 統計 ${k} 非負有限`);
+  };
+  daoInvariant(world, '主世界');
+  const eligible = world.agents.filter(a => a.alive && a.realm >= 2).length;
+  assert(ds.secludedCount <= eligible, '閉關人數不超築基以上具名修士');
+  assert(eligible === 0 || ds.secludedCount < eligible * 0.45,
+    `閉關者佔比受控（${ds.secludedCount}/${eligible}）`);
+  assert(ds.avgDaoHeart >= 30 && ds.avgDaoHeart <= 85,
+    `平均道心在合理範圍（${ds.avgDaoHeart.toFixed(1)}）`);
+  assert(world.agents.filter(a => a.alive).length < 900, '具名個體總量受控（人口上限）');
+  if (years >= 1000) {
+    assert(st.seclusions > 500, `閉關機制有觸發（歷代${st.seclusions}次）`);
+    assert(st.seclusionYears > st.seclusions, `閉關人年累積（${st.seclusionYears}人年）`);
+    assert(st.enlightenments > 0 && st.enlightenments < 400,
+      `悟道頓悟稀有但有發生（${st.enlightenments}次/${years}年）`);
+    assert(st.heartDemonEvents > 0, `心魔事件有發生（${st.heartDemonEvents}次）`);
+    assert(st.deviationDeaths > 0, `走火入魔隕落有發生（${st.deviationDeaths}人）`);
+    assert(ds.secludedCount > 0, `當世有人閉關（${ds.secludedCount}人）`);
+    assert(ds.daoBoard.length > 0
+      && ds.daoBoard.every((a, i, arr) => i === 0 || world.daoHeartOf(arr[i-1]) >= world.daoHeartOf(a)),
+      '道心榜依道心排序');
+  }
+  // 統計單調不減 + 長跑不卡死：還原副本推進 60 年
+  const mono = World.deserialize(world.toSaveString());
+  const before = ['seclusions','seclusionYears','enlightenments','heartDemonEvents','deviationDeaths']
+    .map(k => mono.stats[k]);
+  for (let y = 0; y < 60; y++) mono.tick();
+  ['seclusions','seclusionYears','enlightenments','heartDemonEvents','deviationDeaths']
+    .forEach((k, i) => assert(mono.stats[k] >= before[i], `統計單調不減 ${k}`));
+  daoInvariant(mono, '推進60年後');
+
+  // 機制探針
+  const probe = new World('dao-probe');
+  for (let y = 0; y < 80; y++) probe.tick();
+  const mkCult = (realm) => {
+    const a = probe.makeMortal(probe.villages[0], 100);
+    a.realm = realm; a.peak = realm; a.luck = 1.2;
+    a.root = { grade: '雙靈根', element: '火', mult: 1.25, label: '火系雙靈根' };
+    probe.ensureDaoFields(a);
+    probe.agents.push(a); return a;
+  };
+  const hermit = mkCult(4), other = mkCult(4), junior = mkCult(2);
+  assert(probe.startSeclusion(hermit) === true && probe.isSecluded(hermit), '築基以上可閉關');
+  assert(hermit.seclusionUntil - probe.year >= 3
+    && hermit.seclusionUntil - probe.year <= SECLUSION_MAX_YEARS, '閉關年數在 3..30 硬上限內');
+  assert(probe.startSeclusion(hermit) === false, '閉關中不可重複閉關');
+  assert(probe.startSeclusion(mkCult(1)) === false, '煉氣期不可長閉關');
+  assert(probe.partnerCompatible(hermit, other) === false
+    && probe.formPartner(hermit, other, '江湖偶遇') === false, '閉關中不結新道侶');
+  assert(probe.masterCompatible(hermit, junior) === false
+    && probe.masterCompatible(mkCult(6), hermit) === false, '閉關中不收徒/不拜師');
+  assert(probe.fight(hermit, other, '探針') === 'secluded', '閉關中不主動出手');
+  assert(probe.cultivationRate(hermit) > 0, '閉關修煉率為正（加成封頂 ' + SECLUSION_RATE_BONUS + '）');
+  // 閉關必終止：到期出關 + 冷卻；超界 until 正規化夾回硬上限
+  hermit.seclusionUntil = probe.year + 2;
+  for (let i = 0; i < 4 && probe.isSecluded(hermit); i++) { probe.year++; probe.daoYear(); }
+  assert(!probe.isSecluded(hermit) && hermit.seclusionUntil === 0
+    && hermit.seclusionCooldownUntil > probe.year, '閉關到期必出關並進入冷卻');
+  const stuck = mkCult(5);
+  stuck.seclusionSince = probe.year - 500; stuck.seclusionUntil = probe.year + 9999;
+  probe.normalizeDaoState();
+  assert(stuck.seclusionUntil <= probe.year + SECLUSION_MAX_YEARS
+    && stuck.seclusionUntil - stuck.seclusionSince <= SECLUSION_MAX_YEARS,
+    '異常閉關年數正規化至硬上限，無人永久閉關');
+  probe.kill(stuck, '壽元耗盡，坐化而去', true, { cat: 'sitting' });
+  assert(stuck.seclusionUntil === 0, '隕落清除閉關狀態');
+  // 瓶頸/道心衝關倍率：有界且方向正確
+  const lowDao = mkCult(4); lowDao.daoHeart = 5; lowDao.bottleneck = 100;
+  const highDao = mkCult(4); highDao.daoHeart = 98; highDao.bottleneck = 0;
+  const fLow = probe.breakthroughDaoFactor(lowDao), fHigh = probe.breakthroughDaoFactor(highDao);
+  assert(fLow >= 1 - BOTTLENECK_PENALTY_CAP - DAO_HEART_BREAK_CAP - 0.01 && fLow < 1,
+    `高瓶頸低道心衝關受罰且封頂（×${fLow.toFixed(3)}）`);
+  assert(fHigh <= (1 + BOTTLENECK_BONUS_CAP) * (1 + DAO_HEART_BREAK_CAP) + 0.001 && fHigh > 1,
+    `瓶頸全消高道心衝關加成且封頂（×${fHigh.toFixed(3)}）`);
+  assert(probe.heartDemonBreakP(lowDao) > probe.heartDemonBreakP(highDao)
+    && probe.heartDemonBreakP(lowDao) <= HEART_DEMON_P_CAP
+    && probe.heartDemonBreakP(highDao) === 0,
+    `心魔劫機率：低道心高瓶頸者高、道心圓滿者零、封頂（${probe.heartDemonBreakP(lowDao).toFixed(3)}）`);
+  // 頓悟稀有性探針：閉關中反覆嘗試，觸發率低但非零
+  const seeker = mkCult(3); seeker.luck = 1.6;
+  probe.startSeclusion(seeker);
+  const enBefore = probe.stats.enlightenments;
+  let hits = 0;
+  for (let i = 0; i < 4000; i++) {
+    seeker.progress = 0.2; seeker.bottleneck = 60;
+    if (probe.tryEnlightenment(seeker)) hits++;
+    assert(seeker.progress <= 1.05 && seeker.bottleneck >= 0 && seeker.daoHeart <= 100,
+      '頓悟後修為/瓶頸/道心有界');
+  }
+  assert(hits > 0 && hits < 200, `頓悟稀有（4000 次閉關年嘗試觸發 ${hits} 次）`);
+  assert(probe.stats.enlightenments === enBefore + hits, '頓悟統計與觸發一致');
+
+  // 舊存檔回歸：缺欄位 + 畸形/字串/超界值，經真實載入路徑 + round-trip
+  const legacy = JSON.parse(world.toSaveString());
+  for (const a of legacy.agents)
+    for (const k of ['daoHeart','bottleneck','seclusionUntil','seclusionSince',
+      'seclusionCooldownUntil','enlightenments']) delete a[k];
+  for (const k of ['seclusions','seclusionYears','enlightenments','heartDemonEvents','deviationDeaths'])
+    delete legacy.stats[k];
+  const aliveHigh = legacy.agents.filter(a => a.alive && a.realm >= 2);
+  assert(aliveHigh.length >= 6, '舊存檔探針需足夠築基以上修士');
+  aliveHigh[0].daoHeart = 9999; aliveHigh[0].bottleneck = 500;
+  aliveHigh[0].seclusionUntil = legacy.year + 9999; aliveHigh[0].seclusionSince = legacy.year - 500;
+  aliveHigh[1].daoHeart = -50; aliveHigh[1].bottleneck = -3; aliveHigh[1].seclusionUntil = 'soon';
+  aliveHigh[2].daoHeart = '72'; aliveHigh[2].bottleneck = 'x'; aliveHigh[2].enlightenments = '3';
+  aliveHigh[3].karmaGood = 400; aliveHigh[3].karmaBad = 0; delete aliveHigh[3].daoHeart;
+  aliveHigh[4].karmaGood = 0; aliveHigh[4].karmaBad = 400; delete aliveHigh[4].daoHeart;
+  const deadOne = legacy.agents.find(a => !a.alive) || aliveHigh[5];
+  deadOne.alive = false; deadOne.seclusionUntil = legacy.year + 10;
+  const lowRealm = legacy.agents.find(a => a.alive && a.realm === 1);
+  if (lowRealm) lowRealm.seclusionUntil = legacy.year + 10;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded, '舊存檔（無閉關悟道欄位＋畸形值）可載入不崩潰');
+  daoInvariant(loaded, '舊存檔載入後');
+  const byIdL = new Map(loaded.agents.map(a => [a.id, a]));
+  assert(byIdL.get(aliveHigh[0].id).daoHeart === 100
+    && byIdL.get(aliveHigh[0].id).bottleneck === 100
+    && byIdL.get(aliveHigh[0].id).seclusionUntil <= loaded.year + SECLUSION_MAX_YEARS,
+    '超界道心/瓶頸/閉關年數夾回上限');
+  assert(byIdL.get(aliveHigh[1].id).daoHeart === 0
+    && byIdL.get(aliveHigh[1].id).seclusionUntil === 0, '負道心夾至 0、畸形閉關清除');
+  assert(byIdL.get(aliveHigh[2].id).daoHeart === 72
+    && byIdL.get(aliveHigh[2].id).enlightenments === 3, '字串數值正規化讀取');
+  assert(byIdL.get(aliveHigh[3].id).daoHeart > DAO_HEART_DEFAULT
+    && byIdL.get(aliveHigh[4].id).daoHeart < DAO_HEART_DEFAULT,
+    '缺道心欄位依善惡業推導（積善者高、惡業重者低）');
+  assert(byIdL.get(deadOne.id).seclusionUntil === 0, '死者閉關殘留清除');
+  if (lowRealm) assert(byIdL.get(lowRealm.id).seclusionUntil === 0, '煉氣期閉關殘留清除');
+  assert(loaded.stats.seclusions === 0 && loaded.stats.enlightenments === 0,
+    '舊存檔統計缺值預設為 0');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded, '舊存檔修復後可再存檔/讀檔 round-trip');
+  daoInvariant(reloaded, 'round-trip 後');
+  for (let y = 0; y < 30; y++) reloaded.tick();
+  daoInvariant(reloaded, '舊存檔續演 30 年後');
+  assert(Number.isFinite(reloaded.daoStats().avgDaoHeart), '舊存檔續演閉關悟道系統正常');
+  console.log('閉關悟道通過（閉關中' + ds.secludedCount + '人 平均道心' + ds.avgDaoHeart.toFixed(1)
+    + ' 平均瓶頸' + ds.avgBottleneck.toFixed(1)
+    + '；歷代閉關' + st.seclusions + '次/' + st.seclusionYears + '人年 頓悟' + st.enlightenments
+    + '次 心魔事件' + st.heartDemonEvents + '次 走火入魔隕落' + st.deviationDeaths + '人）');
 }
 
 
