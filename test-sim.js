@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -97,7 +97,8 @@ console.log(`量劫: 已渡過${st.calamities}次 化解${st.calamitiesAverted}�
 {
   const vs = world.veinStats();
   console.log(`洞天靈脈: 靈脈${vs.veins}處(下${vs.counts[1]}/中${vs.counts[2]}/上${vs.counts[3]}/極${vs.counts[4]}/龍${vs.counts[5]}) 平均靈氣${vs.avgQi.toFixed(1)} 枯竭${vs.exhausted} 洞天${vs.caves}處 建築${vs.buildingLevels}級` 
-    + `（資源戰${st.resourceWars} 攻方得手${st.resourceWarWins} 龍脈爭奪${st.dragonWars} 易主${st.dragonTransfers} 洞天攻破${st.caveCaptured} 建成${st.buildingsBuilt} 受損${st.buildingsDamaged} 枯竭${st.veinExhausted} 恢復${st.veinRecovered} 探洞${st.caveExplorations} 妖王佔脈${st.demonVeinOccupied}）`);
+    + `（資源戰${st.resourceWars} 攻方得手${st.resourceWarWins} 龍脈爭奪${st.dragonWars} 易主${st.dragonTransfers} 洞天攻破${st.caveCaptured} 建成${st.buildingsBuilt} 受損${st.buildingsDamaged} 枯竭${st.veinExhausted} 恢復${st.veinRecovered} 探洞${st.caveExplorations} 妖王佔脈${st.demonVeinOccupied}`
+    + ` 靈脈復甦${st.veinRevivals} 新生${st.veinNewborn} 龍脈現世${st.dragonAwakenings} 下次復甦約第${vs.nextRevival}年）`);
 }
 const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
 assert(world.cumulative[2] > 0, '應有人築基');
@@ -1141,8 +1142,17 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     }
     for (const k of ['veinExhausted','veinRecovered','dragonWars','dragonTransfers',
       'buildingsBuilt','buildingsDamaged','caveCaptured','resourceWars','resourceWarWins',
-      'caveExplorations','demonVeinOccupied'])
+      'caveExplorations','demonVeinOccupied',
+      'veinRevivals','veinNewborn','dragonAwakenings','veinMigrated'])
       assert(Number.isFinite(w.stats[k]) && w.stats[k] >= 0, `${label} 統計 ${k} 非負有限`);
+    // 靈脈復甦：總量不超上限、排程合法、龍脈格品階 4–5（與 normalize 夾值一致）
+    assert(w.veinTotals().veins <= VEIN_TOTAL_CAP + 60,
+      `${label} 靈脈總量有界（${w.veinTotals().veins}，新生上限 ${VEIN_TOTAL_CAP}）`);
+    assert(w.veinRevival && Number.isFinite(w.veinRevival.nextAt),
+      `${label} 靈脈復甦排程合法`);
+    for (const t of w.tiles)
+      if (t.resource === 'dragonVein')
+        assert(t.veinGrade >= 4 && t.veinGrade <= 5, `${label} 龍脈格品階 4–5`);
     // 關係不變量（資源戰不得製造同盟+仇敵並存）
     for (const al of w.alliances)
       assert(!w.grudges.some(g => g.holderSectId && g.targetSectId
@@ -1159,6 +1169,7 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
       `洞天建築有建成且現存（建成${st.buildingsBuilt} 現存${vs.buildingLevels}級）`);
     assert(st.caveExplorations > 0, `散修洞府探索有發生（${st.caveExplorations}次）`);
     assert(st.demonVeinOccupied > 0, `妖王盤踞靈脈有發生（${st.demonVeinOccupied}次）`);
+    assert(st.veinRevivals >= 5, `靈脈復甦週期有發生（${st.veinRevivals}次）`);
     assert(world.sects.some(s => (s.veinScore || 0) > 0), '有宗門經營靈脈');
   }
   // 探針：開採衰減/休養恢復/枯竭/建築容量/資源戰分配/仙盆捲入
@@ -1248,12 +1259,64 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   veinInvariant(reloaded, 'round-trip 後');
   for (let y = 0; y < 30; y++) reloaded.tick();
   veinInvariant(reloaded, '舊存檔續演30年後');
+  // 靈脈復甦・龍脈現世探針：模擬舊存檔（靈脈清到 50 處且無龍脈、無復甦欄位）
+  {
+    const legacyWorld = new World('vein-legacy-probe');
+    for (let y = 0; y < 200; y++) legacyWorld.tick();
+    let kept = 0;
+    for (const t of legacyWorld.tiles) {
+      if (!t.veinGrade) continue;
+      if (t.veinGrade >= 5 || kept >= 50) {
+        t.veinGrade = 0; t.veinQi = 0; t.veinExhausted = false;
+        if (t.resource === 'dragonVein') t.resource = null;
+      } else kept++;
+    }
+    assert(legacyWorld.veinTotals().veins === 50 && legacyWorld.veinTotals().dragons === 0,
+      '探針舊存檔靈脈 50 處且無龍脈');
+    const legacySave = JSON.parse(legacyWorld.toSaveString());
+    delete legacySave.veinRevival;
+    for (const k of ['veinRevivals','veinNewborn','dragonAwakenings','veinMigrated'])
+      delete legacySave.stats[k];
+    const migrated = World.deserialize(JSON.stringify(legacySave));
+    assert(migrated, '靈脈偏低舊存檔可載入');
+    veinInvariant(migrated, '補種後');
+    assert(migrated.veinTotals().veins >= VEIN_MIGRATION_TARGET,
+      `舊存檔補種回升至合理量級（50→${migrated.veinTotals().veins}）`);
+    assert(migrated.stats.veinMigrated > 0, '補種統計有記錄');
+    assert(migrated.tiles.some(t => t.type === 'spiritMt' && t.veinGrade >= 4
+      && t.resource !== 'paradise'), '保證龍脈喚醒候選（極品靈脈山）存在');
+    assert(migrated.veinRevival.nextAt <= migrated.year + 30,
+      `舊存檔復甦排程拉近（下次約第${migrated.veinRevival.nextAt}年）`);
+    const revival = migrated.veinRevivalYear(true);
+    assert(revival && revival.dragon, '復甦時龍脈現世');
+    assert(migrated.veinTotals().dragons >= 1 && migrated.stats.dragonAwakenings >= 1,
+      '龍脈現世後天下有龍脈且統計有記錄');
+    assert(revival.dragon.resource === 'dragonVein' && revival.dragon.veinGrade === 5,
+      '現世龍脈 resource/品階同步（normalize 夾值一致）');
+    assert(migrated.events.some(e => e.text.includes('龍脈現世')), '龍脈現世入大事記');
+    veinInvariant(migrated, '龍脈現世後');
+    // 已有龍脈時復甦不重複刷龍脈；round-trip 不重複補種
+    const dragonsBefore = migrated.veinTotals().dragons;
+    const revival2 = migrated.veinRevivalYear(true);
+    assert(revival2 && !revival2.dragon
+      && migrated.veinTotals().dragons === dragonsBefore, '已有龍脈不重複現世');
+    const roundTrip = World.deserialize(migrated.toSaveString());
+    assert(roundTrip && roundTrip.veinTotals().veins === migrated.veinTotals().veins
+      && roundTrip.stats.veinMigrated === migrated.stats.veinMigrated,
+      '補種後 round-trip 靈脈數不變、不重複補種');
+    veinInvariant(roundTrip, '補種 round-trip 後');
+    console.log('靈脈復甦探針通過（舊存檔 50 處無龍脈 → 補種 '
+      + migrated.stats.veinMigrated + ' 處至 ' + roundTrip.veinTotals().veins
+      + ' 處，復甦龍脈現世 ' + migrated.stats.dragonAwakenings + ' 次）');
+  }
   console.log('洞天靈脈通過（靈脈' + vs.veins + '處 龍脈' + vs.counts[5]
     + ' 平均靈氣' + vs.avgQi.toFixed(1) + ' 洞天' + vs.caves + '處 建築' + vs.buildingLevels + '級'
     + '；資源戰' + st.resourceWars + ' 攻方得手' + st.resourceWarWins
     + ' 龍脈爭奪' + st.dragonWars + ' 易主' + st.dragonTransfers
     + ' 洞天攻破' + st.caveCaptured + ' 建成' + st.buildingsBuilt
-    + ' 枯竭' + st.veinExhausted + ' 探洞' + st.caveExplorations + '）');
+    + ' 枯竭' + st.veinExhausted + ' 探洞' + st.caveExplorations
+    + ' 復甦' + st.veinRevivals + ' 新生' + st.veinNewborn
+    + ' 龍脈現世' + st.dragonAwakenings + '）');
 }
 
 

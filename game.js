@@ -168,6 +168,15 @@ const BUILDING_TYPES={
 };
 const BUILDING_KEYS=Object.keys(BUILDING_TYPES);
 const BUILDING_MAX=5; // 每類建築等級上限
+/* 靈脈復甦・龍脈現世：約每 120 年逢靈氣潮汐高點觸發一次復甦，
+   枯竭/無主靈脈回升、新靈脈於靈脈山/峻嶺/丘陵新生（總量封頂，
+   約新世界量級，不無限增殖）；天下無龍脈時於最佳靈脈山喚醒一條。
+   舊存檔載入時靈脈明顯偏低（<70）以座標雜湊確定性補種至 92 處
+   （不耗 RNG），並保證至少一處極品靈脈山作為龍脈喚醒候選。 */
+const VEIN_REVIVAL_PERIOD=120;      // 復甦週期（年）
+const VEIN_TOTAL_CAP=155;           // 天下靈脈總量上限（約新世界量級）
+const VEIN_MIGRATION_THRESHOLD=70;  // 舊存檔補種門檻
+const VEIN_MIGRATION_TARGET=92;     // 舊存檔補種目標量級
 
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
@@ -265,7 +274,9 @@ seclusions:0,seclusionYears:0,enlightenments:0,
 heartDemonEvents:0,deviationDeaths:0,
 veinExhausted:0,veinRecovered:0,dragonWars:0,dragonTransfers:0,
 buildingsBuilt:0,buildingsDamaged:0,caveCaptured:0,resourceWars:0,
-resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
+resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0,
+veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0};
+    this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
@@ -395,7 +406,183 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
     s.veinBonus=Math.max(-0.04,Math.min(0.09,Math.sqrt(v.score)*0.016-(v.exhausted?0.012:0)));
     return v;
   }
+  /* ============ 靈脈復甦・龍脈現世 ============ */
+  veinHash(i,salt){ // 座標/種子雜湊 0..1：補種與喚醒判定用，不耗 RNG、不擾動既有軌跡
+    let h=((i*2654435761)^((salt|0)*40503)^hashSeed(this.seed))>>>0;
+    h^=h>>>16;h=Math.imul(h,2246822519);h^=h>>>13;
+    return (h>>>0)/4294967296;
+  }
+  veinTotals(){
+    let veins=0,dragons=0;
+    for(const t of this.tiles)if(t.veinGrade){veins++;if(t.veinGrade>=5)dragons++;}
+    return {veins,dragons};
+  }
+  ensureVeinRevivalState(){ // 復甦排程預設/夾值：舊存檔無欄位時，靈脈偏低或無龍脈者近期復甦，否則對齊週期
+    if(!this.veinRevival||typeof this.veinRevival!=='object')
+      this.veinRevival={nextAt:null,dragonlessCycles:0};
+    const st=this.veinRevival;
+    const dc=Math.floor(Number(st.dragonlessCycles));
+    st.dragonlessCycles=Number.isFinite(dc)?Math.max(0,Math.min(9,dc)):0;
+    if(!Number.isFinite(st.nextAt)){
+      const {veins,dragons}=this.veinTotals();
+      st.nextAt=(this.year>0&&(veins<VEIN_MIGRATION_THRESHOLD||dragons===0))
+        ?this.year+10+Math.floor(this.veinHash(this.year,7919)*15)
+        :this.year+VEIN_REVIVAL_PERIOD-(this.year%VEIN_REVIVAL_PERIOD);
+    }
+    return st;
+  }
+  seedNewVeins(want,salt){ // 新靈脈新生/補種：靈脈山>峻嶺>丘陵，座標雜湊選址，不覆蓋既有資源、不耗 RNG
+    if(!(want>0))return 0;
+    const tiers=[
+      t=>!t.veinGrade&&!t.village&&!t.resource&&['spiritMt','mountain','hill'].includes(t.type),
+      t=>!t.veinGrade&&!t.village&&['spiritMine','spring'].includes(t.resource)
+        &&['spiritMt','mountain','hill'].includes(t.type),
+      t=>!t.veinGrade&&!t.village&&t.resource!=='paradise'&&t.resource!=='dragonVein'
+        &&['spiritMt','mountain','hill','snow'].includes(t.type),
+      t=>!t.veinGrade&&!t.village&&!t.resource&&['forest','bamboo','plains'].includes(t.type),
+    ];
+    let seeded=0;
+    for(const pred of tiers){
+      if(seeded>=want)break;
+      const pool=[];
+      for(let i=0;i<this.tiles.length;i++)if(pred(this.tiles[i]))
+        pool.push({t:this.tiles[i],i,h:this.veinHash(i,salt)});
+      // 地形優先序在 tier 內再分：靈脈山先於峻嶺、丘陵，同地形以雜湊定序
+      const rank={spiritMt:0,mountain:1,hill:2,snow:3,forest:4,bamboo:5,plains:6};
+      pool.sort((a,b)=>(rank[a.t.type]-rank[b.t.type])||(a.h-b.h));
+      for(const {t,i} of pool){
+        if(seeded>=want)break;
+        const r=this.veinHash(i,salt+101);
+        t.veinGrade=t.type==='spiritMt'?(r<0.18?3:r<0.55?2:1)
+          :t.type==='mountain'?(r<0.12?3:r<0.45?2:1)
+          :t.type==='hill'?(r<0.25?2:1):1;
+        t.veinQi=Math.round(66+this.veinHash(i,salt+202)*30);
+        t.veinExhausted=false;
+        seeded++;
+      }
+    }
+    return seeded;
+  }
+  bestDragonCandidate(){ // 最佳龍脈喚醒候選：靈脈山優先、品階/靈氣高、無資源覆蓋損失者優先
+    let best=null,bestScore=-Infinity;
+    for(let i=0;i<this.tiles.length;i++){
+      const t=this.tiles[i];
+      if(t.village||t.resource==='paradise')continue;
+      if(!['spiritMt','mountain','hill'].includes(t.type))continue;
+      const score=(t.type==='spiritMt'?40:t.type==='mountain'?25:10)
+        +(t.veinGrade||0)*12+(t.veinQi||0)*0.25
+        +(t.resource==='dragonVein'?80:!t.resource?15:t.resource==='spiritMine'?0:-35)
+        +(t.sectId?5:0)+this.veinHash(i,31337)*2;
+      if(score>bestScore){bestScore=score;best=t;}
+    }
+    return best;
+  }
+  ensureDragonCandidate(){ // 保證龍脈喚醒路徑：無龍脈且無極品靈脈山候選時，擢升最佳靈脈山為極品（不改資源）
+    const {dragons}=this.veinTotals();
+    if(dragons>0)return null;
+    const has=this.tiles.some(t=>t.type==='spiritMt'&&(t.veinGrade||0)>=4
+      &&t.resource!=='paradise'&&!t.village);
+    if(has)return null;
+    const t=this.bestDragonCandidate();
+    if(!t)return null;
+    const wasNew=!t.veinGrade;
+    t.veinGrade=Math.max(t.veinGrade||0,4);
+    t.veinQi=Math.max(t.veinQi||0,85);
+    t.veinExhausted=false;
+    return {tile:t,wasNew};
+  }
+  migrateLegacyVeins(){ // 舊存檔遷移（僅載入時）：靈脈明顯偏低則確定性補種至合理量級並保證龍脈候選
+    const before=this.veinTotals();
+    if(before.veins>=VEIN_MIGRATION_THRESHOLD)return null;
+    this.ensureVeinRevivalState();
+    // 既有資源格品階下限只升不降（龍脈格下限四階，降階龍脈待復甦喚醒，不直接還原）
+    const floor={dragonVein:4,paradise:3,spiritMine:1,spring:1};
+    let floored=0;
+    for(const t of this.tiles){
+      const f=floor[t.resource]||0;
+      if(f&&(t.veinGrade||0)<f){
+        if(!t.veinGrade)floored++;
+        t.veinGrade=f;t.veinQi=Math.max(t.veinQi||0,72);t.veinExhausted=false;
+      }
+    }
+    const mid=this.veinTotals().veins;
+    const seeded=this.seedNewVeins(Math.max(0,VEIN_MIGRATION_TARGET-mid),0);
+    const cand=this.ensureDragonCandidate();
+    const added=floored+seeded+(cand&&cand.wasNew?1:0);
+    this.stats.veinMigrated=(this.stats.veinMigrated||0)+added;
+    // 復甦排程拉近：讓玩家續玩不久即可見龍脈現世（確定性雜湊 10–24 年）
+    if(this.veinRevival.nextAt>this.year+30)
+      this.veinRevival.nextAt=this.year+10+Math.floor(this.veinHash(this.year,7919)*15);
+    const after=this.veinTotals();
+    this.log(`🌿 天地靈脈復甦前兆：舊日枯竭的靈脈重新湧動，天下靈脈由 ${before.veins} 處補種回升至 ${after.veins} 處`
+      +(after.dragons?'。':'，靈脈山深處龍氣暗聚，似有龍脈將醒。'),'major');
+    return {before:before.veins,after:after.veins,seeded:added,dragons:after.dragons};
+  }
+  veinRevivalYear(force){ // 天地靈脈復甦：週期到且逢靈氣潮汐高點（或逾期）觸發；force 供測試探針
+    const st=this.ensureVeinRevivalState();
+    if(!force){
+      if(this.year<st.nextAt)return null;
+      if(this.qi<0.82&&(this.qiTrend||0)<=0&&this.year<st.nextAt+30)return null; // 待潮汐高點/上漲，至多延後 30 年
+    }
+    this.stats.veinRevivals=(this.stats.veinRevivals||0)+1;
+    st.nextAt=this.year+VEIN_REVIVAL_PERIOD;
+    // 既有靈脈回升：無主/枯竭者受益最深，有主者次之（不超 100）
+    let revived=0;
+    for(const t of this.tiles){
+      if(!t.veinGrade)continue;
+      const wasExhausted=t.veinExhausted||(t.veinQi||0)<12;
+      const before=t.veinQi||0;
+      if(before<78)
+        t.veinQi=Math.min(VEIN_QI_MAX,before+(78-before)*(t.sectId?0.22:0.34)+(wasExhausted?10:0));
+      if(wasExhausted)t.veinQi=Math.max(t.veinQi,48);
+      if(wasExhausted&&t.veinQi>=45){
+        t.veinExhausted=false;
+        this.stats.veinRecovered=(this.stats.veinRecovered||0)+1;
+        revived++;
+      }else if(t.veinQi-before>=8)revived++;
+    }
+    // 新靈脈新生：朝復甦目標量（125 處，約新世界中量級）補齊一部分，
+    // 靈脈愈稀缺新生愈多；已達目標只回升靈氣、不再增殖，總量另有硬上限
+    const totalBefore=this.veinTotals().veins;
+    const deficit=125-totalBefore;
+    const want=deficit<=0?0
+      :Math.min(VEIN_TOTAL_CAP-totalBefore,
+        Math.max(totalBefore<VEIN_MIGRATION_THRESHOLD?10:3,
+          Math.min(16,Math.round(deficit*0.35))));
+    const newborn=this.seedNewVeins(want,this.year);
+    this.stats.veinNewborn=(this.stats.veinNewborn||0)+newborn;
+    const totalAfter=this.veinTotals().veins;
+    this.log(`🌿【天地靈脈復甦】第 ${this.stats.veinRevivals} 次靈氣潮汐高點，${revived} 處枯竭/衰弱靈脈靈氣回升`
+      +(newborn?`，${newborn} 處新靈脈於靈脈山、峻嶺與丘陵間新生`:'')
+      +`，天下靈脈共 ${totalAfter} 處，下次復甦約在第 ${st.nextAt} 年。`,'major');
+    // 龍脈現世：天下無龍脈時喚醒一條（極品候選必醒，否則機率隨連續無龍脈週期遞增至必醒）
+    let dragon=null;
+    if(this.veinTotals().dragons===0){
+      const cand=this.bestDragonCandidate();
+      if(cand){
+        const idx=cand.y*W+cand.x;
+        const guaranteed=(cand.veinGrade||0)>=4||st.dragonlessCycles>=1;
+        if(guaranteed||this.veinHash(idx,this.year*31+7)<0.62){
+          dragon=cand;
+          cand.resource='dragonVein'; // 與 normalizeVeinState 夾值一致：龍脈格品階 4–5，此處定五階
+          cand.veinGrade=5;
+          cand.veinQi=Math.max(cand.veinQi||0,88);
+          cand.veinExhausted=false;cand.caveLevel=0;
+          this.stats.dragonAwakenings=(this.stats.dragonAwakenings||0)+1;
+          st.dragonlessCycles=0;
+          const owner=cand.sectId?this.sectById(cand.sectId):null;
+          if(owner)owner._resCacheSize=-1; // 資源變更，宗門資源快取失效重算
+          this.log(`🐉【龍脈現世】${TERRAINS[cand.type].name}龍氣沖霄，大地龍脈喚醒！`
+            +(owner?`此地屬【${owner.name}】領地，天下宗門無不覬覦，龍脈之爭恐再起。`
+              :'此地尚屬無主，天下宗門聞風而動，龍脈之爭恐再起。'),'major');
+        }else st.dragonlessCycles++;
+      }
+    }else st.dragonlessCycles=0;
+    for(const s of this.sects)this.refreshSectVein(s);
+    return {revived,newborn,total:totalAfter,dragon};
+  }
   normalizeVeinState(){ // 載入/年末/存檔前：夾值、修復畸形、建築不超容量（確定性，不耗 RNG）
+    this.ensureVeinRevivalState();
     let any=false;
     for(let i=0;i<this.tiles.length;i++){
       const t=this.tiles[i];
@@ -409,7 +596,8 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
       t.veinGrade=Math.max(0,Math.min(5,g));
       const q=Number(t.veinQi);
       t.veinQi=t.veinGrade?(Number.isFinite(q)?Math.max(0,Math.min(VEIN_QI_MAX,q)):75):0;
-      t.veinExhausted=!!t.veinGrade&&t.veinQi<12;
+      // 枯竭旗標遲滯：靈氣<12 進入枯竭，須回升至 45 才解除，避免邊界震盪重複計枯竭事件
+      t.veinExhausted=!!t.veinGrade&&(t.veinQi<12||(!!t.veinExhausted&&t.veinQi<45));
       const cl=Number(t.caveLevel);
       t.caveLevel=t.resource==='paradise'&&Number.isFinite(cl)
         ?Math.max(0,Math.min(5,Math.floor(cl))):0;
@@ -441,7 +629,10 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
     }
     const buildingLevels=this.sects.reduce((sum,s)=>sum+this.buildingTotal(s),0);
     const top=[...this.sects].sort((a,b)=>(b.veinScore||0)-(a.veinScore||0))[0]||null;
-    return {counts,veins,avgQi:veins?qiSum/veins:0,exhausted,caves,caveLevels,buildingLevels,top};
+    const revival=this.ensureVeinRevivalState();
+    return {counts,veins,avgQi:veins?qiSum/veins:0,exhausted,caves,caveLevels,buildingLevels,top,
+      revivals:this.stats.veinRevivals||0,newborn:this.stats.veinNewborn||0,
+      dragonAwakenings:this.stats.dragonAwakenings||0,nextRevival:revival.nextAt};
   }
   damageBuildings(s,amount,cause){
     if(!s||!(amount>0))return 0;
@@ -466,16 +657,21 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
     const spiritArray=s.buildings.spiritArray||0;
     const disciples=s.disciples||0;
     // 開採強度：弟子愈多、品階愈高採得愈狠；靈氣低時多數宗門休養（魔道更貪）
-    const greedy=s.evil?1.35:1;
+    const greedy=s.evil?1.45:1;
     let harvested=0;
     if(s.territory)for(const idx of s.territory){
       const t=this.tiles[idx];const g=t&&t.veinGrade||0;if(!g)continue;
-      const resting=t.veinQi<32&&(((this.year*31+idx*17)%100)/100)<(s.evil?0.22:0.72); // 正道多休養，魔道貪採易枯竭（確定性，不耗 RNG）
+      // 正道多休養、魔道貪採；弟子愈眾供養壓力愈大，休養令愈難行（巨宗長年亦可能枯竭）
+      const restP=s.evil?Math.max(0.08,0.18-disciples/20000)
+        :Math.max(0.34,0.72-disciples/12000);
+      const resting=t.veinQi<48&&(((this.year*31+idx*17)%100)/100)<restP; // 確定性，不耗 RNG
       if(resting){
         t.veinQi=Math.min(VEIN_QI_MAX,t.veinQi+1.7+spiritArray*0.40+this.qi*0.6);
       }else{
-        const drain=(0.155+g*0.072)*greedy*Math.min(2.2,0.35+disciples/2600)
-          *(1-spiritArray*0.045);
+        // 貪採衰減：弟子愈多、品階愈高採得愈狠，魔道與靈氣低潮時尤甚——
+        // 大宗門長年貪採高品靈脈真會枯竭（正道低靈氣時多休養，見上 resting）
+        const drain=(0.26+g*0.13)*greedy*Math.min(3.2,0.35+disciples/2200)
+          *(1-spiritArray*0.045)*(this.qi<0.75?1.15:1);
         const regen=0.13+g*0.040+spiritArray*0.10+this.qi*0.08;
         t.veinQi=Math.max(0,Math.min(VEIN_QI_MAX,t.veinQi+regen-drain));
         harvested+=Math.max(0,drain-regen)*VEIN_GRADES[g].power;
@@ -493,7 +689,7 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
         this.log(`🌿【${s.name}】休養靈脈有成，${VEIN_GRADES[t.veinGrade].name}靈氣恢復至 ${Math.round(t.veinQi)}，山門重現生機。`,'good');
       }
     }
-    if(harvested>0)s.wealth=(s.wealth||0)+harvested*1.15*this.market.priceIndex; // 開採靈石入庫
+    if(harvested>0)s.wealth=(s.wealth||0)+harvested*0.8*this.market.priceIndex; // 開採靈石入庫（衰減加重後下調換算，總量約與舊制相當）
     this.refreshSectVein(s);
     // 洞天建築：有洞天福地者優先開發，耗靈石＋弟子人力（職業弟子加權）
     const cap=this.buildingCap(s),total=this.buildingTotal(s);
@@ -530,12 +726,13 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0};
     }
     this.refreshSectVein(s);
   }
-  veinYear(){ // 無主靈脈休養恢復；妖王盤踞者被抽取靈氣
+  veinYear(){ // 無主靈脈休養恢復；復甦週期到則天地靈脈復甦/龍脈現世；妖王盤踞者被抽取靈氣
     for(const t of this.tiles){
       if(!t.veinGrade||t.sectId)continue;
       t.veinQi=Math.min(VEIN_QI_MAX,(t.veinQi||0)+0.35+t.veinGrade*0.08+this.qi*0.12);
       if(t.veinQi>=45)t.veinExhausted=false;
     }
+    this.veinRevivalYear(); // 復甦先於宗門開採：新生/回升靈脈本年即可經營
     for(const s of this.sects)this.sectVeinYear(s);
   }
   caveExploreYear(){ // 散修洞府遺跡探索（與秘境分開：小機緣、小風險）
@@ -4540,6 +4737,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       market:plain(this.market),stats:plain(this.stats),
       ascended:plain(this.ascended),calamity:plain(this.calamity),
       clans:plain(this.clans||[]),lastSecretYear:this.lastSecretYear||null,
+      veinRevival:plain(this.ensureVeinRevivalState()), // 靈脈復甦排程（舊存檔無此欄位，載入推導）
       villages:plain(this.villages),
       agents:this.agents.map(a=>{const o=plain(a);
         // 省略家族系統預設值，控制存檔大小（載入時 ensureFamilyFields 補齊）
@@ -4620,6 +4818,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       w.calamity=Object.assign({phase:'calm',kind:null,intensity:0,omenUntil:0,
         endYear:0,count:0,lastKind:null,nextAt:w.year+400},d.calamity);
       w.clans=Array.isArray(d.clans)?d.clans:[]; // 舊存檔無世家欄位，familyYear 重建
+      w.veinRevival=(d.veinRevival&&typeof d.veinRevival==='object')?d.veinRevival:null; // 舊存檔無復甦排程，ensure/migrate 推導
       w.lastSecretYear=Number.isFinite(d.lastSecretYear)?d.lastSecretYear:null;
        w.events=Array.isArray(d.events)?d.events:[];
 // 業力欄位預設：舊存檔無 karma 欄位時補 0，不崩潰
@@ -4650,7 +4849,8 @@ seclusions:0,seclusionYears:0,enlightenments:0,
 heartDemonEvents:0,deviationDeaths:0,
 veinExhausted:0,veinRecovered:0,dragonWars:0,dragonTransfers:0,
 buildingsBuilt:0,buildingsDamaged:0,caveCaptured:0,resourceWars:0,
-resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0},w.stats);
+resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0,
+veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -4689,11 +4889,15 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0},w.stats);
           if(Array.isArray(e)&&w.tiles[e[0]])w.tiles[e[0]].qiBoost=e[1]||0;
       // 靈脈/洞天欄位：新存檔還原品階與靈氣；舊存檔依地形資源確定性推導
       w.initVeins(true);
-      if(Array.isArray(d.tiles.veins))
+      if(Array.isArray(d.tiles.veins)){
+        // 新格式存檔的 veins 陣列為權威值：先清推導結果再還原，
+        // 已枯竭/消失的靈脈不得在載入時被地形推導復活
+        for(const t of w.tiles){t.veinGrade=0;t.veinQi=0;t.veinExhausted=false;}
         for(const e of d.tiles.veins)
           if(Array.isArray(e)&&w.tiles[e[0]]){
             w.tiles[e[0]].veinGrade=e[1];w.tiles[e[0]].veinQi=e[2];
           }
+      }
       if(Array.isArray(d.tiles.cave))
         for(const e of d.tiles.cave)
           if(Array.isArray(e)&&w.tiles[e[0]])w.tiles[e[0]].caveLevel=e[1];
@@ -4749,6 +4953,8 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0},w.stats);
       w.governanceYear(false); // 掌門必為在世宗門成員；無掌門欄位舊存檔依德高/境界推選
       w.normalizeDaoState(); // 舊存檔無道心/瓶頸/閉關欄位：依業力推導、異常值夾值、閉關硬上限裁決
       w.normalizeVeinState(); // 舊存檔無靈脈/建築欄位：推導品階、建築夾容量、重算宗門靈脈
+      w.migrateLegacyVeins(); // 靈脈復甦遷移：總數明顯偏低（舊存檔枯竭）確定性補種並保證龍脈候選
+      w.normalizeVeinState(); // 補種後再裁決：品階/靈氣夾值、宗門靈脈重算
       for(const f of w.fallen){const dh=w.daoNum(f.daoHeart);
         f.daoHeart=Number.isFinite(dh)?Math.max(0,Math.min(100,Math.round(dh))):null;
         if(f.daoNote!==null&&typeof f.daoNote!=='string')f.daoNote=null;}
@@ -4782,7 +4988,7 @@ resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -5157,7 +5363,9 @@ btn.disabled=world.merit<c;});
         +' ｜ 歷代資源戰 '+(world.stats.resourceWars||0)+' 次（攻方得手 '+(world.stats.resourceWarWins||0)
         +'）· 龍脈爭奪 '+(world.stats.dragonWars||0)+' · 龍脈易主 '+(world.stats.dragonTransfers||0)
         +' · 洞天攻破 '+(world.stats.caveCaptured||0)+' · 建築建成 '+(world.stats.buildingsBuilt||0)
-        +' · 靈脈枯竭 '+(world.stats.veinExhausted||0)+' · 散修探洞 '+(world.stats.caveExplorations||0);
+        +' · 靈脈枯竭 '+(world.stats.veinExhausted||0)+' · 散修探洞 '+(world.stats.caveExplorations||0)
+        +' ｜ 🌿靈脈復甦 '+vs.revivals+' 次（新生靈脈 '+vs.newborn+' 處 · 🐉龍脈現世 '+vs.dragonAwakenings+' 次）'
+        +' · 下次復甦 '+(world.year>=vs.nextRevival?'待靈氣潮汐高點':'約第 '+vs.nextRevival+' 年');
       const veinListEl=$('vein-list');
       if(veinListEl){
         const topVein=[...world.sects].sort((x,y)=>(y.veinScore||0)-(x.veinScore||0)).slice(0,6);
