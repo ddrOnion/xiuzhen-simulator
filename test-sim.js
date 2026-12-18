@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -1500,6 +1500,85 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 人妖道侶' + st.humanDemonPartners + ' 內丹流通' + st.demonCoresTraded
     + (dc.court ? '；現存第' + dc.court.generation + '代妖皇' + dc.emperor.name
       + ' 關係' + Math.round(dc.relation) : '；期末無王庭') + '）');
+}
+
+
+/* 勢力邊緣渲染純函數：邊框偵測/斜紋/標籤避碰/王庭遮罩（不碰模擬狀態） */
+{
+  const assert = require('node:assert/strict');
+  // 全同勢力 3x3：只有外框 12 段，內部無邊
+  const full = territoryBorderSegments(new Array(9).fill(7), 3, 3);
+  assert.equal(full.length, 12, '3x3 全同勢力邊段=外框12');
+  assert.ok(full.every(seg => seg.owner === 7), '邊段 owner 正確');
+  // 兩勢力相鄰 2x2 [1,2;1,1]：勢力1 共8段、勢力2 共4段，交界雙方各一段
+  const mixed = territoryBorderSegments([1, 2, 1, 1], 2, 2);
+  assert.equal(mixed.length, 12, '2x2 混合勢力邊段總數');
+  assert.equal(mixed.filter(seg => seg.owner === 1).length, 8, '勢力1邊段數');
+  assert.equal(mixed.filter(seg => seg.owner === 2).length, 4, '勢力2邊段數');
+  assert.ok(mixed.some(seg => seg.owner === 1 && seg.x === 0 && seg.y === 0 && seg.dir === 'E'),
+    '交界處勢力1有東邊段');
+  assert.ok(mixed.some(seg => seg.owner === 2 && seg.x === 1 && seg.y === 0 && seg.dir === 'W'),
+    '交界處勢力2有西邊段');
+  // 孤格與無主：中心孤格4段、全無主0段、邊段座標在格界上
+  const lone = territoryBorderSegments([null, null, null, null, 9, null, null, null, null], 3, 3);
+  assert.equal(lone.length, 4, '孤格邊段=4');
+  assert.equal(territoryBorderSegments(new Array(9).fill(null), 3, 3).length, 0, '全無主無邊段');
+  for (const seg of mixed.concat(full, lone)) {
+    assert.ok(seg.x1 === seg.x2 || seg.y1 === seg.y2, '邊段為水平/垂直');
+    assert.ok(seg.x1 >= 0 && seg.x2 <= 3 && seg.y1 >= 0 && seg.y2 <= 3, '邊段座標有界');
+  }
+  // 斜紋規格：品階愈高紋愈密、填色與紋色愈濃；超界 rank 夾值
+  for (let r = 1; r < 4; r++) {
+    assert.ok(FACTION_HATCH_BY_RANK[r].spacing < FACTION_HATCH_BY_RANK[r - 1].spacing,
+      '品階愈高斜紋間距愈小');
+    assert.ok(FACTION_HATCH_BY_RANK[r].hatchAlpha > FACTION_HATCH_BY_RANK[r - 1].hatchAlpha,
+      '品階愈高斜紋愈濃');
+    assert.ok(FACTION_HATCH_BY_RANK[r].fillAlpha > FACTION_HATCH_BY_RANK[r - 1].fillAlpha,
+      '品階愈高填色愈濃');
+  }
+  assert.equal(factionHatchSpec(99).rank, 3, 'rank 超界夾至道統');
+  assert.equal(factionHatchSpec(-2).rank, 0, 'rank 負值夾至小宗門');
+  assert.equal(factionHatchSpec(undefined).rank, 0, 'rank 缺值預設小宗門');
+  // 斜紋線段：確定性、格內有界、間距愈小線段愈多
+  const h1 = hatchSegmentsForTile(3, 4, 0.5);
+  assert.deepEqual(h1, hatchSegmentsForTile(3, 4, 0.5), '斜紋確定性');
+  assert.ok(h1.length >= 2, '斜紋至少兩段');
+  for (const seg of h1)
+    for (const v of [seg.x1, seg.y1, seg.x2, seg.y2])
+      assert.ok(v >= 0 && v <= 1, '斜紋座標在格內');
+  assert.ok(hatchSegmentsForTile(3, 4, 0.25).length > h1.length, '間距小斜紋密');
+  // 標籤避碰：重疊者只留高 priority、不重疊者全留、數量封頂
+  const labels = factionLabelLayout([
+    { id: 'a', x: 0, y: 0, w: 50, h: 17, priority: 10 },
+    { id: 'b', x: 10, y: 2, w: 50, h: 17, priority: 30 },
+    { id: 'c', x: 200, y: 0, w: 50, h: 17, priority: 20 },
+    { id: 'd', x: 400, y: 0, w: 50, h: 17, priority: 1 },
+  ], 9, 2);
+  assert.deepEqual(labels, ['b', 'c', 'd'], '標籤避碰保留高優先且不重疊者');
+  assert.equal(factionLabelLayout([
+    { id: 'x', x: 0, y: 0, w: 10, h: 10, priority: 2 },
+    { id: 'y', x: 100, y: 0, w: 10, h: 10, priority: 1 },
+  ], 1, 2).length, 1, '標籤數量封頂');
+  // 王庭遮罩：半徑1十字5格、半徑5共81格、邊界裁切不溢出
+  assert.equal(demonCourtTerritoryMask(5, 5, 11, 11, 1).filter(Boolean).length, 5,
+    '王庭遮罩半徑1=5格');
+  assert.equal(demonCourtTerritoryMask(10, 10, 21, 21, 5).filter(Boolean).length, 81,
+    '王庭遮罩半徑5=81格');
+  const corner = demonCourtTerritoryMask(0, 0, 4, 4, 5);
+  assert.equal(corner.length, 16, '王庭遮罩邊界裁切長度正確');
+  assert.ok(corner[0], '王庭中心格在遮罩內');
+  // 實世界領地邊段：owner 皆為現存宗門（渲染不改模擬狀態）
+  if (world.sects.length) {
+    const ids = new Set(world.sects.map(s2 => s2.id));
+    const grid = world.tiles.map(t => (t.sectId && ids.has(t.sectId)) ? t.sectId : null);
+    const segs = territoryBorderSegments(grid, 96, 64);
+    assert.ok(segs.length > 0, '實世界領地有邊段');
+    assert.ok(segs.every(seg => ids.has(seg.owner)), '邊段 owner 皆現存宗門');
+    console.log('勢力邊緣通過（實世界邊段' + segs.length + ' 宗門' + world.sects.length
+      + '；合成格/斜紋/標籤/遮罩探針全過）');
+  } else {
+    console.log('勢力邊緣通過（合成格/斜紋/標籤/遮罩探針全過；本局尚無宗門）');
+  }
 }
 
 console.log('ALL ASSERTIONS PASSED');

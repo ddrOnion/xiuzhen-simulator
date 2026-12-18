@@ -124,6 +124,71 @@ const DEMON_COURT_MIN_TIER_SUM=16;  // 立庭妖王等階總和門檻
 const DEMON_RELATION_MIN=-100,DEMON_RELATION_MAX=100;
 const DEMON_HUMAN_ROLES={guest:'宗門客卿',rogue:'化形散修',spy:'潛伏細作',envoy:'妖族使者'};
 
+/* 勢力邊緣（地圖渲染）：領地邊框偵測、斜紋規格、標籤避碰皆為純函數，
+   不碰模擬狀態、不耗 RNG，Node 可直接測試；瀏覽器端只負責把結果畫到
+   預渲染的 offscreen 圖層，領地未變動時不重繪。 */
+const FACTION_HATCH_BY_RANK=[
+  {spacing:12,lineWidth:2,fillAlpha:0.16,hatchAlpha:0.20}, // 小宗門：疏紋淡填
+  {spacing:10,lineWidth:2,fillAlpha:0.19,hatchAlpha:0.26}, // 大宗門
+  {spacing:8, lineWidth:2.2,fillAlpha:0.22,hatchAlpha:0.33}, // 聖地
+  {spacing:6, lineWidth:2.4,fillAlpha:0.26,hatchAlpha:0.42}, // 道統：密紋濃填
+];
+function factionHatchSpec(rank){
+  const r=Math.max(0,Math.min(3,Math.floor(rank)||0));
+  return {...FACTION_HATCH_BY_RANK[r],rank:r};
+}
+/* ownerGrid: 長度 width*height，值為勢力 id（null/0/undefined=無主）。
+   回傳每格與「不同勢力或無主」相鄰的邊段，座標為格單位（乘 TILE 即像素），
+   dir 為該格的 N/E/S/W 邊。相鄰兩勢力之間雙方各有一段（各自上色）。 */
+function territoryBorderSegments(ownerGrid,width,height){
+  const segs=[];
+  const at=(x,y)=>(x<0||y<0||x>=width||y>=height)?null:(ownerGrid[y*width+x]||null);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const owner=at(x,y);if(owner===null)continue;
+    if(at(x,y-1)!==owner)segs.push({owner,x,y,dir:'N',x1:x,y1:y,x2:x+1,y2:y});
+    if(at(x+1,y)!==owner)segs.push({owner,x,y,dir:'E',x1:x+1,y1:y,x2:x+1,y2:y+1});
+    if(at(x,y+1)!==owner)segs.push({owner,x,y,dir:'S',x1:x,y1:y+1,x2:x+1,y2:y+1});
+    if(at(x-1,y)!==owner)segs.push({owner,x,y,dir:'W',x1:x,y1:y,x2:x,y2:y+1});
+  }
+  return segs;
+}
+/* 單格內的 45° 斜紋線段（格內 0..1 座標），相位依全域格座標對齊，
+   相鄰格的斜紋連續不斷；同輸入必同輸出（確定性）。 */
+function hatchSegmentsForTile(x,y,spacing){
+  const sp=spacing>0?spacing:0.5,phase=((x+y)%sp+sp)%sp,segs=[];
+  for(let c=phase-sp;c<2;c+=sp){
+    const pts=[];
+    const push=(u,v)=>{if(u>=-1e-9&&u<=1+1e-9&&v>=-1e-9&&v<=1+1e-9)pts.push([Math.min(1,Math.max(0,u)),Math.min(1,Math.max(0,v))]);};
+    push(c,0);push(c-1,1);push(0,c);push(1,c-1);
+    const uniq=pts.filter((q,i)=>pts.findIndex(r=>Math.abs(r[0]-q[0])<1e-9&&Math.abs(r[1]-q[1])<1e-9)===i);
+    if(uniq.length>=2)segs.push({x1:uniq[0][0],y1:uniq[0][1],x2:uniq[1][0],y2:uniq[1][1]});
+  }
+  return segs;
+}
+/* 標籤避碰：依 priority 由高至低貪婪接受不重疊（外擴 pad）的標籤盒，
+   回傳接受的 id（依 priority 順序），至多 maxLabels 個。 */
+function factionLabelLayout(items,maxLabels,pad){
+  const limit=maxLabels===undefined?8:maxLabels,expand=pad===undefined?2:pad;
+  const sorted=[...items].sort((a,b)=>(b.priority||0)-(a.priority||0));
+  const accepted=[],boxes=[];
+  for(const it of sorted){
+    if(accepted.length>=limit)break;
+    const box={x:it.x-expand,y:it.y-expand,w:it.w+expand*2,h:it.h+expand*2};
+    if(boxes.some(b=>box.x<b.x+b.w&&box.x+box.w>b.x&&box.y<b.y+b.h&&box.y+box.h>b.y))continue;
+    boxes.push(box);accepted.push(it.id);
+  }
+  return accepted;
+}
+/* 妖族王庭勢力範圍遮罩：以王庭所在地為圓心、radius 格為半徑的圓形勢力圈。 */
+function demonCourtTerritoryMask(cx,cy,width,height,radius){
+  const r=radius===undefined?5:radius,mask=new Array(width*height).fill(false);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const dx=x-cx,dy=y-cy;
+    if(dx*dx+dy*dy<=r*r)mask[y*width+x]=true;
+  }
+  return mask;
+}
+
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
    道統（魔道至尊）同陣營至多一席，挑戰者須實力明顯超越現任者方能易主。 */
@@ -5480,7 +5545,7 @@ demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -5574,24 +5639,350 @@ if(typeof document!=='undefined'){
   }
   buildSpeckle();
 
-  function draw(){
+  /* ============ 勢力邊緣（領地邊框・斜紋・旗幟標籤） ============
+     參考勢力圖式渲染：領地以宗門色半透明填色＋45° 斜紋（品階愈高紋愈密、
+     色愈濃），邊界逐格偵測後畫發光粗邊＋亮色核心線；妖族王庭為紫紅
+     虛線鋸齒邊＋反向斜紋。領地圖層預渲染至 offscreen canvas，只在領地/
+     品階/王庭位置變動（簽章改變）時重繪，hover 高亮與爭奪脈動走動態
+     疊加層，不觸發重繪。純渲染，不寫入存檔。 */
+  let factionLayerOn=true,hoverSectId=null,hoverDemonCourt=false;
+  let pinnedSectId=null,pinnedDemonCourt=false;
+  let terrainLayer=null,terrainLayerKey='';
+  let territoryLayer=null,territoryLayerSig='',territoryMeta=null;
+  let prevOwnerGrid=null,prevOwnerWorld=null,prevOwnerSeed=null;
+  const contestedTiles=new Map(); // idx -> 脈動截止時間（最近易主的格）
+  let contestedPulseScheduled=false,lastContestedPulse=0;
+  function invalidateMapCaches(){
+    terrainLayer=null;terrainLayerKey='';
+    territoryLayer=null;territoryLayerSig='';territoryMeta=null;
+    prevOwnerGrid=null;prevOwnerWorld=null;prevOwnerSeed=null;
+    contestedTiles.clear();
+    hoverSectId=null;hoverDemonCourt=false;pinnedSectId=null;pinnedDemonCourt=false;
+  }
+  function hexRgb(hex){
+    const n=parseInt(String(hex).replace('#',''),16);
+    return [(n>>16)&255,(n>>8)&255,n&255];
+  }
+  function rgba(hex,a){const c=hexRgb(hex);return `rgba(${c[0]},${c[1]},${c[2]},${a})`;}
+  function mixHex(hex,target,t){
+    const a=hexRgb(hex),b=hexRgb(target);
+    return `rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*t)).join(',')})`;
+  }
+  function makeLayerCanvas(){
+    const c=document.createElement('canvas');
+    c.width=canvas.width;c.height=canvas.height;return c;
+  }
+  function ensureTerrainLayer(){
+    const key=world.seed+'|'+world.tiles.length;
+    if(terrainLayer&&terrainLayerKey===key)return terrainLayer;
+    terrainLayer=makeLayerCanvas();terrainLayerKey=key;
+    const g=terrainLayer.getContext('2d');
     for(const t of world.tiles){
       const base=TERRAINS[t.type];
-      ctx.fillStyle=t.type==='ocean'&&t.elev<0.20?base.deep:base.color;
-      ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);
-      for(const s of speckle[t.y*W+t.x]){
-        ctx.fillStyle=shade(base.color,s.d);
-        ctx.fillRect(t.x*TILE+s.x,t.y*TILE+s.y,1,1);
+      g.fillStyle=t.type==='ocean'&&t.elev<0.20?base.deep:base.color;
+      g.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);
+      for(const sp of speckle[t.y*W+t.x]){
+        g.fillStyle=shade(base.color,sp.d);
+        g.fillRect(t.x*TILE+sp.x,t.y*TILE+sp.y,1,1);
       }
       if(t.type==='mountain'||t.type==='spiritMt'||t.type==='snow'||t.type==='volcano'){
-        ctx.fillStyle=t.type==='snow'?'#ffffff':t.type==='volcano'?'#ff6b35':t.type==='spiritMt'?'#b8ffe9':'#c9c9d1';
-        ctx.fillRect(t.x*TILE+3,t.y*TILE+1,2,2);
-        ctx.fillRect(t.x*TILE+2,t.y*TILE+3,4,2);
+        g.fillStyle=t.type==='snow'?'#ffffff':t.type==='volcano'?'#ff6b35':t.type==='spiritMt'?'#b8ffe9':'#c9c9d1';
+        g.fillRect(t.x*TILE+3,t.y*TILE+1,2,2);
+        g.fillRect(t.x*TILE+2,t.y*TILE+3,4,2);
       }
       if(t.type==='forest'||t.type==='bamboo'){
-        ctx.fillStyle=t.type==='forest'?'#26532e':'#3f7d43';
-        ctx.fillRect(t.x*TILE+1,t.y*TILE+2,2,3);ctx.fillRect(t.x*TILE+5,t.y*TILE+4,2,3);
+        g.fillStyle=t.type==='forest'?'#26532e':'#3f7d43';
+        g.fillRect(t.x*TILE+1,t.y*TILE+2,2,3);g.fillRect(t.x*TILE+5,t.y*TILE+4,2,3);
       }
+    }
+    return terrainLayer;
+  }
+  function ownerGridNow(){
+    const ids=new Set(world.sects.map(s=>s.id));
+    return world.tiles.map(t=>(t.sectId&&ids.has(t.sectId))?t.sectId:null);
+  }
+  function territorySignature(ownerGrid){
+    let h=2166136261;
+    const mix=v=>{h^=v|0;h=Math.imul(h,16777619);};
+    for(const o of ownerGrid)mix(o||0);
+    for(const s of world.sects){mix(s.id);mix((s.rank||0)+1);for(const ch of String(s.color))mix(ch.charCodeAt(0));}
+    if(world.demonCourt){mix(world.demonCourt.x+1);mix(world.demonCourt.y+1);mix(world.demonCourt.generation||1);}
+    return (h>>>0).toString(36)+'|'+world.sects.length+'|'+(world.demonCourt?1:0);
+  }
+  const hatchPatternCache=new Map(); // 斜紋圖案依顏色/規格快取，重繪圖層不重建
+  function hatchPattern(g,color,spec,reverse){
+    const cacheKey=color+'|'+spec.spacing+'|'+spec.lineWidth+'|'+spec.hatchAlpha+'|'+(reverse?1:0);
+    if(hatchPatternCache.has(cacheKey))return hatchPatternCache.get(cacheKey);
+    const size=Math.max(4,Math.round(spec.spacing));
+    const c=document.createElement('canvas');c.width=size;c.height=size;
+    const p=c.getContext('2d');
+    p.strokeStyle=rgba(color,spec.hatchAlpha);p.lineWidth=spec.lineWidth;p.lineCap='square';
+    p.beginPath();
+    for(const off of [-size,0,size]){
+      if(reverse){p.moveTo(off,0);p.lineTo(off+size,size);}
+      else{p.moveTo(off+size,0);p.lineTo(off,size);}
+    }
+    p.stroke();
+    const pattern=g.createPattern(c,'repeat');
+    hatchPatternCache.set(cacheKey,pattern);
+    return pattern;
+  }
+  function strokeBorderSegments(g,segs,style,width,opts){
+    opts=opts||{};
+    g.save();
+    g.strokeStyle=style;g.lineWidth=width;g.lineCap='round';g.lineJoin='round';
+    if(opts.dash)g.setLineDash(opts.dash);
+    if(opts.shadow){g.shadowColor=opts.shadow;g.shadowBlur=opts.shadowBlur||6;}
+    g.beginPath();
+    for(const seg of segs){
+      const x1=seg.x1*TILE,y1=seg.y1*TILE,x2=seg.x2*TILE,y2=seg.y2*TILE;
+      g.moveTo(x1,y1);
+      if(opts.jagged){
+        const dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1;
+        const sign=((seg.x*31+seg.y*17+seg.dir.charCodeAt(0))%2)?1:-1;
+        g.lineTo((x1+x2)/2-dy/len*1.3*sign,(y1+y2)/2+dx/len*1.3*sign);
+      }
+      g.lineTo(x2,y2);
+    }
+    g.stroke();
+    g.restore();
+  }
+  function borderCornerDots(g,segs,style,radius){
+    const counts=new Map();
+    for(const seg of segs){
+      for(const pt of [[seg.x1,seg.y1],[seg.x2,seg.y2]]){
+        const k=pt[0]+','+pt[1];counts.set(k,(counts.get(k)||0)+1);
+      }
+    }
+    g.save();g.fillStyle=style;g.beginPath();
+    for(const [k,n] of counts){
+      if(n===2)continue; // 直線/轉角由圓頭線帽銜接，端點與 T 型交會補圓點
+      const [x,y]=k.split(',').map(Number);
+      g.moveTo(x*TILE+radius,y*TILE);
+      g.arc(x*TILE,y*TILE,radius,0,Math.PI*2);
+    }
+    g.fill();g.restore();
+  }
+  function buildTerritoryLayer(ownerGrid){
+    territoryLayer=makeLayerCanvas();
+    const g=territoryLayer.getContext('2d');
+    const sectById=new Map(world.sects.map(s=>[s.id,s]));
+    const tilesByOwner=new Map();
+    ownerGrid.forEach((owner,idx)=>{
+      if(owner===null)return;
+      if(!tilesByOwner.has(owner))tilesByOwner.set(owner,[]);
+      tilesByOwner.get(owner).push(idx);
+    });
+    // 宗門填色＋斜紋（圖案以畫布原點對齊，跨格連續如勢力圖條紋省分）
+    for(const [owner,idxs] of tilesByOwner){
+      const sect=sectById.get(owner);if(!sect)continue;
+      const spec=factionHatchSpec(sect.rank||0);
+      g.fillStyle=rgba(sect.color,spec.fillAlpha);
+      for(const idx of idxs){const t=world.tiles[idx];g.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);}
+      g.fillStyle=hatchPattern(g,sect.color,spec,false);
+      for(const idx of idxs){const t=world.tiles[idx];g.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);}
+    }
+    // 妖族王庭勢力圈：紫紅填色＋反向斜紋，與宗門領地重疊處交叉紋示爭奪
+    let demonMask=null,demonSegments=[];
+    if(world.demonCourt){
+      demonMask=demonCourtTerritoryMask(world.demonCourt.x,world.demonCourt.y,W,H,5);
+      const spec={spacing:7,lineWidth:2.2,fillAlpha:0.13,hatchAlpha:0.34};
+      const pattern=hatchPattern(g,'#ff4d6d',spec,true);
+      demonMask.forEach((on,idx)=>{
+        if(!on)return;const t=world.tiles[idx];
+        g.fillStyle=rgba('#9d4edd',spec.fillAlpha);
+        g.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);
+        g.fillStyle=pattern;
+        g.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);
+        if(ownerGrid[idx]!==null){ // 人妖重疊＝爭奪前線，交叉紋
+          g.strokeStyle='rgba(255,235,235,0.30)';g.lineWidth=1.1;
+          g.beginPath();
+          g.moveTo(t.x*TILE,t.y*TILE);g.lineTo(t.x*TILE+TILE,t.y*TILE+TILE);
+          g.moveTo(t.x*TILE+TILE,t.y*TILE);g.lineTo(t.x*TILE,t.y*TILE+TILE);
+          g.stroke();
+        }
+      });
+      demonSegments=territoryBorderSegments(demonMask.map(on=>on?'demon':null),W,H);
+    }
+    // 宗門邊緣：暗色襯底＋宗門色發光粗邊＋亮色核心線
+    const allSegments=territoryBorderSegments(ownerGrid,W,H);
+    const bordersByOwner=new Map();
+    for(const seg of allSegments){
+      if(!bordersByOwner.has(seg.owner))bordersByOwner.set(seg.owner,[]);
+      bordersByOwner.get(seg.owner).push(seg);
+    }
+    for(const [owner,segs] of bordersByOwner){
+      const sect=sectById.get(owner);if(!sect)continue;
+      strokeBorderSegments(g,segs,'rgba(4,8,12,0.55)',3.4);
+      strokeBorderSegments(g,segs,rgba(sect.color,0.45),4.6,{shadow:sect.color,shadowBlur:6});
+      const core=mixHex(sect.color,'#ffffff',0.55);
+      strokeBorderSegments(g,segs,core,1.7);
+      borderCornerDots(g,segs,core,0.95);
+    }
+    // 王庭邊緣：紫色光暈＋粉紅虛線鋸齒核心，與宗門實線邊區分
+    if(demonSegments.length){
+      strokeBorderSegments(g,demonSegments,'rgba(157,78,221,0.50)',5,{jagged:true,dash:[5,3],shadow:'#9d4edd',shadowBlur:7});
+      strokeBorderSegments(g,demonSegments,'#ff5d8f',1.8,{jagged:true,dash:[5,3]});
+    }
+    territoryMeta={ownerGrid,bordersByOwner,demonMask,demonSegments,tilesByOwner};
+    return territoryLayer;
+  }
+  function ensureTerritoryLayer(){
+    const ownerGrid=ownerGridNow();
+    const sig=territorySignature(ownerGrid);
+    if(territoryLayer&&territoryLayerSig===sig)return territoryLayer;
+    // 最近易主的格標記為爭奪中（脈動交叉紋，純渲染狀態不入存檔）
+    if(prevOwnerGrid&&prevOwnerWorld===world&&prevOwnerSeed===world.seed){
+      const until=Date.now()+6000;
+      ownerGrid.forEach((owner,idx)=>{
+        if(owner!==prevOwnerGrid[idx]&&(owner!==null||prevOwnerGrid[idx]!==null))
+          contestedTiles.set(idx,until);
+      });
+    }
+    prevOwnerGrid=ownerGrid;prevOwnerWorld=world;prevOwnerSeed=world.seed;
+    territoryLayerSig=sig;
+    return buildTerritoryLayer(ownerGrid);
+  }
+  function scheduleContestedPulse(){
+    if(contestedPulseScheduled||!factionLayerOn||!contestedTiles.size)return;
+    if(typeof requestAnimationFrame!=='function')return;
+    contestedPulseScheduled=true;
+    requestAnimationFrame(ts=>{
+      contestedPulseScheduled=false;
+      if(!factionLayerOn)return;
+      if(ts-lastContestedPulse<90){scheduleContestedPulse();return;}
+      lastContestedPulse=ts;
+      const now=Date.now();
+      for(const [idx,until] of contestedTiles)if(until<=now)contestedTiles.delete(idx);
+      if(contestedTiles.size){draw();scheduleContestedPulse();}
+    });
+  }
+  function drawContestedTiles(){
+    if(!contestedTiles.size)return;
+    const now=Date.now();
+    const alpha=0.30+0.28*(0.5+0.5*Math.sin(now/280));
+    ctx.save();
+    ctx.strokeStyle=`rgba(255,84,84,${alpha.toFixed(3)})`;ctx.lineWidth=1.5;ctx.lineCap='round';
+    ctx.beginPath();
+    for(const idx of contestedTiles.keys()){
+      const t=world.tiles[idx];if(!t)continue;
+      ctx.moveTo(t.x*TILE+0.5,t.y*TILE+0.5);ctx.lineTo(t.x*TILE+TILE-0.5,t.y*TILE+TILE-0.5);
+      ctx.moveTo(t.x*TILE+TILE-0.5,t.y*TILE+0.5);ctx.lineTo(t.x*TILE+0.5,t.y*TILE+TILE-0.5);
+    }
+    ctx.stroke();ctx.restore();
+    scheduleContestedPulse();
+  }
+  function highlightFaction(ownerId,isDemon){
+    if(!territoryMeta)return;
+    const idxs=isDemon
+      ?(territoryMeta.demonMask?territoryMeta.demonMask.map((on,i)=>on?i:-1).filter(i=>i>=0):[])
+      :(territoryMeta.tilesByOwner.get(ownerId)||[]);
+    const segs=isDemon?territoryMeta.demonSegments:(territoryMeta.bordersByOwner.get(ownerId)||[]);
+    const sect=isDemon?null:world.sectById(ownerId);
+    const color=isDemon?'#ff5d8f':(sect?sect.color:'#ffffff');
+    ctx.save();
+    ctx.fillStyle=isDemon?'rgba(255,93,143,0.16)':rgba(color,0.20);
+    for(const idx of idxs){const t=world.tiles[idx];ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);}
+    ctx.fillStyle='rgba(255,255,255,0.10)';
+    for(const idx of idxs){const t=world.tiles[idx];ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);}
+    strokeBorderSegments(ctx,segs,rgba(color,0.65),6.5,{jagged:isDemon,dash:isDemon?[5,3]:null,shadow:color,shadowBlur:9});
+    strokeBorderSegments(ctx,segs,'#ffffff',2.1,{jagged:isDemon,dash:isDemon?[5,3]:null});
+    ctx.restore();
+  }
+  function drawFactionHighlight(){
+    const sectId=hoverSectId!==null?hoverSectId:pinnedSectId;
+    if(sectId!==null)highlightFaction(sectId,false);
+    if(hoverDemonCourt||pinnedDemonCourt)highlightFaction(null,true);
+  }
+  function roundedRectPath(g,x,y,w,h,r){
+    g.beginPath();
+    g.moveTo(x+r,y);g.lineTo(x+w-r,y);g.arcTo(x+w,y,x+w,y+r,r);
+    g.lineTo(x+w,y+h-r);g.arcTo(x+w,y+h,x+w-r,y+h,r);
+    g.lineTo(x+r,y+h);g.arcTo(x,y+h,x,y+h-r,r);
+    g.lineTo(x,y+r);g.arcTo(x,y,x+r,y,r);g.closePath();
+  }
+  function drawFactionFlag(cx,cy,color,icon,scale){
+    const k=scale||1;
+    ctx.save();
+    ctx.strokeStyle='rgba(8,12,16,0.9)';ctx.lineWidth=2*k;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(cx,cy+5*k);ctx.lineTo(cx,cy-15*k);ctx.stroke();
+    ctx.strokeStyle='#e8e2d0';ctx.lineWidth=1.1*k;
+    ctx.beginPath();ctx.moveTo(cx,cy+5*k);ctx.lineTo(cx,cy-15*k);ctx.stroke();
+    ctx.beginPath(); // 旗面：宗門色三角燕尾旗
+    ctx.moveTo(cx,cy-15*k);ctx.lineTo(cx+14*k,cy-11.5*k);ctx.lineTo(cx+10.5*k,cy-8*k);
+    ctx.lineTo(cx+14*k,cy-4.5*k);ctx.lineTo(cx,cy-1*k);ctx.closePath();
+    ctx.fillStyle=color;ctx.fill();
+    ctx.strokeStyle='rgba(4,8,12,0.85)';ctx.lineWidth=1;ctx.stroke();
+    ctx.beginPath();ctx.arc(cx,cy+5*k,5.2*k,0,Math.PI*2); // 品階徽記
+    ctx.fillStyle='rgba(8,14,18,0.92)';ctx.fill();
+    ctx.strokeStyle=color;ctx.lineWidth=1.4;ctx.stroke();
+    ctx.font=`${Math.round(8*k)}px serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(icon,cx,cy+5.5*k);
+    ctx.restore();
+  }
+  function drawFactionFlags(){
+    if(!factionLayerOn)return;
+    const items=[];
+    for(const s of world.sects){
+      const cx=s.x*TILE+4,cy=s.y*TILE+4;
+      const label=`${SECT_RANKS[s.rank||0].icon} ${s.name}`;
+      ctx.font='bold 11px "Noto Serif TC",serif';
+      const w=Math.ceil(ctx.measureText(label).width)+16,h=17;
+      const lx=Math.max(2,Math.min(canvas.width-w-2,cx-w/2));
+      const ly=cy-38<2?cy+14:cy-38;
+      const boosted=(s.id===hoverSectId||s.id===pinnedSectId)?1000000:0;
+      items.push({id:'sect-'+s.id,sect:s,cx,cy,label,color:s.color,x:lx,y:ly,w,h,
+        priority:boosted+(s.rank||0)*10000+s.territory.size*4+(s.prestige||0)});
+    }
+    if(world.demonCourt){
+      const c=world.demonCourt,cx=c.x*TILE+4,cy=c.y*TILE+4;
+      const label='👑 妖族王庭';
+      ctx.font='bold 11px "Noto Serif TC",serif';
+      const w=Math.ceil(ctx.measureText(label).width)+16,h=17;
+      items.push({id:'demon-court',demon:true,cx,cy,label,color:'#ff5d8f',
+        x:Math.max(2,Math.min(canvas.width-w-2,cx-w/2)),y:cy-42<2?cy+16:cy-42,w,h,
+        priority:(hoverDemonCourt||pinnedDemonCourt?1000000:0)+50000});
+    }
+    const owner=world.basinOwner();
+    if(owner){
+      const cx=owner.x*TILE+4,cy=owner.y*TILE+4,label=`⭐ ${owner.name}`;
+      ctx.font='bold 11px "Noto Serif TC",serif';
+      const w=Math.ceil(ctx.measureText(label).width)+16,h=17;
+      items.push({id:'protagonist',protagonist:owner,cx,cy,label,color:'#ffd60a',
+        x:Math.max(2,Math.min(canvas.width-w-2,cx-w/2)),y:cy-38<2?cy+14:cy-38,w,h,
+        priority:900000});
+    }
+    const labeled=new Set(factionLabelLayout(items,9,2));
+    for(const it of items){
+      if(it.sect)drawFactionFlag(it.cx,it.cy,it.color,SECT_RANKS[it.sect.rank||0].icon,1);
+      else if(it.demon)drawFactionFlag(it.cx,it.cy,it.color,'庭',1.25);
+      else if(it.protagonist)drawFactionFlag(it.cx,it.cy,it.color,'⭐',0.95);
+    }
+    for(const it of items){
+      if(!labeled.has(it.id))continue;
+      ctx.save();
+      roundedRectPath(ctx,it.x,it.y,it.w,it.h,5);
+      ctx.fillStyle='rgba(5,10,14,0.84)';ctx.fill();
+      ctx.strokeStyle=it.color;ctx.lineWidth=1.2;ctx.stroke();
+      ctx.fillStyle=it.color;ctx.fillRect(it.x+2,it.y+3,3,it.h-6);
+      ctx.font='bold 11px "Noto Serif TC",serif';
+      ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.shadowColor='rgba(0,0,0,0.9)';ctx.shadowBlur=3;
+      ctx.fillStyle='#ffffff';
+      ctx.fillText(it.label,it.x+it.w/2+2,it.y+it.h/2+0.5);
+      ctx.restore();
+    }
+  }
+
+
+  function draw(){
+    ctx.drawImage(ensureTerrainLayer(),0,0);
+    if(factionLayerOn){
+      ctx.drawImage(ensureTerritoryLayer(),0,0);
+      drawContestedTiles();
+      drawFactionHighlight();
+    }
+    for(const t of world.tiles){
       if(t.resource){
         const r=RESOURCES[t.resource];
         ctx.fillStyle=r.color;
@@ -5600,12 +5991,6 @@ if(typeof document!=='undefined'){
         ctx.fillText(r.icon,t.x*TILE+4,t.y*TILE+4.5);
         ctx.shadowBlur=0;
       }
-    }
-    // 宗門領地（半透明勢力色塊）
-    for(const s of world.sects){
-      ctx.globalAlpha=0.30;ctx.fillStyle=s.color;
-      for(const idx of s.territory){const t=world.tiles[idx];ctx.fillRect(t.x*TILE,t.y*TILE,TILE,TILE)}
-      ctx.globalAlpha=1;
     }
     // 洞天福地開發標記（金色「洞」）與龍脈光環
     for(const t of world.tiles){
@@ -5627,12 +6012,7 @@ if(typeof document!=='undefined'){
       ctx.fillStyle='#a33b2e';ctx.fillRect(x,y+2,8,2);ctx.fillRect(x+2,y+1,4,1);
       ctx.fillStyle='#ffd98a';ctx.fillRect(x+3,y+5,2,2);
     }
-    // 宗門駐地
-    for(const s of world.sects){
-      const x=s.x*TILE,y=s.y*TILE;
-      ctx.strokeStyle=s.color;ctx.lineWidth=1.6;
-      ctx.strokeRect(x+0.5,y+0.5,7,7);
-    }
+    // 宗門駐地改以旗幟標記（drawFactionFlags，繪於最上層）
     // 妖王巢穴領地與標記
 for(const k of world.demonKings){
 if(!k.alive)continue;
@@ -5650,10 +6030,7 @@ ctx.fillText('妖',x,y+0.5);
 }
 // 妖族王庭標記（金冠「庭」+王庭勢力圈）
 if(world.demonCourt){const c=world.demonCourt,x=c.x*TILE+4,y=c.y*TILE+4;
-ctx.globalAlpha=0.08;ctx.fillStyle='#e05a4e';
-ctx.beginPath();ctx.arc(x,y,TILE*5,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
-ctx.strokeStyle='#ffd60a';ctx.lineWidth=1.6;ctx.setLineDash([4,3]);
-ctx.beginPath();ctx.arc(x,y,TILE*5,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+// 王庭勢力圈改由勢力圖層繪製（紫紅斜紋＋虛線鋸齒邊），此處只留中心徽記
 ctx.fillStyle='#4a1410';ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.fill();
 ctx.strokeStyle='#ffd60a';ctx.lineWidth=1.4;ctx.stroke();
 ctx.fillStyle='#ffd60a';ctx.font='bold 8px serif';ctx.textAlign='center';ctx.textBaseline='middle';
@@ -5671,10 +6048,19 @@ ctx.fillText('庭',x,y+0.5);}
       ctx.shadowBlur=0;
     }
     const owner=world.basinOwner();
-    if(owner){
+    if(owner){ // 主角標記：金色雙圈＋菱形，與宗門旗幟區分
+      const ox=owner.x*TILE+4,oy=owner.y*TILE+4;
       ctx.save();
       ctx.strokeStyle='#ffe179';ctx.lineWidth=2;
-      ctx.beginPath();ctx.arc(owner.x*TILE+4,owner.y*TILE+4,9,0,Math.PI*2);ctx.stroke();
+      ctx.shadowColor='#ffd60a';ctx.shadowBlur=7;
+      ctx.beginPath();ctx.arc(ox,oy,9,0,Math.PI*2);ctx.stroke();
+      ctx.lineWidth=1.1;ctx.strokeStyle='rgba(255,214,10,0.75)';
+      ctx.beginPath();ctx.arc(ox,oy,12,0,Math.PI*2);ctx.stroke();
+      ctx.shadowBlur=0;ctx.fillStyle='#ffd60a';
+      ctx.beginPath();
+      ctx.moveTo(ox,oy-15);ctx.lineTo(ox+4,oy-11);ctx.lineTo(ox,oy-7);ctx.lineTo(ox-4,oy-11);
+      ctx.closePath();ctx.fill();
+      ctx.strokeStyle='rgba(4,8,12,0.85)';ctx.lineWidth=0.8;ctx.stroke();
       ctx.restore();
     }
     // 道侶同行愛心標記（相伴左右的道侶對，上限防渲染負擔）
@@ -5713,6 +6099,7 @@ ctx.fillText('庭',x,y+0.5);}
       ctx.shadowColor='#3ec6a7';ctx.shadowBlur=3;
       ctx.fillText('閉',x,y);ctx.shadowBlur=0;marks++;
     }}
+    drawFactionFlags(); // 勢力旗幟與名稱標籤繪於最上層
   }
 
   function fmt(n){return n.toLocaleString('zh-TW')}
@@ -5854,7 +6241,7 @@ btn.disabled=world.merit<c;});
         +' 次 · 大陣告破 '+(world.stats.arrayBroken||0)+' 次';
     }
     $('sect-list').innerHTML=sects.length?sects.map(s=>
-      `<li><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''}${s.veinBest?' <span class="meta">'+(s.dragonVeins?'🐉龍脈':'⛰'+VEIN_GRADES[s.veinBest].name)+'·靈氣'+Math.round(s.veinAvgQi||0)+'</span>':''}${world.buildingTotal(s)?' <span class="meta">🏯洞天建築'+world.buildingTotal(s)+'級</span>':''} <span class="meta">[${s.alignment}]</span>
+      `<li class="faction-row${pinnedSectId===s.id?' map-highlighted':''}" data-sect-id="${s.id}" title="點選在地圖高亮此宗門勢力"><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''}${s.veinBest?' <span class="meta">'+(s.dragonVeins?'🐉龍脈':'⛰'+VEIN_GRADES[s.veinBest].name)+'·靈氣'+Math.round(s.veinAvgQi||0)+'</span>':''}${world.buildingTotal(s)?' <span class="meta">🏯洞天建築'+world.buildingTotal(s)+'級</span>':''} <span class="meta">[${s.alignment}]</span>
        <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · ${(()=>{const c=world.coreTechnique(s);return c?'📜《'+c.name+'》'+TECHNIQUE_GRADES[c.grade].name+' · ':''})()}💰${fmt(Math.round(s.wealth||0))}靈石${s.guardianBeast?' · 🐺護宗'+s.guardianBeast:''} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 👑掌門${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老${(s.elderIds||[]).length}人 · 凝聚力${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規${Math.round(s.discipline===undefined?55:s.discipline)}${(s.internalTension||0)>=55?' · ⚠內鬥張力'+Math.round(s.internalTension):''} · 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年${world.karmaIcon(s)?' · '+world.karmaIcon(s):''} · 共業善${Math.round(s.karmaGood||0)}/惡${Math.round(s.karmaBad||0)}</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
 
@@ -6148,7 +6535,7 @@ const daoEl=$('dao-stats');
       `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
     const resHtml=Object.entries(RESOURCES).map(([k,r])=>
       `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
-    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#ffd60a">庭</span>＝妖族王庭 · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈</span>';
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 斜紋填色＋發光邊緣＝宗門勢力範圍（紋愈密品階愈高，旗幟為山門） · <span style="color:#ff5d8f">紫紅虛線鋸齒邊</span>＝妖族王庭勢力 · 紅色交叉紋＝最近易主的爭奪地 · 懸停或點宗門榜可高亮勢力 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#ffd60a">庭</span>＝妖族王庭 · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈</span>';
   }
 
   function refresh(){draw();renderPanels()}
@@ -6179,12 +6566,32 @@ const daoEl=$('dao-stats');
   });
   document.querySelector('.speed-btn[data-speed="1"]').classList.add('active');
   $('btn-step').onclick=()=>step(1);
+  const factionToggle=$('btn-faction-layer');
+  if(factionToggle){
+    factionToggle.classList.toggle('active',factionLayerOn);
+    factionToggle.setAttribute('aria-pressed',String(factionLayerOn));
+    factionToggle.onclick=()=>{
+      factionLayerOn=!factionLayerOn;
+      factionToggle.classList.toggle('active',factionLayerOn);
+      factionToggle.setAttribute('aria-pressed',String(factionLayerOn));
+      factionToggle.textContent=factionLayerOn?'🗺 勢力圖層：開':'🗺 勢力圖層：關';
+      draw();
+    };
+  }
+  $('sect-list').addEventListener('click',ev=>{
+    const row=ev.target.closest('[data-sect-id]');
+    if(!row)return;
+    const id=Number(row.dataset.sectId);
+    pinnedSectId=pinnedSectId===id?null:id;
+    if(pinnedSectId!==null)pinnedDemonCourt=false;
+    draw();renderPanels();
+  });
 
   function regen(seed){
     world=new World(seed);
     $('seed-input').value=world.seed;
     updateUrlSeed(); // 重塑天地同步更新 URL 種子
-    buildSpeckle();renderLegend();refresh();
+    buildSpeckle();invalidateMapCaches();renderLegend();refresh();
     saveWorld(false); // 新世界立即存檔，重新整理續玩此世界（同時解除自動存檔暫停）
     setSaveStatus('🌍 已重塑天地（種子：'+world.seed+'）並自動存檔');
   }
@@ -6200,7 +6607,7 @@ const daoEl=$('dao-stats');
     updateUrlSeed();
     world.log('📂 已讀取第 '+world.year+' 年存檔，時光倒流，天地重演。','major');
     autosavePaused=false;
-    buildSpeckle();renderLegend();refresh();
+    buildSpeckle();invalidateMapCaches();renderLegend();refresh();
     setSaveStatus('📂 已讀檔：第 '+world.year+' 年（種子：'+world.seed+'）');
   };
   $('btn-clear-save').onclick=()=>{
@@ -6225,16 +6632,24 @@ const daoEl=$('dao-stats');
     const y=Math.floor((ev.clientY-rect.top)/rect.height*H);
     const t=world.tile(x,y);
     if(!t){tooltip.hidden=true;return}
+    const nextHoverSect=(t.sectId&&world.sectById(t.sectId))?t.sectId:null;
+    const nextHoverDemon=!!(world.demonCourt
+      &&(x-world.demonCourt.x)*(x-world.demonCourt.x)
+      +(y-world.demonCourt.y)*(y-world.demonCourt.y)<=25);
+    if(nextHoverSect!==hoverSectId||nextHoverDemon!==hoverDemonCourt){
+      hoverSectId=nextHoverSect;hoverDemonCourt=nextHoverDemon;draw();
+    }
     let html=`<b>${TERRAINS[t.type].name}</b>`;
     if(t.resource)html+=`<br><span style="color:${RESOURCES[t.resource].color}">${RESOURCES[t.resource].icon} ${RESOURCES[t.resource].name}</span><br>${RESOURCES[t.resource].desc}`;
     if(t.veinGrade)html+=`<br>⛰ ${VEIN_GRADES[t.veinGrade].name} · 靈氣 ${Math.round(t.veinQi||0)}/100${(t.veinQi||0)<15?' · ⚠枯竭':''}${t.resource==='paradise'?' · ✦洞天開發 Lv.'+(t.caveLevel||0):''}`;
     if(t.village)html+=`<br>🏠 ${t.village.name}（人口 ${fmt(t.village.pop)}）`;
-    if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br><span style="color:${s.color}">⬢ ${s.name} 領地</span>（${s.alignment} · 弟子 ${fmt(s.disciples)} · 領地 ${s.territory.size} 格）<br>👑掌門 ${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老 ${(s.elderIds||[]).length} 人 · 凝聚力 ${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規 ${Math.round(s.discipline===undefined?55:s.discipline)}${s.veinBest?'<br>⛰ 宗門靈脈：'+VEIN_GRADES[s.veinBest].name+'等 '+(s.veinCount||0)+' 處 · 平均靈氣 '+Math.round(s.veinAvgQi||0)+(world.buildingTotal(s)?' · 🏯洞天建築 '+world.buildingTotal(s)+' 級':''):''}`;}
+    if(t.sectId){const s=world.sectById(t.sectId);if(s)html+=`<br><span style="color:${s.color}">⬢ ${s.name} 領地</span>（${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)} · ${s.alignment} · 弟子 ${fmt(s.disciples)} · 領地 ${s.territory.size} 格）<br>👑掌門 ${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老 ${(s.elderIds||[]).length} 人 · 凝聚力 ${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規 ${Math.round(s.discipline===undefined?55:s.discipline)}${s.veinBest?'<br>⛰ 宗門靈脈：'+VEIN_GRADES[s.veinBest].name+'等 '+(s.veinCount||0)+' 處 · 平均靈氣 '+Math.round(s.veinAvgQi||0)+(world.buildingTotal(s)?' · 🏯洞天建築 '+world.buildingTotal(s)+' 級':''):''}`;}
     for(const k of world.demonKings){
 if(k.alive&&Math.abs(k.x-x)<=1&&Math.abs(k.y-y)<=1){
 const gs=k.state==='guardian'?world.sectById(k.sectId):null;
 html+='<br><span style="color:#ff8a5c">🐺 '+world.demonLabel(k)+'</span><br>'+k.age+'歲 · '+(k.courtRole==='emperor'?'妖族王庭妖皇':k.courtRole==='prince'?'王庭諸侯':k.courtRole==='rebel'?'叛王割據':gs?'【'+gs.name+'】護宗靈獸（忠誠'+Math.round(k.guardianLoyalty||0)+'）':'盤踞妖獸巢穴，統御群妖')+(k.humanRole?' · '+(DEMON_HUMAN_ROLES[k.humanRole]||k.humanRole):'')+' · 巢穴積蓄 '+fmt(Math.round(k.hoard))+' 靈石';
 }}
+if(hoverDemonCourt&&world.demonCourt)html+='<br><span style="color:#ff5d8f">👑 妖族王庭勢力</span>（第'+world.demonCourt.generation+'代妖皇 · 威望 '+Math.round(world.demonCourt.prestige||0)+' · 人妖關係 '+Math.round(world.demonCourt.relation||0)+'）';
 const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
       .sort((a,b)=>b.realm-a.realm).slice(0,4);
     for(const a of here)html+=`<br>· ${a.name}（${REALMS[a.realm].name}，${a.age}歲）${world.sects.some(s=>s.leaderId===a.id)?' 👑掌門':''}${world.isSecluded(a)?' 🧘閉關中（至第'+a.seclusionUntil+'年）':''} · 道心${Math.round(world.daoHeartOf(a))}${(a.bottleneck||0)>=40?' · 瓶頸'+Math.round(a.bottleneck):''}${a.masterName?' · 🎓師從'+a.masterName:''}${(a.discipleIds||[]).length?' · 弟子'+a.discipleIds.length+'人':''}`;
@@ -6243,7 +6658,26 @@ const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
     tooltip.style.left=Math.min(wrap.width-270,ev.clientX-wrap.left+14)+'px';
     tooltip.style.top=(ev.clientY-wrap.top+14)+'px';
   });
-  canvas.addEventListener('mouseleave',()=>tooltip.hidden=true);
+  canvas.addEventListener('mouseleave',()=>{
+    tooltip.hidden=true;
+    if(hoverSectId!==null||hoverDemonCourt){hoverSectId=null;hoverDemonCourt=false;draw();}
+  });
+  canvas.addEventListener('click',ev=>{
+    const rect=canvas.getBoundingClientRect();
+    const x=Math.floor((ev.clientX-rect.left)/rect.width*W);
+    const y=Math.floor((ev.clientY-rect.top)/rect.height*H);
+    const t=world.tile(x,y);if(!t)return;
+    if(t.sectId&&world.sectById(t.sectId)){
+      pinnedSectId=pinnedSectId===t.sectId?null:t.sectId;
+      if(pinnedSectId!==null)pinnedDemonCourt=false;
+    }else if(world.demonCourt
+      &&(x-world.demonCourt.x)*(x-world.demonCourt.x)
+      +(y-world.demonCourt.y)*(y-world.demonCourt.y)<=25){
+      pinnedDemonCourt=!pinnedDemonCourt;
+      if(pinnedDemonCourt)pinnedSectId=null;
+    }else{pinnedSectId=null;pinnedDemonCourt=false;}
+    draw();renderPanels();
+  });
 
   renderLegend();refresh();schedule();
 }
