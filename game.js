@@ -117,6 +117,12 @@ const TECHNIQUE_NAMES = {
 };
 const DEMON_SPECIES = ['赤焰虎王','九尾妖狐','碧水蛟王','玄甲龜王','雷翼鷹王','噬月狼王','青鱗蟒王','金翅大鵬','幽冥豹王','熔岩巨猿','寒冰鳳王','毒霧蛛后'];
 const DEMON_TIERS = {3:'結丹大妖',4:'元嬰妖王',5:'化神妖皇',6:'煉虛妖尊',7:'合體妖聖'};
+/* 妖族王庭・人妖勢力：王庭非恆存——強妖足夠才立庭，衰弱/無繼承者即崩解；
+   人妖關係 -100（血戰）..100（互市親善）有界；所有戰力/經濟加成封頂。 */
+const DEMON_COURT_MIN_KINGS=4;      // 立庭至少在世妖王數
+const DEMON_COURT_MIN_TIER_SUM=16;  // 立庭妖王等階總和門檻
+const DEMON_RELATION_MIN=-100,DEMON_RELATION_MAX=100;
+const DEMON_HUMAN_ROLES={guest:'宗門客卿',rogue:'化形散修',spy:'潛伏細作',envoy:'妖族使者'};
 
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
@@ -235,6 +241,8 @@ this.techniqueSources={}; // 功法獲得來源統計
 this.demonKings=[]; // 妖族：具名妖王（巢穴孕育，可化形/統御獸潮/被收服）
 this.nextDemonId=1;
 this.lastBeastTideYear=-99; // 獸潮冷卻，避免連年滅村
+this.demonCourt=null; // 妖族王庭（null=未立/已崩；妖皇/諸侯/威望/人妖關係/王庭所在地）
+this.demonCourtCooldownUntil=0; // 王庭崩解後冷卻，避免年年重立
 this.techniquePoolBonus=0; // 全天下功法底蘊對聚合弟子突破率的加成（上限 0.05）
 this.market={prosperity:100,priceIndex:1,shock:0}; // 坊市繁榮度/靈石物價/戰爭獸潮衝擊
 this.ascended=[]; // 飛升榜/上界仙人（最新在前，上限 80；含已於上界隕落者）
@@ -275,7 +283,12 @@ heartDemonEvents:0,deviationDeaths:0,
 veinExhausted:0,veinRecovered:0,dragonWars:0,dragonTransfers:0,
 buildingsBuilt:0,buildingsDamaged:0,caveCaptured:0,resourceWars:0,
 resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0,
-veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0};
+veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0,
+demonCourtFounded:0,demonCourtCollapsed:0,demonEmperorSuccessions:0,demonCourtChallenges:0,
+demonCourtWars:0,demonCourtWarWins:0,coordinatedBeastTides:0,humanDemonTrades:0,demonEnvoys:0,
+antiDemonAlliances:0,demonCollusions:0,demonCollusionsExposed:0,guardianDefections:0,
+guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonPartners:0,
+demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
@@ -975,6 +988,7 @@ veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0};
     this.masterYear(); // 師徒傳承：拜師/傳功/護道/叛師/反目（依 sectYear 新局）
     this.governanceYear(true); // 宗門內政：掌門/長老/嫡傳/凝聚力/繼承爭議/內鬥分裂
 this.demonYear(); // 妖族：妖王孕育/化形/獸潮/爭奪靈脈
+this.demonCourtYear(); // 妖族王庭：立庭/繼承/人妖戰和/互市/勾結/化形入世
 this.marketYear(); // 坊市：繁榮度與靈石物價隨勢力、供給、戰亂波動
 if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.chosenYear();
@@ -988,6 +1002,7 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.governanceYear(false); // 年末內政修復：掌門必為在世宗門成員（後段隕落/飛升即補繼承）
     this.normalizeDaoState(); // 年末道心/瓶頸夾值、閉關到期/失效裁決（後段死亡/飛升亦涵蓋）
     this.normalizeVeinState(); // 年末靈脈靈氣/建築容量裁決（戰爭易主後亦有界）
+    this.normalizeDemonCourtState(); // 年末王庭/化形身分/護宗立場裁決（失效參照清除）
   }
 
   /* 聚合弟子池：凡人測靈根→煉氣大軍，逐級淘汰形成金字塔 */
@@ -3115,7 +3130,7 @@ this.log('【'+hs.name+'】與【'+ts.name+'】聯姻結親'+(bride&&groom?'，'
   partnerCompatible(a,b){
     if(!a||!b||a.id===b.id||!a.alive||!b.alive)return false;
     if(this.isSecluded(a)||this.isSecluded(b))return false; // 閉關中不結新緣
-    if(a.partnerId||b.partnerId||a.heartSealed||b.heartSealed)return false;
+    if(a.partnerId||b.partnerId||a.demonPartnerId||b.demonPartnerId||a.heartSealed||b.heartSealed)return false;
     if(this.year<(a.mourningUntil||0)||this.year<(b.mourningUntil||0))return false;
     if(Math.abs(a.realm-b.realm)>2)return false;
     if(a.parentIds&&a.parentIds.includes(b.id))return false;
@@ -3711,7 +3726,9 @@ const king={id:this.nextDemonId++,name:this.pick(DEMON_SPECIES)+'・'+this.pick(
 tier,x:nest.x,y:nest.y,age:0,power:tier*10+this.rng()*8,transformed:false,
 alive:true,state:'wild',sectId:null,hoard:this.ri(100,600),bornYear:this.year,
 lifespan:520+tier*260+this.ri(0,300),karmaGood:0,karmaBad:this.ri(30,90),
-veinIdx:veinTile?veinTile.y*W+veinTile.x:null}; // 妖王盤踞靈脈，天生帶業障
+veinIdx:veinTile?veinTile.y*W+veinTile.x:null,
+courtRole:null,courtLoyalty:this.ri(35,75),guardianLoyalty:this.ri(55,88),
+humanRole:null,hostSectId:null,identityKnown:false,partnerAgentId:null,partnerName:null,partnerBond:0}; // 妖王盤踞靈脈，天生帶業障
 if(veinTile)this.stats.demonVeinOccupied=(this.stats.demonVeinOccupied||0)+1;
 this.demonKings.push(king);this.stats.demonKingsBorn++;
 const owner=nest.sectId?this.sectById(nest.sectId):null;
@@ -3729,9 +3746,13 @@ this.addKarma(sect,12+king.tier*5,0);
 if(sect.strongest&&sect.strongest.alive)this.addKarma(sect.strongest,16+king.tier*7,0);
 sect.pills=(sect.pills||0)+king.tier*4;
 sect.artifacts=(sect.artifacts||0)+king.tier;
+sect.demonCores=Math.min(999,(sect.demonCores||0)+king.tier); // 內丹入庫，坊市/互市流通
 sect.wealth=(sect.wealth||0)+king.hoard;
 }
-this.log(`${this.demonLabel(king)}${cause}，妖族勢力為之一挫。`,'major');
+const wasEmperor=this.demonCourt&&this.demonCourt.emperorId===king.id;
+king.courtRole=null;king.humanRole=null;king.hostSectId=null;
+this.log(`${this.demonLabel(king)}${cause}，妖族勢力為之一挫${wasEmperor?'，妖皇隕落，王庭諸侯爭位在即':''}。`,'major');
+if(wasEmperor)this.normalizeDemonCourtState();
 }
 leadBeastTide(king,force){
 if(!force&&this.year-this.lastBeastTideYear<25)return false; // 冷卻：獸潮不連年滅村（量劫獸潮大爆發可突破冷卻，仍有單村損失上限）
@@ -3812,7 +3833,7 @@ this.log('【'+sect.name+'】不敵妖王，退讓 '+spoils.length+' 格領地�
 this.addGrudge({sectId:sect.id},{sectId:null,name:king.name},30,`妖王${king.name}奪靈脈掠山門`,false);
 }else if(sect.peakRealm>=king.tier&&!sect.guardianBeast&&this.chance(0.18)){
 // 收服為護宗靈獸
-king.state='guardian';king.sectId=sect.id;
+king.state='guardian';king.sectId=sect.id;king.courtRole=null;king.humanRole=null;king.hostSectId=null;king.guardianLoyalty=this.ri(58,88);
 sect.guardianBeast=king.name;sect.guardianTier=king.tier;
 this.stats.demonSubdued++;this.addKarma(sect,12,0);this.addKarma(king,14,0); // 化干戈、收服護宗，雙方善業
 this.log('【'+sect.name+'】強者出手鎮壓，'+this.demonLabel(king)+'俯首稱臣，成為護宗靈獸，鎮守山門、震懾群妖！','major');
@@ -3828,6 +3849,461 @@ if((sect.rank||0)>=2&&!sect.evil)this.addKarma(sect,8,0); // 聖地擊退妖王�
 this.log('【'+sect.name+'】擊退'+this.demonLabel(king)+'，妖王重傷遁回巢穴，數十年不敢再犯。','good');
 }
 }
+/* ============ 妖族王庭・人妖勢力 ============ */
+demonCourtMembers(){return this.demonKings.filter(k=>k.alive&&(k.courtRole==='emperor'||k.courtRole==='prince'));}
+demonEmperor(){const c=this.demonCourt;if(!c)return null;
+return this.demonKings.find(k=>k.alive&&k.id===c.emperorId)||null;}
+demonCourtStrength(){const c=this.demonCourt;if(!c)return 0;
+const mem=this.demonCourtMembers();
+return mem.reduce((sum,k)=>sum+k.tier*3.2+k.power*0.10+(k.transformed?3:0),0)
++Math.min(12,(c.prestige||0)*0.08);}
+demonRelationLabel(v){return v<=-60?'血戰不休':v<=-25?'劍拔弩張':v<15?'互不相犯':v<55?'互市往來':'人妖親善';}
+ensureDemonFields(k){if(!k||typeof k!=='object')return k;
+if(!['emperor','prince','rebel',null].includes(k.courtRole))k.courtRole=null;
+if(!Number.isFinite(k.courtLoyalty))k.courtLoyalty=55;
+k.courtLoyalty=Math.max(0,Math.min(100,k.courtLoyalty));
+if(!Number.isFinite(k.guardianLoyalty))k.guardianLoyalty=70;
+k.guardianLoyalty=Math.max(0,Math.min(100,k.guardianLoyalty));
+if(k.humanRole&&!DEMON_HUMAN_ROLES[k.humanRole])k.humanRole=null;
+if(k.hostSectId&&!this.sectById(k.hostSectId)){k.hostSectId=null;if(k.humanRole==='guest'||k.humanRole==='spy')k.humanRole=null;}
+if(!Number.isFinite(k.partnerBond))k.partnerBond=0;
+k.partnerBond=Math.max(0,Math.min(100,k.partnerBond));
+return k;}
+normalizeDemonCourtState(){ // 確定性裁決（不耗 RNG）：舊存檔/畸形值/失效參照
+for(const k of this.demonKings||[])this.ensureDemonFields(k);
+for(const s of this.sects||[]){
+if(!Number.isFinite(s.demonCores)||s.demonCores<0)s.demonCores=0;
+s.demonCores=Math.min(999,s.demonCores);
+if(s.demonPact&&typeof s.demonPact!=='object')s.demonPact=null;
+}
+// 人妖道侶雙向參照裁決
+for(const k of this.demonKings||[]){
+if(!k.partnerAgentId)continue;
+const a=this.agents.find(p=>p.id===k.partnerAgentId);
+if(!k.alive||!a||!a.alive||a.demonPartnerId!==k.id){
+if(a&&a.demonPartnerId===k.id){a.demonPartnerId=null;a.demonPartnerName=null;
+a.formerPartnerName=k.name;a.mourningUntil=Math.max(a.mourningUntil||0,this.year+3);}
+k.partnerAgentId=null;k.partnerName=null;k.partnerBond=0;
+}
+}
+for(const a of this.agents||[]){
+if(!a.demonPartnerId)continue;
+const k=(this.demonKings||[]).find(x=>x.id===a.demonPartnerId);
+if(!a.alive||!k||!k.alive||k.partnerAgentId!==a.id){a.demonPartnerId=null;a.demonPartnerName=null;}
+}
+if(!Number.isFinite(this.demonCourtCooldownUntil))this.demonCourtCooldownUntil=0;
+const c=this.demonCourt;
+if(!c||typeof c!=='object'){this.demonCourt=null;
+for(const k of this.demonKings||[])if(k.courtRole==='emperor'||k.courtRole==='prince')k.courtRole=null;
+return null;}
+c.prestige=Number.isFinite(c.prestige)?Math.max(0,Math.min(200,c.prestige)):50;
+c.relation=Number.isFinite(c.relation)?Math.max(DEMON_RELATION_MIN,Math.min(DEMON_RELATION_MAX,c.relation)):-10;
+c.generation=Number.isInteger(c.generation)&&c.generation>0?c.generation:1;
+c.founded=Number.isFinite(c.founded)?c.founded:this.year;
+c.corePrice=Number.isFinite(c.corePrice)?Math.max(20,Math.min(900,c.corePrice)):180;
+for(const f of ['lastWarYear','lastTradeYear','peaceUntil'])
+if(!Number.isFinite(c[f]))c[f]=0;
+for(const k of this.demonKings||[])
+if(k.alive&&k.state==='guardian'&&(k.courtRole==='emperor'||k.courtRole==='prince')){
+  if(c.emperorId===k.id)c.emperorId=null; // 妖皇被收服為護宗靈獸，視同退位
+  k.courtRole=null;}
+const emp=this.demonKings.find(k=>k.alive&&k.id===c.emperorId);
+if(!emp){ // 妖皇失效：諸侯中最強者繼位，否則王庭崩解
+const heir=this.demonCourtMembers().filter(k=>k.tier>=4)
+.sort((x,y)=>y.tier-x.tier||y.power-x.power)[0];
+if(heir&&this.demonCourtMembers().length>=2){
+heir.courtRole='emperor';c.emperorId=heir.id;c.x=heir.x;c.y=heir.y;c.generation++;
+this.stats.demonEmperorSuccessions=(this.stats.demonEmperorSuccessions||0)+1;
+this.log('👑🐺 妖皇之位懸空，'+this.demonLabel(heir)+'登基為第 '+c.generation+' 代妖皇，諸侯俯首，王庭再定。','major');
+}else{this.collapseDemonCourt('妖皇隕落且無強者繼位');return null;}
+}else{
+emp.courtRole='emperor';if(emp.humanRole&&emp.humanRole!=='envoy'){emp.humanRole=null;emp.hostSectId=null;}
+for(const k of this.demonKings)
+if(k.alive&&k.id!==emp.id&&k.courtRole==='emperor')k.courtRole='prince';
+if(!Number.isFinite(c.x)||!Number.isFinite(c.y)){c.x=emp.x;c.y=emp.y;}
+c.x=Math.max(0,Math.min(W-1,Math.round(c.x)));c.y=Math.max(0,Math.min(H-1,Math.round(c.y)));
+}
+if(this.demonCourtMembers().length<2)this.collapseDemonCourt('諸侯凋零');
+return this.demonCourt;
+}
+collapseDemonCourt(reason){const c=this.demonCourt;if(!c)return false;
+this.demonCourt=null;this.demonCourtCooldownUntil=this.year+this.ri(60,140);
+for(const k of this.demonKings)if(k.courtRole==='emperor'||k.courtRole==='prince')k.courtRole=null;
+for(const s of this.sects)if(s.demonPact&&!s.demonPact.exposed)s.demonPact=null; // 勾結隨王庭崩解而斷
+this.stats.demonCourtCollapsed=(this.stats.demonCourtCollapsed||0)+1;
+this.log('🐺💥 妖族王庭崩解（'+reason+'），諸侯各據山頭，天下妖族重歸散亂。','major');
+return true;}
+foundDemonCourt(force){
+if(this.demonCourt||this.year<this.demonCourtCooldownUntil)return false;
+const alive=this.demonKings.filter(k=>k.alive);
+const tierSum=alive.reduce((s,k)=>s+k.tier,0);
+const cand=alive.filter(k=>k.tier>=5||(k.tier>=4&&k.power>=55))
+.sort((x,y)=>y.tier-x.tier||y.power-x.power)[0];
+if(!cand||alive.length<DEMON_COURT_MIN_KINGS||tierSum<DEMON_COURT_MIN_TIER_SUM)return false;
+if(!force&&!this.chance(0.014*this.qi*(0.6+tierSum/30)*(cand.state==='guardian'?Math.max(0.15,1.05-(cand.guardianLoyalty||70)/100):1)))return false;
+if(cand.state==='guardian')this.guardianDefect(cand,'受群妖擁戴，破誓離宗自立王庭');
+cand.courtRole='emperor';cand.humanRole=null;cand.hostSectId=null;
+this.demonCourt={emperorId:cand.id,x:cand.x,y:cand.y,founded:this.year,generation:1,
+prestige:45+cand.tier*6,relation:-18,corePrice:180,lastWarYear:0,lastTradeYear:0,peaceUntil:0};
+this.stats.demonCourtFounded=(this.stats.demonCourtFounded||0)+1;
+let joined=0,rebels=0;
+for(const k of alive){
+if(k===cand)continue;
+if(k.state==='guardian'){
+if((k.guardianLoyalty||70)<38&&this.chance(0.55)){this.guardianDefect(k,'響應妖皇號召，叛宗歸庭');}
+else continue;
+}
+if(this.chance(0.42+k.tier*0.07)){k.courtRole='prince';k.courtLoyalty=this.ri(45,85);joined++;}
+else if(k.tier>=4){k.courtRole='rebel';rebels++;}
+}
+this.log('👑🐺 萬妖來朝！'+this.demonLabel(cand)+'於巢穴立妖族王庭，自號妖皇，'
++joined+' 位妖王稱臣為諸侯'+(rebels?'，另有 '+rebels+' 位強妖不服王令、割據自立':'')
++'，人族各宗為之震動。','major');
+this.formAntiDemonAlliance('妖族王庭新立');
+return true;
+}
+guardianDefect(king,reason){ // 護宗靈獸叛宗歸庭/歸山
+if(!king||king.state!=='guardian')return false;
+const s=king.sectId?this.sectById(king.sectId):null;
+if(s&&s.guardianBeast===king.name){s.guardianBeast=null;s.guardianTier=0;
+s.cohesion=Math.max(0,(s.cohesion===undefined?55:s.cohesion)-6);}
+king.state='wild';king.sectId=null;king.guardianLoyalty=30;
+if(this.demonCourt&&king.courtRole!=='emperor'){king.courtRole='prince';king.courtLoyalty=this.ri(55,88);}
+this.stats.guardianDefections=(this.stats.guardianDefections||0)+1;
+this.addKarma(king,0,18);
+if(s)this.addGrudge({sectId:s.id},{sectId:null,name:king.name},34,'護宗靈獸'+king.name+'叛宗',false);
+this.log('🐺💔 護宗靈獸'+this.demonLabel(king)+(reason||'叛宗而去')
++(s?'，山門震動，鎮宗靈獸就此反目。':'。'),'major');
+return true;
+}
+formAntiDemonAlliance(reason){
+const righteous=this.sects.filter(s=>!s.evil&&!s.demonPact)
+.sort((x,y)=>this.sectStrength(y)-this.sectStrength(x)).slice(0,5);
+let formed=0;
+for(let i=0;i<righteous.length&&formed<2;i++)for(let j=i+1;j<righteous.length&&formed<2;j++){
+if(this.allianceBetween(righteous[i].id,righteous[j].id))continue;
+if(this.formAlliance(righteous[i],righteous[j],'抗妖聯盟（'+reason+'）')){
+formed++;this.stats.antiDemonAlliances=(this.stats.antiDemonAlliances||0)+1;
+}
+}
+return formed;
+}
+demonCourtWar(force){
+const c=this.demonCourt,emp=this.demonEmperor();
+if(!c||!emp||!this.sects.length)return false;
+if(!force&&(this.year<c.peaceUntil||this.year-(c.lastWarYear||0)<40))return false;
+// 目標：龍脈/洞天/高品靈脈宗門優先，勾結宗門與盟友宗門不打
+const targets=this.sects.filter(s=>!s.demonPact)
+.map(s=>({s,obj:this.bestResourceObjective(s),
+score:(this.bestResourceObjective(s)?this.bestResourceObjective(s).score:0)
++(s.dragonVeins?70:0)+(s.rank||0)*8-Math.hypot(s.x-c.x,s.y-c.y)*0.7}))
+.sort((x,y)=>y.score-x.score);
+if(!targets.length)return false;
+const target=this.pick(targets.slice(0,Math.min(4,targets.length))).s;
+const obj=this.bestResourceObjective(target);
+c.lastWarYear=this.year;c.peaceUntil=0;
+this.stats.demonCourtWars=(this.stats.demonCourtWars||0)+1;
+this.market.shock=Math.min(60,this.market.shock+12);
+this.formAntiDemonAlliance('王庭進犯');
+// 護宗靈獸立場：忠誠者護宗抗同族，離心者臨陣叛歸王庭
+let guardianBonus=0;const gk=this.demonKings.find(k=>k.alive&&k.state==='guardian'&&k.sectId===target.id);
+if(gk){
+if((gk.guardianLoyalty||70)<34&&this.chance(0.6))this.guardianDefect(gk,'王庭大軍壓境，臨陣叛歸妖族');
+else{guardianBonus=gk.tier*1.6;gk.guardianLoyalty=Math.min(100,(gk.guardianLoyalty||70)+7);
+this.stats.guardianDefenses=(this.stats.guardianDefenses||0)+1;
+this.addKarma(gk,12,0);
+this.log('🐺🛡 護宗靈獸'+this.demonLabel(gk)+'不念同族之情，鎮守山門迎戰王庭群妖！','major');}
+}
+const allyPower=this.alliesOf(target.id).filter(a=>!a.demonPact)
+.reduce((sum,a)=>sum+this.sectStrength(a)*0.30,0);
+const courtPower=this.demonCourtStrength()*(0.85+this.rng()*0.4);
+const sectPower=this.sectDefensePower(target)+allyPower+guardianBonus+this.rng()*7;
+const objName=obj?(obj.tile.resource?RESOURCES[obj.tile.resource].name:VEIN_GRADES[obj.tile.veinGrade].name):'領地靈脈';
+this.log('🐺⚔ 人妖勢力戰！妖皇'+emp.name+'率王庭諸侯進犯，覬覦其'+objName
++'，抗妖聯盟與護宗大陣齊出迎敵。','major');
+// 王庭強盛時獸潮協同進犯（仍受單村損失上限約束）
+if(c.prestige>=70&&this.chance(0.55)){
+this.stats.coordinatedBeastTides=(this.stats.coordinatedBeastTides||0)+1;
+this.leadBeastTide(emp,true);
+}
+if(courtPower>sectPower){
+this.stats.demonCourtWarWins=(this.stats.demonCourtWarWins||0)+1;
+c.prestige=Math.min(200,c.prestige+6);c.relation=Math.max(DEMON_RELATION_MIN,c.relation-11);
+const spoils=[...target.territory]
+.sort((x,y)=>Math.hypot(this.tiles[x].x-c.x,this.tiles[x].y-c.y)
+-Math.hypot(this.tiles[y].x-c.x,this.tiles[y].y-c.y)).slice(0,this.ri(2,8));
+for(const idx of spoils){target.territory.delete(idx);this.tiles[idx].sectId=null;}
+const loot=Math.min(target.wealth||0,this.ri(150,900));
+target.wealth-=loot;emp.hoard+=loot;
+target.pills=Math.max(0,(target.pills||0)-this.ri(0,16));
+this.damageArray(target,1.5,'王庭進犯');this.damageBuildings(target,1,'王庭攻山');
+if(obj&&this.chance(0.7)){
+const idx=obj.tile.y*W+obj.tile.x;
+target.territory.delete(idx);obj.tile.sectId=null;
+obj.tile.veinQi=Math.max(obj.tile.veinGrade>=5?26:0,(obj.tile.veinQi||0)-8);
+emp.x=obj.tile.x;emp.y=obj.tile.y;emp.veinIdx=idx;c.x=obj.tile.x;c.y=obj.tile.y;
+this.stats.demonVeinOccupied=(this.stats.demonVeinOccupied||0)+1;
+this.log('🐉🐺 王庭奪下'+objName+'，妖皇遷庭盤踞，抽取靈氣滋養群妖！','major');
+}
+this.addKarma(emp,0,42);
+this.addGrudge({sectId:target.id},{sectId:null,name:emp.name},46,'妖族王庭奪'+objName,true);
+this.refreshSectVein(target);
+this.log('不敵王庭群妖，退讓 '+spoils.length+' 格領地、被掠靈石 '
++Math.round(loot)+' 枚，人妖仇恨再深一層。','bad');
+}else{
+c.prestige=Math.max(0,c.prestige-7);c.relation=Math.max(DEMON_RELATION_MIN,c.relation-6);
+const reparations=Math.min(emp.hoard,this.ri(100,600));
+emp.hoard-=reparations;target.wealth=(target.wealth||0)+reparations;
+if(!target.evil)this.addKarma(target,18,0);
+this.damageArray(target,0.25,'王庭進犯');
+// 敗退諸侯可能被斬，內丹入宗門（內丹經濟）
+const princes=this.demonCourtMembers().filter(k=>k!==emp);
+if(princes.length&&this.chance(0.22)){
+const fallen=this.pick(princes);
+this.stats.demonKilled=(this.stats.demonKilled||0)+1;
+this.killDemonKing(fallen,'隨王庭進犯時被斬，內丹歸',target);
+}else if(this.chance(0.30)){emp.power=Math.max(10,emp.power*0.72);
+this.log('妖皇'+emp.name+'重傷遁回王庭，數十年不敢輕犯人族山門。','good');}
+c.peaceUntil=this.year+this.ri(18,40);
+this.log('🛡聯抗妖盟友擊退王庭進犯，得賠靈石 '+Math.round(reparations)
++' 枚，王庭退兵休養，人妖暫入對峙和平。','good');
+}
+return true;
+}
+humanDemonTrade(force){
+const c=this.demonCourt,emp=this.demonEmperor();
+if(!c||!emp)return false;
+if(!force&&(c.relation<-55||this.year-(c.lastTradeYear||0)<18))return false;
+c.lastTradeYear=this.year;
+this.stats.humanDemonTrades=(this.stats.humanDemonTrades||0)+1;
+this.stats.demonEnvoys=(this.stats.demonEnvoys||0)+1;
+const envoy=this.demonCourtMembers().find(k=>k.transformed&&k!==emp)||emp;
+if(envoy.transformed){envoy.humanRole='envoy';}
+// 互市：宗門售內丹/丹藥，王庭以巢穴積蓄與天材地寶換購，坊市受惠
+let cores=0,value=0;
+for(const s of this.sects){
+const sell=Math.min(s.demonCores||0,this.ri(0,3));
+if(sell>0){s.demonCores-=sell;cores+=sell;
+const gain=Math.round(sell*(c.corePrice||180)*this.market.priceIndex);
+s.wealth=(s.wealth||0)+gain;value+=gain;}
+if(this.chance(0.5))s.pills=(s.pills||0)+this.ri(0,4); // 妖族靈草入市
+}
+emp.hoard=Math.max(0,emp.hoard-Math.round(value*0.35));
+this.stats.demonCoresTraded=(this.stats.demonCoresTraded||0)+cores;
+this.stats.demonCoreValue=(this.stats.demonCoreValue||0)+value;
+this.stats.marketVolume=(this.stats.marketVolume||0)+value;
+this.market.prosperity=Math.min(230,this.market.prosperity+4);
+c.relation=Math.min(DEMON_RELATION_MAX,c.relation+8);
+c.prestige=Math.min(200,c.prestige+2);
+if(this.year>=c.peaceUntil)c.peaceUntil=this.year+this.ri(12,30);
+this.log('🏮🐺 人妖互市開市！妖族使者'+envoy.name+'入坊市交易，宗門售出妖獸內丹 '+cores
++' 枚（值 '+value.toLocaleString()+' 靈石），妖族靈草亦流入人族坊市，人妖關係緩和。','good');
+return true;
+}
+demonCollusionYear(){
+const c=this.demonCourt;if(!c)return;
+// 魔道暗中勾結王庭：得靈石/內丹/庇護，事發則正道圍剿
+const evilSects=this.sects.filter(s=>s.evil&&!s.demonPact);
+if(evilSects.length&&this.chance(0.010)){
+const s=this.pick(evilSects);
+s.demonPact={since:this.year,exposed:false};
+const gain=this.ri(300,1200);s.wealth=(s.wealth||0)+gain;
+s.demonCores=(s.demonCores||0)+this.ri(1,4);
+this.stats.demonCollusions=(this.stats.demonCollusions||0)+1;
+this.addKarma(s,0,16);
+this.log('🌑 坊間傳聞夜間有妖氣出入山門，似與妖族王庭暗通款曲，正道各宗暗自戒備。','bad');
+}
+for(const s of this.sects){
+if(!s.demonPact||s.demonPact.exposed)continue;
+s.wealth=(s.wealth||0)+this.ri(20,90); // 王庭暗中輸送
+if(this.chance(0.025)){
+s.demonPact.exposed=true;
+this.stats.demonCollusionsExposed=(this.stats.demonCollusionsExposed||0)+1;
+this.addKarma(s,0,42);
+if(s.strongest&&s.strongest.alive)this.addKarma(s.strongest,0,20);
+c.relation=Math.max(DEMON_RELATION_MIN,c.relation-6);
+const righteous=this.sects.filter(x=>!x.evil&&x!==s)
+.sort((x,y)=>this.sectStrength(y)-this.sectStrength(x)).slice(0,3);
+for(const r of righteous)
+this.addGrudge({sectId:r.id},{sectId:s.id},44,'勾結妖族王庭',false);
+this.formAntiDemonAlliance('勾結妖族事發');
+const fine=Math.min(s.wealth||0,this.ri(400,1500));s.wealth-=fine;
+s.cohesion=Math.max(0,(s.cohesion===undefined?55:s.cohesion)-10);
+this.log('☠勾結妖族王庭事發！正道各宗震怒圍剿，賠付靈石 '+Math.round(fine)+' 枚、聲名掃地，抗妖聯盟更形鞏固。','major');
+}
+}
+}
+transformedDemonYear(){
+// 化形妖修入世：客卿/散修/細作/使者，身分暴露，人妖道侶（極罕）
+for(const k of this.demonKings){
+if(!k.alive||!k.transformed)continue;
+this.ensureDemonFields(k);
+if(k.state==='guardian'){k.humanRole=null;k.hostSectId=null;}else{
+if(!k.humanRole&&k.courtRole!=='emperor'&&this.chance(0.030)){
+const roll=this.rng();
+const hosts=this.sects.filter(s=>!s.demonPact);
+if(roll<0.42&&hosts.length){
+const host=this.pick(hosts);k.humanRole='guest';k.hostSectId=host.id;
+k.identityKnown=this.chance(0.55);k.x=host.x;k.y=host.y;
+this.stats.transformedGuests=(this.stats.transformedGuests||0)+1;
+if(k.identityKnown)this.addKarma(k,8,0);
+this.log('🧑🐺 化形妖修'+this.demonLabel(k)+'入為客卿'
++(k.identityKnown?'，身分公開，宗門以禮相待，人妖往來添一佳話。':'，隱瞞妖族身分，行事低調。'),
+k.identityKnown?'good':'major');
+}else if(roll<0.68&&this.demonCourt&&k.courtRole&&hosts.length){
+const host=this.pick(hosts);k.humanRole='spy';k.hostSectId=host.id;k.identityKnown=false;
+k.x=host.x;k.y=host.y;
+this.stats.demonSpies=(this.stats.demonSpies||0)+1;
+this.log('🌑 一名來歷不明的化形修士拜入，言行謹慎，無人知其底細。','bad');
+}else{
+k.humanRole='rogue';k.hostSectId=null;
+const v=this.pick(this.villages);k.x=v.x;k.y=v.y;
+this.log('🧑🐺 化形妖修'+this.demonLabel(k)+'化作散修行走江湖，與人族修士論道交易。','major');
+}
+}
+if(k.humanRole==='guest'||k.humanRole==='spy'){
+const host=k.hostSectId?this.sectById(k.hostSectId):null;
+if(!host){k.humanRole='rogue';k.hostSectId=null;continue;}
+k.x=host.x;k.y=host.y;
+if(k.humanRole==='guest'&&k.identityKnown){
+host.prestige=(host.prestige||0)+1; // 客卿鎮場
+if(this.chance(0.02))this.addKarma(k,3,0);
+}
+const exposeP=k.humanRole==='spy'?0.030:(k.identityKnown?0:0.016);
+if(exposeP&&this.chance(exposeP)){
+this.stats.demonExposures=(this.stats.demonExposures||0)+1;
+const wasSpy=k.humanRole==='spy';
+k.humanRole='rogue';k.hostSectId=null;k.identityKnown=true;
+k.power=Math.max(8,k.power*0.82);
+if(this.demonCourt)this.demonCourt.relation=Math.max(DEMON_RELATION_MIN,this.demonCourt.relation-(wasSpy?14:7));
+this.addGrudge({sectId:host.id},{sectId:null,name:k.name},wasSpy?48:30,
+'化形妖修'+k.name+(wasSpy?'潛伏細作身分暴露':'隱瞞妖族身分'),wasSpy);
+this.addKarma(k,0,wasSpy?30:12);
+this.log('💥查出客卿'+this.demonLabel(k)+'妖族身分'
++(wasSpy?'，竟是王庭派來的潛伏細作':'，原是隱瞞來歷的化形妖修')
++'，雙方大打出手，妖修重傷遁走，人妖互信受創。','major');
+if(wasSpy)this.formAntiDemonAlliance('王庭細作暴露');
+}
+}
+} // 護宗靈獸不入世為客卿/細作，但仍可結人妖道侶
+// 人妖道侶：化形妖修與人族修士結緣（極罕，需身分或感情先行）
+if(!k.partnerAgentId&&this.chance(0.0016)){
+const cands=this.agents.filter(a=>a.alive&&a.realm>=3&&!a.partnerId&&!a.demonPartnerId
+&&!a.heartSealed&&Math.abs(a.realm-k.tier)<=2&&this.year>=(a.mourningUntil||0));
+if(cands.length){
+const a=this.pick(cands);
+k.partnerAgentId=a.id;k.partnerName=a.name;k.partnerBond=this.ri(58,82);
+a.demonPartnerId=k.id;a.demonPartnerName=k.name;
+a.partnerBond=k.partnerBond;this.adjustDaoHeart(a,2);
+this.stats.humanDemonPartners=(this.stats.humanDemonPartners||0)+1;
+if(this.demonCourt)this.demonCourt.relation=Math.min(DEMON_RELATION_MAX,this.demonCourt.relation+5);
+this.log('💞🐺 人妖之戀！化形妖修'+this.demonLabel(k)+'與'+a.name
++'（'+REALMS[a.realm].name+'）結為道侶，跨越人妖之別，天下議論紛紛，亦為人妖和解添一線機緣。','major');
+}
+}
+if(k.partnerAgentId){
+const a=this.agents.find(p=>p.id===k.partnerAgentId);
+if(a&&a.alive){k.partnerBond=Math.min(100,(k.partnerBond||60)+(this.chance(0.3)?1:0));
+a.partnerBond=k.partnerBond;k.x=a.x;k.y=a.y;}
+}
+}
+}
+demonCourtYear(){
+this.normalizeDemonCourtState();
+if(!this.demonCourt){this.foundDemonCourt(false);this.transformedDemonYear();return;}
+const c=this.demonCourt,emp=this.demonEmperor();
+if(!emp)return;
+// 妖皇飛升（合體妖聖以上，極罕）：繼承由 normalize/下年裁決
+if(emp.tier>=7&&this.chance(0.0012)){
+emp.alive=false;emp.courtRole=null;
+this.stats.demonEmperorAscensions=(this.stats.demonEmperorAscensions||0)+1;
+this.log('🌌🐺 妖皇'+emp.name+'渡過飛升天劫，霞舉登臨上界，王庭諸侯爭位在即！','major');
+this.normalizeDemonCourtState();return;
+}
+// 諸侯招攬/叛離/爭位
+for(const k of this.demonKings){
+if(!k.alive||k===emp)continue;
+this.ensureDemonFields(k);
+if(k.state==='guardian'){
+// 護宗立場演化：宗門強盛凝聚則忠，王庭威望高則動搖
+const s=k.sectId?this.sectById(k.sectId):null;
+const pull=(c.prestige-60)*0.012-((s?(s.cohesion===undefined?55:s.cohesion):40)-55)*0.02;
+k.guardianLoyalty=Math.max(0,Math.min(100,(k.guardianLoyalty||70)-pull+(((this.year*31+k.id*17)%13)-6)*0.09));
+if(k.guardianLoyalty<26&&this.chance(0.05))this.guardianDefect(k,'受王庭感召，叛宗歸庭');
+continue;
+}
+if(k.courtRole==='prince'){
+k.courtLoyalty=Math.max(0,Math.min(100,(k.courtLoyalty||55)
++(c.prestige>=80?0.5:c.prestige<35?-0.8:0)+(((this.year*37+k.id*19)%13)-6)*0.12));
+if(k.courtLoyalty<22&&this.chance(0.06)){
+k.courtRole='rebel';c.prestige=Math.max(0,c.prestige-5);
+this.log('🐺⚔ 諸侯'+this.demonLabel(k)+'不服妖皇'+emp.name+'，叛出王庭割據一方！','major');
+}else if(k.tier>=emp.tier&&k.power>emp.power*1.08&&this.chance(0.010)){
+// 妖王爭位：挑戰妖皇，勝者登基
+this.stats.demonCourtChallenges=(this.stats.demonCourtChallenges||0)+1;
+const challengerPower=k.tier*4+k.power*0.12+this.rng()*9;
+const emperorPower=emp.tier*4+emp.power*0.12+6+this.rng()*9;
+if(challengerPower>emperorPower){
+emp.courtRole='prince';emp.courtLoyalty=this.ri(25,50);
+k.courtRole='emperor';c.emperorId=k.id;c.x=k.x;c.y=k.y;c.generation++;
+c.prestige=Math.max(20,c.prestige-6);
+this.stats.demonEmperorSuccessions=(this.stats.demonEmperorSuccessions||0)+1;
+this.log('👑🐺 妖王爭位！'+this.demonLabel(k)+'擊敗妖皇'+emp.name
++'，登基為第 '+c.generation+' 代妖皇，舊皇退居諸侯，王庭權柄易手。','major');
+}else{
+k.power=Math.max(8,k.power*0.7);k.courtLoyalty=Math.max(0,(k.courtLoyalty||55)-18);
+c.prestige=Math.min(200,c.prestige+3);
+this.log('🐺⚔ 諸侯'+this.demonLabel(k)+'挑戰妖皇'+emp.name+'爭位失敗，重傷臣服，王威更盛。','major');
+}
+return; // 本年王庭大局已定
+}
+}else if(k.tier>=3&&this.chance(k.courtRole==='rebel'?0.008:0.02)){
+k.courtRole='prince';k.courtLoyalty=this.ri(40,75);
+this.log('🐺 '+this.demonLabel(k)+'入朝稱臣，封為王庭諸侯，妖族勢力再盛。','major');
+}
+}
+const mem=this.demonCourtMembers();
+c.prestige=Math.max(0,Math.min(200,c.prestige+(72-c.prestige)*0.012
++(mem.length>=4?0.12:mem.length<2?-1.2:-0.05)+(((this.year*41)%13)-6)*0.06));
+// 人妖關係漂移：王庭威望/量劫推向衝突，互市與道侶推向緩和
+const drift=(-8-c.relation)*0.005+(c.prestige>110?-0.15:0)+(this.calamity.phase==='active'&&this.calamity.kind==='beastSurge'?-0.5:0)
++(this.year<c.peaceUntil?0.18:0)+(c.relation<-60?0.10:c.relation>60?-0.10:0);
+c.relation=Math.max(DEMON_RELATION_MIN,Math.min(DEMON_RELATION_MAX,c.relation+drift));
+// 內丹價格：戰時需求高、互市供給穩
+const coreSupply=this.sects.reduce((sum,s)=>sum+(s.demonCores||0),0);
+const coreTarget=Math.max(60,Math.min(760,240+(c.relation<-40?190:0)
++(this.market.shock||0)*3-coreSupply*4));
+c.corePrice+=(coreTarget-c.corePrice)*0.08;
+this.demonCollusionYear();
+this.transformedDemonYear();
+// 戰和抉擇：關係惡劣/威望高漲則進犯；和平期互市
+const warP=c.relation<=-40?0.025:c.relation<=0?0.012:c.prestige>=90?0.008:0.003;
+if(this.chance(warP*this.calamityMult('beast')))this.demonCourtWar(false);
+else if(c.relation>=-55&&this.chance(0.022))this.humanDemonTrade(false);
+else if(c.relation>25&&this.chance(0.008)){
+this.stats.demonEnvoys=(this.stats.demonEnvoys||0)+1;
+c.peaceUntil=Math.max(c.peaceUntil,this.year+this.ri(15,35));
+this.log('🕊🐺 妖族使者入人族坊市遞交王庭國書，人妖約定互不相犯、互市往來，邊境一時安寧。','good');
+}
+if(mem.length<2||c.prestige<8&&this.chance(0.05))this.collapseDemonCourt('威望掃地、諸侯離心');
+this.normalizeDemonCourtState();
+}
+demonCourtStats(){
+const c=this.demonCourt,emp=this.demonEmperor();
+const mem=this.demonCourtMembers();
+return {court:c,emperor:emp,members:mem,
+princes:mem.filter(k=>k!==emp),
+rebels:this.demonKings.filter(k=>k.alive&&k.courtRole==='rebel'),
+guardians:this.demonKings.filter(k=>k.alive&&k.state==='guardian'),
+transformed:this.demonKings.filter(k=>k.alive&&k.transformed),
+humanRoles:this.demonKings.filter(k=>k.alive&&k.humanRole),
+strength:this.demonCourtStrength(),
+relation:c?c.relation:null,
+corePrice:c?c.corePrice:180,
+colluding:this.sects.filter(s=>s.demonPact&&!s.demonPact.exposed),
+exposedColluding:this.sects.filter(s=>s.demonPact&&s.demonPact.exposed)};
+}
+
 demonYear(){
 // 巢穴隨靈氣與歲月孕育妖王（同時在世有上限）
 const alive=this.demonKings.filter(k=>k.alive);
@@ -3838,7 +4314,7 @@ king.age++;
 king.power+=this.qi*0.05+(king.state==='guardian'?0.04:0); // 靈氣滋養妖力
 if(king.state==='wild'&&Number.isInteger(king.veinIdx)&&this.tiles[king.veinIdx]){
   const vt=this.tiles[king.veinIdx];
-  if(vt.veinGrade){const drain=Math.min(vt.veinQi||0,0.22+vt.veinGrade*0.07);
+  if(vt.veinGrade){const drain=Math.min(Math.max(0,(vt.veinQi||0)-(vt.veinGrade>=5?24:0)),0.22+vt.veinGrade*0.07);
     vt.veinQi-=drain;king.power+=drain*0.05;king.hoard+=Math.round(drain*2);}
 }
 king.hoard+=this.ri(0,3);
@@ -3859,7 +4335,7 @@ const s=this.sectById(king.sectId);
 if(!s){king.state='wild';king.sectId=null;continue}
 s.guardianTier=king.tier;
 if(s.peakRealm<king.tier-2&&this.chance(0.01)){ // 宗門衰弱，護宗靈獸離去
-s.guardianBeast=null;s.guardianTier=0;king.state='wild';king.sectId=null;
+s.guardianBeast=null;s.guardianTier=0;king.state='wild';king.sectId=null;king.guardianLoyalty=35;
 this.log('【'+s.name+'】日漸衰弱，護宗靈獸'+this.demonLabel(king)+'破誓離去，重歸山林為王。','bad');
 }
 continue;
@@ -3883,6 +4359,12 @@ const pillExcess=Math.max(0,(s.pills||0)-(40+s.disciples*0.05));
 const artExcess=Math.max(0,(s.artifacts||0)-(20+s.disciples*0.025));
 const sales=(pillExcess*0.25*0.9+artExcess*0.2*2.4)*this.market.priceIndex*prosp;
 s.pills-=pillExcess*0.25;s.artifacts-=artExcess*0.2;
+const coreSell=Math.min(s.demonCores||0,Math.ceil((s.demonCores||0)*0.22));
+if(coreSell>0){s.demonCores-=coreSell;
+  const coreGain=coreSell*(this.demonCourt?this.demonCourt.corePrice:180)*0.01*this.market.priceIndex;
+  s.wealth=(s.wealth||0)+coreGain;
+  this.stats.demonCoresTraded=(this.stats.demonCoresTraded||0)+coreSell;
+  this.stats.demonCoreValue=(this.stats.demonCoreValue||0)+Math.round(coreGain*100);}
 const upkeep=s.disciples*0.008+s.territory.size*0.18+s.members*0.6;
 s.wealth=Math.max(0,(s.wealth||0)+income+sales-upkeep);
 if(s.wealth>30000)s.wealth-=(s.wealth-30000)*0.06; // 供奉/山門維護，財富不無限膨脹
@@ -4712,6 +5194,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.normalizeMasterRelations(); // 存檔前師徒對稱/上限/禁忌裁決
     this.governanceYear(false); // 存檔前掌門/長老/嫡傳修復（確定性，不擲骰）
     this.normalizeVeinState(); // 存檔前靈脈/建築裁決，異常狀態不寫回存檔
+    this.normalizeDemonCourtState(); // 存檔前王庭/化形身分裁決
     const plain=v=>JSON.parse(JSON.stringify(v));
     const sects=this.sects.map(s=>{
       const o={...s,territory:[...s.territory]};
@@ -4734,6 +5217,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       legacyPool:plain(this.legacyPool.slice(-80)),
       techniqueSources:plain(this.techniqueSources),
       demonKings:plain(this.demonKings),lastBeastTideYear:this.lastBeastTideYear,
+      demonCourt:this.demonCourt?plain(this.demonCourt):null,demonCourtCooldownUntil:this.demonCourtCooldownUntil||0,
       market:plain(this.market),stats:plain(this.stats),
       ascended:plain(this.ascended),calamity:plain(this.calamity),
       clans:plain(this.clans||[]),lastSecretYear:this.lastSecretYear||null,
@@ -4811,6 +5295,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       w.reincarnationQueue=d.reincarnationQueue||[];
       w.legacyPool=d.legacyPool||[];w.techniqueSources=d.techniqueSources||{};
       w.demonKings=d.demonKings||[];w.lastBeastTideYear=d.lastBeastTideYear;
+      w.demonCourt=(d.demonCourt&&typeof d.demonCourt==='object')?d.demonCourt:null; // 舊存檔無王庭欄位，預設未立庭
+      w.demonCourtCooldownUntil=Number.isFinite(d.demonCourtCooldownUntil)?d.demonCourtCooldownUntil:0;
       w.market=Object.assign({prosperity:100,priceIndex:1,shock:0},d.market);
       w.stats=Object.assign({ascensions:0,ascensionBlessings:0,ascendedFallen:0,
         calamities:0,calamitiesAverted:0},d.stats);
@@ -4850,7 +5336,12 @@ heartDemonEvents:0,deviationDeaths:0,
 veinExhausted:0,veinRecovered:0,dragonWars:0,dragonTransfers:0,
 buildingsBuilt:0,buildingsDamaged:0,caveCaptured:0,resourceWars:0,
 resourceWarWins:0,caveExplorations:0,demonVeinOccupied:0,
-veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0},w.stats);
+veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0,
+demonCourtFounded:0,demonCourtCollapsed:0,demonEmperorSuccessions:0,demonCourtChallenges:0,
+demonCourtWars:0,demonCourtWarWins:0,coordinatedBeastTides:0,humanDemonTrades:0,demonEnvoys:0,
+antiDemonAlliances:0,demonCollusions:0,demonCollusionsExposed:0,guardianDefections:0,
+guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonPartners:0,
+demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -4959,6 +5450,7 @@ veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0},w.stats);
         f.daoHeart=Number.isFinite(dh)?Math.max(0,Math.min(100,Math.round(dh))):null;
         if(f.daoNote!==null&&typeof f.daoNote!=='string')f.daoNote=null;}
       w.cleanupRelations(); // 舊存檔可能含同盟+仇恨衝突/已滅宗門殘留，載入即裁決
+      w.normalizeDemonCourtState(); // 舊存檔無王庭/化形欄位補預設，畸形王庭裁決繼承或崩解
       const b=d.basin;
       if(b&&typeof b==='object'){
         w.basin={id:Number.isSafeInteger(b.id)?b.id:null,
@@ -4988,7 +5480,7 @@ veinRevivals:0,veinNewborn:0,dragonAwakenings:0,veinMigrated:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -5156,6 +5648,16 @@ ctx.strokeStyle=k.transformed?'#ffd60a':'#ff8a5c';ctx.lineWidth=1.2;ctx.stroke()
 ctx.fillStyle='#ffd9c9';ctx.font='bold 7px serif';ctx.textAlign='center';ctx.textBaseline='middle';
 ctx.fillText('妖',x,y+0.5);
 }
+// 妖族王庭標記（金冠「庭」+王庭勢力圈）
+if(world.demonCourt){const c=world.demonCourt,x=c.x*TILE+4,y=c.y*TILE+4;
+ctx.globalAlpha=0.08;ctx.fillStyle='#e05a4e';
+ctx.beginPath();ctx.arc(x,y,TILE*5,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+ctx.strokeStyle='#ffd60a';ctx.lineWidth=1.6;ctx.setLineDash([4,3]);
+ctx.beginPath();ctx.arc(x,y,TILE*5,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
+ctx.fillStyle='#4a1410';ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.fill();
+ctx.strokeStyle='#ffd60a';ctx.lineWidth=1.4;ctx.stroke();
+ctx.fillStyle='#ffd60a';ctx.font='bold 8px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+ctx.fillText('庭',x,y+0.5);}
 // 修士光點
     for(const a of world.agents){
       if(!a.alive||a.realm<1)continue;
@@ -5297,6 +5799,9 @@ ctx.fillText('妖',x,y+0.5);
     const inv=world.inventoryTotals();
     $('stat-pills').textContent=fmt(Math.floor(inv.pills));
     $('stat-artifacts').textContent=fmt(Math.floor(inv.artifacts));
+const demonCourtStatEl=$('stat-demon-court');
+if(demonCourtStatEl){const dc=world.demonCourtStats();
+  demonCourtStatEl.textContent=dc.court&&dc.emperor?('妖皇'+dc.emperor.name+' · 關係'+Math.round(dc.relation)):'未立庭';}
 const veinStatEl=$('stat-vein');
 if(veinStatEl){const vs=world.veinStats();
   veinStatEl.textContent='龍脈'+vs.counts[5]+' · 洞天'+vs.caves+' · 建築'+vs.buildingLevels+'級';}
@@ -5466,11 +5971,52 @@ return '<li><span class="sect-dot" style="background:'+s.color+'"></span><b>'+s.
 const demonEl=$('demon-list');
 if(demonEl){
 const kings=world.demonKings.filter(k=>k.alive).sort((a,b)=>b.tier-a.tier||b.power-a.power);
-$('demon-stats').textContent='歷代妖王 '+st.demonKingsBorn+' 位 · 化形 '+st.demonTransformed+' 位 · 獸潮 '+st.beastTides+' 次 · 靈脈之爭 '+st.demonWars+' 次 · 被收服 '+st.demonSubdued+' · 被斬 '+st.demonKilled;
+const dc=world.demonCourtStats();
+const courtStatsEl=$('demon-court-stats');
+if(courtStatsEl)courtStatsEl.textContent=dc.court&&dc.emperor
+?'👑 第'+dc.court.generation+'代妖皇 '+dc.emperor.name+'（'+DEMON_TIERS[dc.emperor.tier]+'）· 王庭威望'+Math.round(dc.court.prestige)
++' · 王庭戰力'+Math.round(dc.strength)+' · 諸侯'+dc.princes.length+' 位'+(dc.rebels.length?' · 叛王'+dc.rebels.length+' 位':'')
++' ｜ 人妖關係 '+Math.round(dc.relation)+'（'+world.demonRelationLabel(dc.relation)+'）'
++' · 內丹價 '+Math.round(dc.corePrice)+' 靈石'
++(world.year<dc.court.peaceUntil?' · 和平至第'+dc.court.peaceUntil+'年':'')
++' ｜ 歷代立庭 '+(st.demonCourtFounded||0)+' · 崩解 '+(st.demonCourtCollapsed||0)
++' · 人妖戰 '+(st.demonCourtWars||0)+'（王庭勝 '+(st.demonCourtWarWins||0)+'）· 互市 '+(st.humanDemonTrades||0)
++' · 抗妖聯盟 '+(st.antiDemonAlliances||0)+' · 勾結事發 '+(st.demonCollusionsExposed||0)
+:'妖族散亂，王庭未立（強妖足夠時或將立庭）｜ 歷代立庭 '+(st.demonCourtFounded||0)
++' · 崩解 '+(st.demonCourtCollapsed||0)+' · 人妖戰 '+(st.demonCourtWars||0)+' · 互市 '+(st.humanDemonTrades||0);
+const courtListEl=$('demon-court-list');
+if(courtListEl)courtListEl.innerHTML=dc.members.length?dc.members
+.slice().sort((a,b)=>(b.courtRole==='emperor')-(a.courtRole==='emperor')||b.tier-a.tier).map(k=>
+'<li>'+(k.courtRole==='emperor'?'👑🐺':'🐺')+'<b>'+k.name+'</b> <span class="realm-tag" style="background:'+(k.courtRole==='emperor'?'#ffd60a':'#ff8a5c')+'">'
++(k.courtRole==='emperor'?'妖皇':'諸侯')+' · '+DEMON_TIERS[k.tier]+(k.transformed?'·化形':'')+'</span>'
++'<span class="meta"> '+k.age+'歲 · 忠誠'+Math.round(k.courtLoyalty||0)+' · 積蓄'+fmt(Math.round(k.hoard))+'靈石'
++(k.partnerName?' · 💞道侶'+k.partnerName:'')+'</span></li>').join('')
++(dc.rebels.length?dc.rebels.map(k=>'<li>⚔🐺<b>'+k.name+'</b> <span class="meta">叛王割據 · '+DEMON_TIERS[k.tier]+'</span></li>').join(''):'')
+:'<li class="meta">尚無王庭諸侯，妖王各據巢穴。</li>';
+const humanListEl=$('demon-human-list');
+if(humanListEl){
+const rows=[];
+for(const k of dc.humanRoles){
+const host=k.hostSectId?world.sectById(k.hostSectId):null;
+rows.push('<li>🧑🐺<b>'+k.name+'</b> <span class="meta">'+(DEMON_HUMAN_ROLES[k.humanRole]||k.humanRole)
++(host?' · ':'')+(k.identityKnown?' · 身分公開':' · 身分未明')
++(k.partnerName?' · 💞道侶'+k.partnerName+'（感情'+Math.round(k.partnerBond||0)+'）':'')+'</span></li>');
+}
+for(const k of dc.guardians){
+const gs=k.sectId?world.sectById(k.sectId):null;
+rows.push('<li>🛡🐺<b>'+k.name+'</b> <span class="meta">護宗靈獸'+(gs?' · ':'')
++' · 忠誠'+Math.round(k.guardianLoyalty||0)+((k.guardianLoyalty||70)<35?' ⚠離心':'')+'</span></li>');
+}
+humanListEl.innerHTML=rows.length?rows.slice(0,10).join('')
+:'<li class="meta">尚無化形妖修入世，亦無護宗靈獸。</li>';}
+$('demon-stats').textContent='歷代妖王 '+st.demonKingsBorn+' 位 · 化形 '+st.demonTransformed+' 位 · 獸潮 '+st.beastTides+' 次（王庭協同 '+(st.coordinatedBeastTides||0)+'）· 靈脈之爭 '+st.demonWars+' 次 · 被收服 '+st.demonSubdued+' · 護宗叛宗 '+(st.guardianDefections||0)+' · 護宗抗妖 '+(st.guardianDefenses||0)+' · 被斬 '+st.demonKilled+' · 內丹流通 '+(st.demonCoresTraded||0)+' 枚';
 demonEl.innerHTML=kings.length?kings.map(k=>{
 const gs=k.state==='guardian'?world.sectById(k.sectId):null;
-return '<li>'+(k.transformed?'👑':'🐺')+'<b>'+k.name+'</b> <span class="realm-tag" style="background:'+(k.transformed?'#ffd60a':'#ff8a5c')+'">'+DEMON_TIERS[k.tier]+(k.transformed?'·化形':'')+'</span>'
-+'<span class="meta"> '+k.age+'歲 · '+(gs?'【'+gs.name+'】護宗靈獸':'盤踞巢穴（'+k.x+','+k.y+'）')+'</span></li>';
+const role=k.courtRole==='emperor'?'妖皇':k.courtRole==='prince'?'王庭諸侯':k.courtRole==='rebel'?'叛王':null;
+return '<li>'+(k.courtRole==='emperor'?'👑':k.transformed?'🧑':'🐺')+'<b>'+k.name+'</b> <span class="realm-tag" style="background:'+(k.transformed?'#ffd60a':'#ff8a5c')+'">'+DEMON_TIERS[k.tier]+(k.transformed?'·化形':'')+'</span>'
++'<span class="meta"> '+k.age+'歲 · '+(gs?'護宗靈獸（忠誠'+Math.round(k.guardianLoyalty||0)+'）':role?role+'（'+k.x+','+k.y+'）':'盤踞巢穴（'+k.x+','+k.y+'）')
++(k.humanRole?' · '+(DEMON_HUMAN_ROLES[k.humanRole]||k.humanRole):'')
++(k.partnerName?' · 💞'+k.partnerName:'')+'</span></li>';
 }).join(''):'<li class="meta">妖獸巢穴尚在孕育，未有妖王出世。</li>';
 }
 const richEl=$('rich-list');
@@ -5602,7 +6148,7 @@ const daoEl=$('dao-stats');
       `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
     const resHtml=Object.entries(RESOURCES).map(([k,r])=>
       `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
-    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈</span>';
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 半透明色塊＝宗門領地 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#ffd60a">庭</span>＝妖族王庭 · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈</span>';
   }
 
   function refresh(){draw();renderPanels()}
@@ -5687,7 +6233,7 @@ const daoEl=$('dao-stats');
     for(const k of world.demonKings){
 if(k.alive&&Math.abs(k.x-x)<=1&&Math.abs(k.y-y)<=1){
 const gs=k.state==='guardian'?world.sectById(k.sectId):null;
-html+='<br><span style="color:#ff8a5c">🐺 '+world.demonLabel(k)+'</span><br>'+k.age+'歲 · '+(gs?'【'+gs.name+'】護宗靈獸':'盤踞妖獸巢穴，統御群妖')+' · 巢穴積蓄 '+fmt(Math.round(k.hoard))+' 靈石';
+html+='<br><span style="color:#ff8a5c">🐺 '+world.demonLabel(k)+'</span><br>'+k.age+'歲 · '+(k.courtRole==='emperor'?'妖族王庭妖皇':k.courtRole==='prince'?'王庭諸侯':k.courtRole==='rebel'?'叛王割據':gs?'【'+gs.name+'】護宗靈獸（忠誠'+Math.round(k.guardianLoyalty||0)+'）':'盤踞妖獸巢穴，統御群妖')+(k.humanRole?' · '+(DEMON_HUMAN_ROLES[k.humanRole]||k.humanRole):'')+' · 巢穴積蓄 '+fmt(Math.round(k.hoard))+' 靈石';
 }}
 const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
       .sort((a,b)=>b.realm-a.realm).slice(0,4);

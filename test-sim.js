@@ -1,16 +1,18 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
 const t0 = Date.now();
 const world = new World(seed);
 let cult500 = null;
+let courtYears = 0;
 
 console.log(`種子=${seed} 村莊=${world.villages.length} 初始人口=${world.population()} 資源=${JSON.stringify(world.resourceCounts())}`);
 for (let y = 0; y < years; y++) {
   world.tick();
+  if (world.demonCourt) courtYears++;
   if (y + 1 === 500) cult500 = world.cultivatorTotal();
   if ((y + 1) % 500 === 0) {
     console.log(`第${y + 1}年 人口=${world.population()} 修士=${world.cultivatorTotal()} 宗門=${world.sects.length} 最大領地=${world.maxTerritory}格 靈氣=${world.qi.toFixed(2)} 王朝=${world.dynasty.name}`);
@@ -1319,5 +1321,185 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 龍脈現世' + st.dragonAwakenings + '）');
 }
 
+
+
+// ---- 妖族王庭・人妖勢力 ----
+{
+  const courtInvariant = (w, label) => {
+    const dc = w.demonCourtStats();
+    for (const k of ['demonCourtFounded','demonCourtCollapsed','demonEmperorSuccessions',
+      'demonCourtChallenges','demonCourtWars','demonCourtWarWins','coordinatedBeastTides',
+      'humanDemonTrades','demonEnvoys','antiDemonAlliances','demonCollusions',
+      'demonCollusionsExposed','guardianDefections','guardianDefenses','transformedGuests',
+      'demonSpies','demonExposures','humanDemonPartners','demonCoresTraded','demonCoreValue'])
+      assert(Number.isFinite(w.stats[k]) && w.stats[k] >= 0, `${label} 統計 ${k} 非負有限`);
+    if (w.demonCourt) {
+      assert(dc.emperor && dc.emperor.alive && dc.emperor.courtRole === 'emperor',
+        `${label} 妖皇在世且唯一`);
+      assert(w.demonKings.filter(k => k.alive && k.courtRole === 'emperor').length === 1,
+        `${label} 妖皇至多一位`);
+      assert(dc.members.length >= 2, `${label} 王庭成員至少 2（妖皇+諸侯）`);
+      assert(dc.relation >= DEMON_RELATION_MIN && dc.relation <= DEMON_RELATION_MAX,
+        `${label} 人妖關係有界（${dc.relation}）`);
+      assert(dc.court.prestige >= 0 && dc.court.prestige <= 200, `${label} 王庭威望有界`);
+      assert(dc.corePrice >= 20 && dc.corePrice <= 900, `${label} 內丹價有界`);
+      assert(Number.isFinite(dc.strength) && dc.strength > 0, `${label} 王庭戰力有限為正`);
+    } else {
+      assert(!w.demonKings.some(k => k.alive && (k.courtRole === 'emperor' || k.courtRole === 'prince')),
+        `${label} 無王庭時無妖皇/諸侯殘留`);
+    }
+    for (const k of w.demonKings) {
+      if (!k.alive) continue;
+      assert(k.courtLoyalty >= 0 && k.courtLoyalty <= 100, `${label} 諸侯忠誠有界`);
+      assert(k.guardianLoyalty >= 0 && k.guardianLoyalty <= 100, `${label} 護宗忠誠有界`);
+      if (k.humanRole) assert(DEMON_HUMAN_ROLES[k.humanRole], `${label} 化形身分合法`);
+      if (k.humanRole === 'guest' || k.humanRole === 'spy')
+        assert(k.hostSectId && w.sectById(k.hostSectId), `${label} 客卿/細作宿主宗門存在`);
+      if (k.state === 'guardian') {
+        const gs = w.sectById(k.sectId);
+        assert(gs && gs.guardianBeast === k.name, `${label} 護宗靈獸與宗門參照一致`);
+        assert(k.courtRole !== 'emperor' && k.courtRole !== 'prince',
+          `${label} 護宗靈獸不同時為王庭成員`);
+      }
+      if (k.partnerAgentId) {
+        const a = w.agents.find(p => p.id === k.partnerAgentId);
+        assert(a && a.alive && a.demonPartnerId === k.id && !a.partnerId,
+          `${label} 人妖道侶雙向參照一致`);
+      }
+    }
+    for (const s of w.sects)
+      assert(Number.isFinite(s.demonCores || 0) && (s.demonCores || 0) >= 0,
+        `${label} 宗門內丹庫存非負有限`);
+    for (const al of w.alliances)
+      assert(!w.grudges.some(g => g.holderSectId && g.targetSectId
+        && ((g.holderSectId === al.a && g.targetSectId === al.b)
+          || (g.holderSectId === al.b && g.targetSectId === al.a))),
+        `${label} 抗妖聯盟不製造同盟+仇敵並存`);
+  };
+  courtInvariant(world, '主世界');
+  if (years >= 1000) {
+    assert(st.demonCourtFounded >= 1, `妖族王庭曾立庭（${st.demonCourtFounded}次）`);
+    assert(courtYears > 0 && courtYears < years,
+      `王庭有時存在有時不存在（${courtYears}/${years}年）`);
+    assert(st.humanDemonTrades >= 1, `人妖互市有發生（${st.humanDemonTrades}次）`);
+    assert(st.demonCourtWars + st.humanDemonTrades >= 2, '人妖戰和皆有演化');
+  }
+  // 探針：合成強妖立庭→互市→勢力戰→勾結事發→細作暴露→護宗叛宗→妖皇繼承
+  const probe = new World('demon-court-probe');
+  for (let y = 0; y < 220; y++) probe.tick();
+  assert(probe.sects.length >= 2, '探針世界已有宗門');
+  probe.demonCourt = null; probe.demonCourtCooldownUntil = 0;
+  for (const k of probe.demonKings) { k.alive = false; k.courtRole = null; }
+  const mkKing = (i, tier, transformed) => ({
+    id: probe.nextDemonId++, name: '探針妖王' + i, tier, x: 20 + i * 3, y: 20,
+    age: 300, power: 60 + tier * 8, transformed: !!transformed, alive: true,
+    state: 'wild', sectId: null, hoard: 2000, bornYear: 0, lifespan: 3000,
+    karmaGood: 0, karmaBad: 60, veinIdx: null, courtRole: null,
+    courtLoyalty: 70, guardianLoyalty: 70, humanRole: null, hostSectId: null,
+    identityKnown: false, partnerAgentId: null, partnerName: null, partnerBond: 0 });
+  const kings = [mkKing(1, 6, true), mkKing(2, 5, true), mkKing(3, 5, false),
+    mkKing(4, 4, false), mkKing(5, 4, true)];
+  probe.demonKings.push(...kings);
+  probe.chance = () => true; // 諸侯皆入朝
+  assert(probe.foundDemonCourt(true), '強妖足夠可立王庭');
+  delete probe.chance;
+  assert(probe.demonEmperor() === kings[0], '最強者為妖皇');
+  assert(probe.demonCourtMembers().length >= 3, '諸侯入朝');
+  courtInvariant(probe, '立庭後');
+  // 互市：宗門內丹售出、關係緩和
+  probe.sects[0].demonCores = 5;
+  const relBefore = probe.demonCourt.relation;
+  assert(probe.humanDemonTrade(true), '人妖互市可舉行');
+  assert(probe.demonCourt.relation > relBefore, '互市緩和人妖關係');
+  assert(probe.stats.demonCoresTraded > 0, '內丹經互市流通');
+  // 勢力戰：強制開戰，戰後關係下降、統計記錄
+  const warsBefore = probe.stats.demonCourtWars;
+  assert(probe.demonCourtWar(true), '人妖勢力戰可舉行');
+  assert(probe.stats.demonCourtWars === warsBefore + 1, '勢力戰統計記錄');
+  courtInvariant(probe, '勢力戰後');
+  // 魔道勾結事發：正道結仇、業力加重（同盟不變量由 courtInvariant 驗）
+  const evil = probe.sects.find(s => s.evil) || probe.sects[0];
+  evil.evil = true; evil.demonPact = { since: probe.year, exposed: false };
+  const badBefore = evil.karmaBad || 0;
+  probe.chance = () => true;
+  probe.demonCollusionYear();
+  delete probe.chance;
+  assert(evil.demonPact.exposed && probe.stats.demonCollusionsExposed > 0, '勾結妖族事發');
+  assert((evil.karmaBad || 0) > badBefore, '勾結事發積惡業');
+  courtInvariant(probe, '勾結事發後');
+  // 化形細作暴露
+  const spy = kings[1];
+  spy.humanRole = 'spy'; spy.hostSectId = probe.sects[0].id; spy.identityKnown = false;
+  probe.chance = () => true;
+  probe.transformedDemonYear();
+  delete probe.chance;
+  assert(spy.humanRole === 'rogue' && spy.identityKnown && probe.stats.demonExposures > 0,
+    '潛伏細作身分暴露遁走');
+  // 護宗靈獸叛宗歸庭
+  const guardian = kings[3];
+  const home = probe.sects[0];
+  guardian.state = 'guardian'; guardian.sectId = home.id; guardian.courtRole = null;
+  home.guardianBeast = guardian.name; home.guardianTier = guardian.tier;
+  guardian.guardianLoyalty = 20;
+  assert(probe.guardianDefect(guardian, '受王庭感召，叛宗歸庭'), '護宗靈獸可叛宗');
+  assert(home.guardianBeast === null && guardian.state === 'wild'
+    && guardian.courtRole === 'prince', '叛宗後歸庭為諸侯、宗門護宗清空');
+  courtInvariant(probe, '護宗叛宗後');
+  // 妖皇隕落繼承
+  const oldEmperor = probe.demonEmperor();
+  const genBefore = probe.demonCourt.generation;
+  probe.killDemonKing(oldEmperor, '探針隕落', null);
+  assert(probe.demonCourt && probe.demonEmperor() && probe.demonEmperor() !== oldEmperor,
+    '妖皇隕落諸侯繼位');
+  assert(probe.demonCourt.generation === genBefore + 1, '繼承代數遞增');
+  courtInvariant(probe, '妖皇繼承後');
+  // 仙盆不回歸
+  const heir = probe.agents.find(a => probe.canInherit(a));
+  if (heir && !probe.basinOwner()) {
+    probe.merit = 100;
+    assert(probe.bindBasin(heir.id), '仙盆認主不回歸（王庭批次）');
+    probe.basin.stones = 30;
+    assert(probe.refineBasin(), '仙盆煉化不回歸（王庭批次）');
+  }
+  // 舊存檔：刪除王庭/化形/勾結欄位，載入補預設、round-trip、續演
+  const legacy = JSON.parse(world.toSaveString());
+  delete legacy.demonCourt; delete legacy.demonCourtCooldownUntil;
+  for (const k of legacy.demonKings) {
+    delete k.courtRole; delete k.courtLoyalty; delete k.guardianLoyalty;
+    delete k.humanRole; delete k.hostSectId; delete k.partnerAgentId;
+  }
+  for (const s of legacy.sects) { delete s.demonPact; delete s.demonCores; }
+  for (const k of ['demonCourtFounded','demonCourtWars','humanDemonTrades','guardianDefections'])
+    delete legacy.stats[k];
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded, '舊存檔（無王庭欄位）可載入');
+  assert(loaded.demonCourt === null && loaded.stats.demonCourtFounded === 0,
+    '舊存檔王庭預設未立庭、統計預設 0');
+  courtInvariant(loaded, '舊存檔載入後');
+  // 畸形王庭：妖皇失效+關係超界，載入裁決繼承或崩解不崩潰
+  const broken = JSON.parse(probe.toSaveString());
+  broken.demonCourt.emperorId = 999999;
+  broken.demonCourt.relation = 9999; broken.demonCourt.prestige = -50;
+  broken.demonCourt.corePrice = 'x';
+  const fixed = World.deserialize(JSON.stringify(broken));
+  assert(fixed, '畸形王庭存檔可載入不崩潰');
+  courtInvariant(fixed, '畸形王庭修復後');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded, '舊存檔修復後 round-trip');
+  for (let y = 0; y < 30; y++) reloaded.tick();
+  courtInvariant(reloaded, '舊存檔續演30年後');
+  const dc = world.demonCourtStats();
+  console.log('妖族王庭通過（立庭' + st.demonCourtFounded + ' 崩解' + st.demonCourtCollapsed
+    + ' 王庭存續' + courtYears + '年 繼承' + st.demonEmperorSuccessions
+    + ' 爭位' + st.demonCourtChallenges + ' 人妖戰' + st.demonCourtWars
+    + '（王庭勝' + st.demonCourtWarWins + '）協同獸潮' + st.coordinatedBeastTides
+    + ' 互市' + st.humanDemonTrades + ' 抗妖聯盟' + st.antiDemonAlliances
+    + ' 勾結' + st.demonCollusions + '/事發' + st.demonCollusionsExposed
+    + ' 護宗叛宗' + st.guardianDefections + '/護宗抗妖' + st.guardianDefenses
+    + ' 客卿' + st.transformedGuests + ' 細作' + st.demonSpies + ' 暴露' + st.demonExposures
+    + ' 人妖道侶' + st.humanDemonPartners + ' 內丹流通' + st.demonCoresTraded
+    + (dc.court ? '；現存第' + dc.court.generation + '代妖皇' + dc.emperor.name
+      + ' 關係' + Math.round(dc.relation) : '；期末無王庭') + '）');
+}
 
 console.log('ALL ASSERTIONS PASSED');
