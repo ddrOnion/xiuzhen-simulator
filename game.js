@@ -267,6 +267,43 @@ const VEIN_TOTAL_CAP=155;           // 天下靈脈總量上限（約新世界�
 const VEIN_MIGRATION_THRESHOLD=70;  // 舊存檔補種門檻
 const VEIN_MIGRATION_TARGET=92;     // 舊存檔補種目標量級
 
+/* 天下紀元・史官編年：只讀既有欄位判定時代（靈氣 qi、王庭威望、
+   正魔宗門 sectRankScore 占比、王朝國力 dynasty.prosperity、坊市與量劫），
+   不回饋任何模擬加成，僅里程碑給少量一次性天道功德（總量見下）。
+   遲滯：每 10 年評估、候選連續 3 次成立且現紀元已滿 60 年才更替；
+   量劫爆發/首個道統誕生可例外提前，但現紀元至少滿 20 年。 */
+const EPOCH_KINDS={
+  spirit:{name:'靈氣盛世',icon:'🌿'},
+  winter:{name:'末法寒冬',icon:'❄'},
+  demon:{name:'妖族鼎盛',icon:'🐺'},
+  righteous:{name:'正道昌隆',icon:'☯'},
+  evil:{name:'魔焰滔天',icon:'☠'},
+  mortal:{name:'凡塵盛世',icon:'🏮'},
+  heroes:{name:'群雄並起',icon:'🏯'},
+};
+const EPOCH_MIN_YEARS=60;          // 紀元最短存續（一般更替）
+const EPOCH_EXCEPTION_MIN_YEARS=20;// 重大事件例外提前的下限（有界）
+const EPOCH_EVAL_INTERVAL=10;      // 每 10 年評估一次候選
+const EPOCH_STREAK_NEEDED=3;       // 候選連續成立評估次數
+const EPOCH_HISTORY_CAP=24;
+/* 里程碑（天下第一次）：每項只觸發一次；功德總量 185，單項 5–30，
+   受既有功德上限 200 約束。修士破萬/凡人破百萬依現有量級
+   （初始人口約 13–15 萬、2000 年修士約 5 萬/人口約 160 萬）選定。 */
+const MILESTONE_DEFS=[
+  {key:'firstSect',name:'首個宗門',merit:5},
+  {key:'realm3',name:'首位金丹',merit:5},
+  {key:'realm4',name:'首位元嬰',merit:8},
+  {key:'realm5',name:'首位化神',merit:12},
+  {key:'realm7',name:'首位合體',merit:20},
+  {key:'realm9',name:'首位渡劫',merit:30},
+  {key:'holy',name:'首個聖地',merit:15},
+  {key:'daotong',name:'首個道統',merit:25},
+  {key:'ascension',name:'首位飛升者',merit:30},
+  {key:'demonCourt',name:'妖族王庭首度建立',merit:15},
+  {key:'cultivators10k',name:'修士總數破萬',merit:10},
+  {key:'population1m',name:'凡人人口破百萬',merit:10},
+];
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -373,10 +410,12 @@ antiDemonAlliances:0,demonCollusions:0,demonCollusionsExposed:0,guardianDefectio
 guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonPartners:0,
 demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0,
 enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguousSpoils:0,plunderInsteadOfAnnex:0,
-basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0};
+basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0,
+epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
+    this.epoch=null; this.ensureEpochState('天地初開，史官立紀，依天下初勢判定');
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
   rand(){return this.rng()}
@@ -1306,6 +1345,7 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.normalizeDaoState(); // 年末道心/瓶頸夾值、閉關到期/失效裁決（後段死亡/飛升亦涵蓋）
     this.normalizeVeinState(); // 年末靈脈靈氣/建築容量裁決（戰爭易主後亦有界）
     this.normalizeDemonCourtState(); // 年末王庭/化形身分/護宗立場裁決（失效參照清除）
+    this.epochYear(); // 史官編年：里程碑（每年）＋紀元遲滯評估（每 10 年/重大事件例外）
   }
 
   /* 聚合弟子池：凡人測靈根→煉氣大軍，逐級淘汰形成金字塔 */
@@ -5613,6 +5653,249 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     }
   }
 
+
+  /* ============ 天下紀元・史官編年 ============ */
+  /* 候選紀元判定（不耗 RNG、不改狀態）：各候選先過門檻再以正規化
+     強度分競爭，最高者為候選；皆未過門檻則群雄並起（預設）。
+     門檻：靈氣盛世 qi>=1.45／末法寒冬 qi<=0.65（qi 範圍 0.45–2.1）；
+     妖族鼎盛 王庭威望>=78 且王庭成員>=3；正道昌隆 正道占正魔綜合
+     實力>=68%／魔焰滔天 魔道占比>=58%（皆需宗門>=6 且正魔實力總和
+     >=120，避開開局小樣本）；凡塵盛世 王朝國力>=0.98、量劫平靜且
+     坊市繁榮>=115（國力典型值 0.82–0.95，0.98 已屬相對高位）。
+     綜合實力用既有 sectRankScore。 */
+  epochCandidate(){
+    const sects=this.sects||[];
+    let good=0,evil=0;
+    for(const sec of sects){
+      const v=Math.max(0,this.sectRankScore(sec));
+      if(sec.evil)evil+=v;else if(sec.alignment==='正道')good+=v;
+    }
+    const total=good+evil;
+    const goodShare=total>0?good/total:0,evilShare=total>0?evil/total:0;
+    const court=this.demonCourt||null;
+    const emperor=court?this.demonEmperor():null;
+    const courtMembers=court?this.demonCourtMembers().length:0;
+    const prosperity=(this.dynasty&&this.dynasty.prosperity)||1;
+    const market=(this.market&&this.market.prosperity)||100;
+    const metrics={qi:this.qi,goodShare,evilShare,sects:sects.length,
+      demonPrestige:court?(court.prestige||0):0,courtMembers,
+      prosperity,market};
+    const cands=[];
+    if(this.qi>=1.45)cands.push({kind:'spirit',score:(this.qi-1.45)/0.65,
+      basis:'天地靈氣 '+this.qi.toFixed(2)+'×，潮汐高漲、覺醒者眾'});
+    if(this.qi<=0.65)cands.push({kind:'winter',score:(0.65-this.qi)/0.20,
+      basis:'天地靈氣僅 '+this.qi.toFixed(2)+'×，靈脈沉寂、修行維艱'});
+    if(court&&emperor&&(court.prestige||0)>=78&&courtMembers>=3)
+      cands.push({kind:'demon',
+        score:((court.prestige||0)-78)/20+Math.max(0,(emperor.tier||0)-5)*0.2,
+        basis:'妖族王庭威望 '+Math.round(court.prestige||0)+'，妖皇'+emperor.name
+          +'（'+(DEMON_TIERS[emperor.tier]||'妖王')+'）統御諸侯 '+courtMembers+' 位'});
+    if(sects.length>=6&&total>=120&&goodShare>=0.68)
+      cands.push({kind:'righteous',score:(goodShare-0.68)/0.32,
+        basis:'正道宗門綜合實力占正魔 '+Math.round(goodShare*100)+'%，魔道退避'});
+    if(sects.length>=6&&total>=120&&evilShare>=0.58)
+      cands.push({kind:'evil',score:(evilShare-0.58)/0.42,
+        basis:'魔道宗門綜合實力占正魔 '+Math.round(evilShare*100)+'%，正道承壓'});
+    if(prosperity>=0.98&&(!this.calamity||this.calamity.phase==='calm')&&market>=115)
+      cands.push({kind:'mortal',score:(prosperity-0.98)/0.12,
+        basis:(this.dynasty?this.dynasty.name:'王朝')+'國力 '+prosperity.toFixed(2)
+          +'、坊市繁榮 '+Math.round(market)+'，天下相對安定'});
+    cands.sort((a,b)=>b.score-a.score);
+    const top=cands[0];
+    if(top)return {kind:top.kind,name:EPOCH_KINDS[top.kind].name,
+      basis:top.basis,score:top.score,metrics};
+    return {kind:'heroes',name:EPOCH_KINDS.heroes.name,score:0,metrics,
+      basis:sects.length?'宗門 '+sects.length+' 家林立，靈氣 '+this.qi.toFixed(2)
+        +'×、正魔占比 '+Math.round(goodShare*100)+'/'+Math.round(evilShare*100)
+        +'，無一勢獨大':'宗門未興，天下未定，群雄蓄勢'};
+  }
+  /* 里程碑達成狀態（只讀既有欄位）：境界用歷代累計天梯 cumulative，
+     首宗用 nextSectId（歷代曾創宗），王庭/飛升用 stats 累計，
+     聖地/道統看現存宗門品階 rank，人口/修士看現值。 */
+  milestoneStates(){
+    const sects=this.sects||[];
+    const firstSect=[...sects].sort((a,b)=>(a.founded||0)-(b.founded||0))[0];
+    const holy=sects.find(x=>(x.rank||0)>=2);
+    const daotong=sects.find(x=>(x.rank||0)>=3);
+    const realmDetail=r=>'歷代累計天梯首度有人登臨【'+REALMS[r].name+'】';
+    const cult=this.cultivatorTotal(),pop=Math.round(this.population());
+    return {
+      firstSect:{achieved:(this.nextSectId||1)>1||sects.length>0,
+        detail:firstSect?'【'+firstSect.name+'】開宗立派，天下始有宗門':'天下首個宗門誕生'},
+      realm3:{achieved:(this.cumulative[3]||0)>0,detail:realmDetail(3)},
+      realm4:{achieved:(this.cumulative[4]||0)>0,detail:realmDetail(4)},
+      realm5:{achieved:(this.cumulative[5]||0)>0,detail:realmDetail(5)},
+      realm7:{achieved:(this.cumulative[7]||0)>0,detail:realmDetail(7)},
+      realm9:{achieved:(this.cumulative[9]||0)>0,detail:realmDetail(9)},
+      holy:{achieved:!!holy,detail:holy?'【'+holy.name+'】晉升'+this.rankLabel(holy)+'，天下始有聖地':'天下首個聖地誕生'},
+      daotong:{achieved:!!daotong,detail:daotong?'【'+daotong.name+'】登臨'+this.rankLabel(daotong)+'，道統所歸':'天下首個道統誕生'},
+      ascension:{achieved:((this.stats&&this.stats.ascensions)||0)>0||(this.ascended||[]).length>0,
+        detail:(this.ascended&&this.ascended.length)?this.ascended[this.ascended.length-1].name+'霞舉飛升，天下首位飛升者誕生':'天下首位飛升者誕生'},
+      demonCourt:{achieved:((this.stats&&this.stats.demonCourtFounded)||0)>0||!!this.demonCourt,
+        detail:'妖族王庭首度建立，萬妖來朝'},
+      cultivators10k:{achieved:cult>=10000,detail:'天下修士總數破萬（現 '+cult.toLocaleString()+' 人）'},
+      population1m:{achieved:pop>=1000000,detail:'凡人人口破百萬（現 '+pop.toLocaleString()+' 人）'},
+    };
+  }
+  /* 紀元狀態補齊/裁決（確定性、不耗 RNG、不寫大事記、不給功德）：
+     epoch 缺失（舊存檔）時依現況判定目前紀元、since=載入年份，
+     已達成里程碑標「載入前已達成」；欄位畸形逐項夾值修復。 */
+  ensureEpochState(initialReason){
+    if(!this.stats||typeof this.stats!=='object')this.stats={};
+    for(const k of ['epochChanges','epochExceptions','milestonesAchieved','milestoneMerit'])
+      if(!Number.isFinite(this.stats[k]))this.stats[k]=0;
+    if(!this.epoch||typeof this.epoch!=='object'||!EPOCH_KINDS[this.epoch.kind]){
+      const cand=this.epochCandidate();
+      const milestones={};
+      const states=this.milestoneStates();
+      for(const def of MILESTONE_DEFS)
+        if(states[def.key]&&states[def.key].achieved)
+          milestones[def.key]={year:null,merit:0,preexisting:true,
+            detail:'載入前已達成（年份不詳）：'+states[def.key].detail};
+      this.epoch={kind:cand.kind,name:cand.name,since:this.year,basis:cand.basis,
+        history:[{kind:cand.kind,name:cand.name,since:this.year,until:null,
+          reason:initialReason||'史官補紀：依載入時天下大勢判定',exception:false}],
+        milestones,candidate:null,urgent:null};
+      return this.epoch;
+    }
+    const e=this.epoch;
+    e.name=EPOCH_KINDS[e.kind].name;
+    e.since=Number.isFinite(e.since)?Math.min(e.since,this.year):this.year;
+    if(typeof e.basis!=='string'||!e.basis)e.basis=this.epochCandidate().basis;
+    if(!e.milestones||typeof e.milestones!=='object'||Array.isArray(e.milestones)){
+      e.milestones={};
+      const states=this.milestoneStates();
+      for(const def of MILESTONE_DEFS)
+        if(states[def.key]&&states[def.key].achieved)
+          e.milestones[def.key]={year:null,merit:0,preexisting:true,
+            detail:'載入前已達成（年份不詳）：'+states[def.key].detail};
+    }
+    for(const key of Object.keys(e.milestones)){
+      const m=e.milestones[key];
+      if(!MILESTONE_DEFS.some(d=>d.key===key)||!m||typeof m!=='object'){
+        delete e.milestones[key];continue;
+      }
+      m.year=Number.isFinite(m.year)?m.year:null;
+      m.merit=Number.isFinite(m.merit)?Math.max(0,m.merit):0;
+      m.preexisting=!!m.preexisting;
+      if(typeof m.detail!=='string')m.detail='';
+    }
+    e.history=(Array.isArray(e.history)?e.history:[])
+      .filter(h=>h&&EPOCH_KINDS[h.kind]&&Number.isFinite(h.since))
+      .map(h=>({kind:h.kind,name:EPOCH_KINDS[h.kind].name,since:h.since,
+        until:Number.isFinite(h.until)?h.until:null,
+        reason:typeof h.reason==='string'?h.reason:'',exception:!!h.exception}))
+      .sort((a,b)=>a.since-b.since).slice(-EPOCH_HISTORY_CAP);
+    const last=e.history[e.history.length-1];
+    if(!last||last.kind!==e.kind||last.since!==e.since){
+      if(last&&last.until===null)last.until=e.since;
+      e.history.push({kind:e.kind,name:e.name,since:e.since,until:null,
+        reason:'史官補紀',exception:false});
+      e.history=e.history.slice(-EPOCH_HISTORY_CAP);
+    }
+    if(e.candidate&&(!EPOCH_KINDS[e.candidate.kind]
+      ||!Number.isFinite(e.candidate.streak)))e.candidate=null;
+    if(e.candidate)e.candidate.streak=Math.max(0,Math.floor(e.candidate.streak));
+    if(e.urgent&&(!EPOCH_KINDS[e.urgent.kind]||!Number.isFinite(e.urgent.year)))
+      e.urgent=null;
+    return e;
+  }
+  setEpochUrgent(kind,reason){
+    const e=this.ensureEpochState();
+    if(!EPOCH_KINDS[kind]||kind===e.kind)return false;
+    e.urgent={kind,year:this.year,reason:String(reason||'重大事件')};
+    return true;
+  }
+  switchEpoch(kind,basis,reason,exception){
+    const e=this.ensureEpochState();
+    if(!EPOCH_KINDS[kind]||kind===e.kind)return false;
+    const prevName=e.name,prevSince=e.since;
+    const last=e.history[e.history.length-1];
+    if(last&&last.until===null)last.until=this.year;
+    e.kind=kind;e.name=EPOCH_KINDS[kind].name;e.since=this.year;
+    e.basis=basis||this.epochCandidate().basis;
+    e.history.push({kind,name:e.name,since:this.year,until:null,
+      reason:String(reason||e.basis),exception:!!exception});
+    e.history=e.history.slice(-EPOCH_HISTORY_CAP);
+    e.candidate=null;e.urgent=null;
+    this.stats.epochChanges=(this.stats.epochChanges||0)+1;
+    if(exception)this.stats.epochExceptions=(this.stats.epochExceptions||0)+1;
+    this.log('📜 史官編年：天下入【'+e.name+'】紀元（前為【'+prevName+'】，自第 '
+      +prevSince+' 年歷 '+(this.year-prevSince)+' 年）。'+(reason?reason+'。':'')
+      +'判定依據：'+e.basis+'。','major');
+    return true;
+  }
+  /* 里程碑檢查（每年）：新達成者寫大事記並給一次性功德（上限 200），
+     每項至多一次；首個道統另發例外改元訊號（正道→正道昌隆、
+     魔道至尊→魔焰滔天）。回傳本次新達成 key 陣列。 */
+  checkMilestones(){
+    const e=this.ensureEpochState();
+    const states=this.milestoneStates();
+    const fresh=[];
+    for(const def of MILESTONE_DEFS){
+      if(e.milestones[def.key])continue;
+      const st=states[def.key];
+      if(!st||!st.achieved)continue;
+      e.milestones[def.key]={year:this.year,merit:def.merit,
+        preexisting:false,detail:st.detail};
+      this.merit=Math.min(200,(this.merit||0)+def.merit);
+      this.stats.milestonesAchieved=(this.stats.milestonesAchieved||0)+1;
+      this.stats.milestoneMerit=(this.stats.milestoneMerit||0)+def.merit;
+      fresh.push(def.key);
+      this.log('🏆 天下第一次【'+def.name+'】：'+st.detail
+        +'。史官載入編年，天道功德 +'+def.merit+'。','major');
+      if(def.key==='daotong'){
+        const holder=(this.sects||[]).find(x=>(x.rank||0)>=3);
+        this.setEpochUrgent(holder&&holder.evil?'evil':'righteous',
+          '首個道統【'+(holder?holder.name:'')+'】誕生');
+      }
+    }
+    return fresh;
+  }
+  epochYear(){
+    const e=this.ensureEpochState();
+    this.checkMilestones();
+    const age=this.year-e.since;
+    if(e.urgent){
+      if(this.year-e.urgent.year>50)e.urgent=null; // 例外訊號逾期失效
+      else if(e.urgent.kind===e.kind)e.urgent=null;
+      else if(age>=EPOCH_EXCEPTION_MIN_YEARS){
+        const u=e.urgent;
+        const cand=this.epochCandidate();
+        return this.switchEpoch(u.kind,
+          cand.kind===u.kind?cand.basis:u.reason,u.reason+'，史官提前改元',true);
+      }
+    }
+    if(this.year%EPOCH_EVAL_INTERVAL!==0)return false;
+    const cand=this.epochCandidate();
+    if(cand.kind===e.kind){e.candidate=null;return false;}
+    if(e.candidate&&e.candidate.kind===cand.kind)e.candidate.streak++;
+    else e.candidate={kind:cand.kind,streak:1};
+    e.candidate.lastEvalYear=this.year;
+    if(e.candidate.streak>=EPOCH_STREAK_NEEDED&&age>=EPOCH_MIN_YEARS)
+      return this.switchEpoch(cand.kind,cand.basis,
+        '候選紀元連續 '+e.candidate.streak+' 次評估成立',false);
+    return false;
+  }
+  /* 面板資料（有界）：目前紀元＋最近 8 筆歷史（時間序）＋最近 8 筆
+     里程碑（新→舊，載入前達成者排最後）。 */
+  epochPanelData(){
+    const e=this.ensureEpochState();
+    const milestones=MILESTONE_DEFS
+      .filter(d=>e.milestones[d.key])
+      .map(d=>({key:d.key,name:d.name,...e.milestones[d.key]}))
+      .sort((a,b)=>(b.year===null?-1:b.year)-(a.year===null?-1:a.year));
+    return {
+      current:{kind:e.kind,name:e.name,icon:EPOCH_KINDS[e.kind].icon,
+        since:e.since,duration:Math.max(0,this.year-e.since),basis:e.basis},
+      history:e.history.slice(-8),
+      milestones:milestones.slice(0,8),
+      milestoneCount:milestones.length,milestoneTotal:MILESTONE_DEFS.length,
+      changes:this.stats.epochChanges||0,
+      exceptions:this.stats.epochExceptions||0,
+    };
+  }
+
   /* ============ 天地量劫 ============ */
   /* 每數百年一劫：預兆期（24–40 年）→ 進行期（30–75 年）→ 渡過後靈氣回升、
      倖存宗門得聲望。預兆期可用天道干預應對（靈雨延緩、靈氣復甦削弱/化解）。
@@ -5635,6 +5918,9 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
   beginCalamity(){
     const c=this.calamity;
     c.phase='active';c.endYear=this.year+this.ri(30,45)+c.intensity*10;
+    // 史官編年例外訊號：量劫爆發可提前改元（仍受 20 年下限約束）
+    const epochKind={qiDecline:'winter',demonRise:'evil',beastSurge:'demon',greatWar:'heroes'}[c.kind];
+    if(epochKind)this.setEpochUrgent(epochKind,'天地量劫【'+CALAMITY_KINDS[c.kind].name+'】爆發');
     const kind=CALAMITY_KINDS[c.kind];
     this.market.shock=Math.min(60,this.market.shock+10*c.intensity);
     this.log(`☄ 天地量劫爆發！${kind.icon}【${kind.name}】（強度${'★'.repeat(c.intensity)}）席捲大陸，預計持續至第 ${c.endYear} 年：靈氣下降、衝突與死亡上升，天下修士共渡此劫！`,'major');
@@ -5772,6 +6058,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         return o;}),
       sects,
       basin:this.basin?plain(this.basin):null,
+      epoch:plain(this.ensureEpochState()),
       events:plain(this.events.slice(-300)),
       tiles:{
         types:this.tiles.map(t=>TILE_TYPE_KEYS.indexOf(t.type).toString(36)).join(''),
@@ -5826,6 +6113,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       w.calamity=Object.assign({phase:'calm',kind:null,intensity:0,omenUntil:0,
         endYear:0,count:0,lastKind:null,nextAt:w.year+400},d.calamity);
       w.clans=Array.isArray(d.clans)?d.clans:[]; // 舊存檔無世家欄位，familyYear 重建
+      w.epoch=(d.epoch&&typeof d.epoch==='object')?d.epoch:null; // 舊存檔無紀元欄位，載入末尾補紀
       w.veinRevival=(d.veinRevival&&typeof d.veinRevival==='object')?d.veinRevival:null; // 舊存檔無復甦排程，ensure/migrate 推導
       w.lastSecretYear=Number.isFinite(d.lastSecretYear)?d.lastSecretYear:null;
        w.events=Array.isArray(d.events)?d.events:[];
@@ -5865,7 +6153,8 @@ antiDemonAlliances:0,demonCollusions:0,demonCollusionsExposed:0,guardianDefectio
 guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonPartners:0,
 demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0,
 enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguousSpoils:0,plunderInsteadOfAnnex:0,
-basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0},w.stats);
+basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0,
+epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -5984,6 +6273,7 @@ basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,b
         w.ensureBasinState();
         if(!w.basinOwner()){w.basin.id=null;w.basin.stones=0;w.basin.pendingOpportunity=null;w.basin.guardCharges=0;}
       }
+      w.ensureEpochState(); // 舊存檔補紀：依現況判定紀元、已達成里程碑標載入前（不刷大事記/不給功德）
       return w;
     }catch(e){return null;}
   }
@@ -6006,7 +6296,7 @@ basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,b
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -6718,6 +7008,24 @@ btn.disabled=world.merit<c;});
         <span class="realm-counts">現存 <b>${cur[idx]}</b> · 累計 <b>${fmt(world.cumulative[idx])}</b></span>
       </div>`;
     }).join('');
+
+    const epochEl=$('epoch-current');
+    if(epochEl){
+      const ep=world.epochPanelData();
+      epochEl.textContent=ep.current.icon+'【'+ep.current.name+'】自第 '+ep.current.since
+        +' 年起，已持續 '+ep.current.duration+' 年｜判定依據：'+ep.current.basis
+        +'｜歷代更替 '+ep.changes+' 次，里程碑 '+ep.milestoneCount+'/'+ep.milestoneTotal;
+      $('epoch-history').innerHTML=ep.history.map(h=>
+        '<li>'+(EPOCH_KINDS[h.kind]?EPOCH_KINDS[h.kind].icon:'📜')+' <b>'+h.name+'</b>'
+        +' <span class="meta">第 '+h.since+' 年'+(h.until===null?' 至今':'–第 '+h.until+' 年')
+        +(h.exception?' · 重大事件提前改元':'')+(h.reason?' · '+h.reason:'')+'</span></li>'
+      ).join('')||'<li class="meta">尚無紀元紀錄。</li>';
+      $('epoch-milestones').innerHTML=ep.milestones.map(m=>
+        '<li>🏆 <b>'+m.name+'</b> <span class="meta">'
+        +(m.preexisting?'載入前已達成':'第 '+m.year+' 年')
+        +(m.detail?' · '+m.detail:'')+'</span></li>'
+      ).join('')||'<li class="meta">天下第一次尚未發生。</li>';
+    }
 
     const top=world.leaderboard(10);
     const leaderIds=new Set(world.sects.map(x=>x.leaderId).filter(Boolean));

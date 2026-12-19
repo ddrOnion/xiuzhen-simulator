@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -1661,6 +1661,121 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + (world.stats.plunderInsteadOfAnnex || 0) + '次）');
   console.log('天道主角通過（自行抉擇' + bw.basin.autoChoices
     + ' 干預' + bw.stats.basinInterventions + ' 護道救援' + bw.stats.basinGuardSaves + '）');
+}
+
+
+/* 天下紀元・史官編年：遲滯更替、里程碑只觸發一次、舊存檔補紀 */
+{
+  const e = world.epoch;
+  assert(e && EPOCH_KINDS[e.kind], '目前紀元合法');
+  assert(e.history.length >= 1 && e.history.length <= EPOCH_HISTORY_CAP,
+    '紀元歷史有界（' + e.history.length + '筆）');
+  for (let i = 1; i < e.history.length; i++) {
+    assert(e.history[i].since > e.history[i - 1].since, '紀元歷史年份單調遞增');
+    assert(e.history[i - 1].until === e.history[i].since, '紀元起訖相接');
+  }
+  assert(e.history[e.history.length - 1].until === null
+    && e.history[e.history.length - 1].kind === e.kind
+    && e.history[e.history.length - 1].since === e.since, '目前紀元與歷史末筆一致');
+  for (let i = 0; i < e.history.length; i++) {
+    const h = e.history[i];
+    if (h.until === null) continue;
+    const dur = h.until - h.since;
+    assert(dur >= EPOCH_EXCEPTION_MIN_YEARS,
+      '紀元存續不低於例外下限（' + h.name + ' ' + dur + '年）');
+    // exception 標在「因例外而開始」的新紀元上；舊紀元短於 60 年
+    // 只允許發生在下一個紀元為例外提前改元時
+    const next = e.history[i + 1];
+    if (!(next && next.exception)) assert(dur >= EPOCH_MIN_YEARS,
+      '一般更替紀元最短存續 60 年（' + h.name + ' ' + dur + '年）');
+  }
+  assert(st.epochChanges === e.history.length - 1
+    || e.history.length === EPOCH_HISTORY_CAP, '更替次數與歷史一致（封頂時除外）');
+  // 里程碑：每項至多一次、功德與定義一致、統計一致
+  const mKeys = Object.keys(e.milestones);
+  assert(mKeys.length <= MILESTONE_DEFS.length, '里程碑總數有界');
+  let meritSum = 0, freshCount = 0;
+  for (const k of mKeys) {
+    const def = MILESTONE_DEFS.find(d => d.key === k);
+    assert(def, '里程碑 key 合法 ' + k);
+    const m = e.milestones[k];
+    if (m.preexisting) assert(m.merit === 0 && m.year === null, '載入前里程碑不給功德');
+    else {
+      assert(m.merit === def.merit && m.year > 0 && m.year <= world.year,
+        '里程碑功德/年份正確 ' + k);
+      meritSum += m.merit; freshCount++;
+    }
+  }
+  assert(st.milestoneMerit === meritSum && st.milestonesAchieved === freshCount,
+    '里程碑功德統計一致（+' + meritSum + '）');
+  assert(MILESTONE_DEFS.reduce((n, d) => n + d.merit, 0) === 185, '里程碑功德總量 185');
+  // 面板資料有界
+  const panel = world.epochPanelData();
+  assert(panel.history.length <= 8 && panel.milestones.length <= 8, '面板資料有界');
+  assert(panel.current.kind === e.kind && panel.current.duration === world.year - e.since
+    && typeof panel.current.basis === 'string' && panel.current.basis.length > 0,
+    '面板目前紀元/持續年數/依據正確');
+  // 候選分類探針（靈氣門檻/預設）
+  const probe = new World('epoch-probe');
+  probe.qi = 1.9; assert(probe.epochCandidate().kind === 'spirit', '靈氣高→靈氣盛世候選');
+  probe.qi = 0.5; assert(probe.epochCandidate().kind === 'winter', '靈氣低→末法寒冬候選');
+  probe.qi = 1.0; assert(probe.epochCandidate().kind === 'heroes', '無勢獨大→群雄並起');
+  // 遲滯：候選連續成立但未滿 60 年不更替，滿 60 年才更替
+  probe.qi = 1.9;
+  for (const y of [10, 20, 30]) { probe.year = y; probe.epochYear(); }
+  assert(probe.epoch.kind === 'heroes' && probe.epoch.candidate.streak === 3,
+    '候選連續 3 次成立但紀元未滿 60 年不更替');
+  probe.year = 60; probe.epochYear();
+  assert(probe.epoch.kind === 'spirit' && probe.epoch.since === 60,
+    '滿 60 年且候選持續成立才更替');
+  // 例外提前：未滿 20 年不更替，滿 20 年可提前且標記 exception
+  const ex = new World('epoch-exception');
+  ex.year = 100; ex.epoch.since = 90; ex.epoch.history[0].since = 90;
+  assert(ex.setEpochUrgent('winter', '天地量劫【靈氣衰退】爆發'), '例外訊號可設定');
+  ex.epochYear();
+  assert(ex.epoch.kind === 'heroes', '例外提前仍受 20 年下限約束');
+  ex.epoch.since = 75; ex.epoch.history[0].since = 75;
+  ex.epochYear();
+  assert(ex.epoch.kind === 'winter' && ex.stats.epochExceptions === 1
+    && ex.epoch.history[0].until - ex.epoch.history[0].since === 25
+    && ex.epoch.history[1].exception === true, '滿 20 年例外提前改元且有界標記');
+  // 里程碑只觸發一次
+  const ms = new World('epoch-milestone');
+  ms.cumulative[3] = 1; ms.merit = 0;
+  assert(ms.checkMilestones().includes('realm3') && ms.merit === 5, '首位金丹里程碑給功德');
+  assert(!ms.checkMilestones().includes('realm3') && ms.merit === 5, '里程碑不重複觸發');
+  assert(ms.events.filter(ev => ev.text.includes('天下第一次【首位金丹】')).length === 1,
+    '里程碑大事記只寫一次');
+  // 舊存檔：刪 epoch 欄位模擬，載入補紀不刷里程碑/不給功德
+  const legacy = JSON.parse(world.toSaveString());
+  delete legacy.epoch;
+  legacy.merit = 37;
+  const epochLogsBefore = legacy.events
+    .filter(ev => /史官編年|天下第一次/.test(ev.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.epoch && EPOCH_KINDS[loaded.epoch.kind], '舊存檔紀元可判定');
+  assert(loaded.epoch.since === loaded.year, '舊存檔目前紀元 since=載入年份');
+  assert(loaded.merit === 37, '舊存檔載入不給里程碑功德');
+  assert(Object.values(loaded.epoch.milestones)
+    .every(m => m.preexisting && m.merit === 0 && m.year === null),
+    '舊存檔已達成里程碑皆標載入前已達成');
+  assert(loaded.events.filter(ev => /史官編年|天下第一次/.test(ev.text)).length
+    === epochLogsBefore, '舊存檔載入不刷紀元/里程碑大事記');
+  const preKeys = Object.keys(loaded.epoch.milestones);
+  for (let y = 0; y < 30; y++) loaded.tick();
+  for (const k of preKeys)
+    assert(loaded.epoch.milestones[k].preexisting
+      && loaded.epoch.milestones[k].year === null, '續演不重刷載入前里程碑 ' + k);
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.epoch.kind === loaded.epoch.kind
+    && reloaded.epoch.since === loaded.epoch.since, '紀元 round-trip 一致');
+  const dist = {};
+  for (const h of e.history) dist[h.name] = (dist[h.name] || 0) + 1;
+  console.log('天下紀元通過（目前【' + e.name + '】自第' + e.since + '年 更替'
+    + st.epochChanges + '次 例外' + st.epochExceptions + '次 分布'
+    + JSON.stringify(dist) + ' 里程碑' + mKeys.length + '/' + MILESTONE_DEFS.length
+    + '：' + mKeys.map(k => MILESTONE_DEFS.find(d => d.key === k).name
+      + '@' + e.milestones[k].year).join(' ') + ' 功德+' + meritSum + '）');
 }
 
 console.log('ALL ASSERTIONS PASSED');
