@@ -1581,4 +1581,86 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   }
 }
 
+
+/* 飛地治理 + 天道主角機緣/干預 */
+{
+  const m = world.enclaveMetrics();
+  assert(m.maxComponents <= 5, '單宗領地連通塊有界（max=' + m.maxComponents + '）');
+  assert(m.enclaves <= 12, '天下飛地總數有界（' + m.enclaves + '）');
+  assert(m.singleFar === 0, '期末無遠距單格飛地');
+  assert(m.sectsWithEnclaves <= Math.ceil(m.sects / 2), '有飛地宗門不超過半數');
+  // 合成探針：接壤割地為連通塊、遠距無接壤不割地、孤格飛地叛離
+  const probe = new World('enclave-probe');
+  const land = probe.tiles.filter(t => t.type !== 'ocean' && t.x > 5 && t.x < 30 && t.y > 5 && t.y < 30);
+  const mkSect = (id, x, y) => ({ id, name: '探針宗' + id, x, y, territory: new Set(),
+    wealth: 5000, rank: 0, evil: false, disciples: 100, prestige: 10, peakRealm: 3 });
+  const A = mkSect(9001, land[0].x, land[0].y), B = mkSect(9002, land[0].x + 6, land[0].y);
+  probe.sects.push(A, B); probe._sectMap = new Map(probe.sects.map(x => [x.id, x]));
+  const claim = (sect, x, y) => { const t = probe.tile(x, y); if (!t || t.type === 'ocean') return;
+    sect.territory.add(y * 96 + x); t.sectId = sect.id; };
+  for (let dx = 0; dx < 3; dx++) for (let dy = 0; dy < 3; dy++) claim(A, A.x + dx, A.y + dy);
+  for (let dx = 3; dx < 9; dx++) for (let dy = 0; dy < 3; dy++) claim(B, A.x + dx, A.y + dy);
+  const moved = probe.transferTerritoryBlock(A, B, 4, null);
+  assert(moved.length === 4, '接壤割地取得 4 格');
+  assert(probe.territoryComponents(A).length === 1, '割地後勝者領地仍連通');
+  const C = mkSect(9003, 90, 58); probe.sects.push(C);
+  claim(C, 90, 58); claim(C, 91, 58);
+  assert(probe.transferTerritoryBlock(A, C, 2, null).length === 0, '無接壤不割遠方飛地');
+  claim(A, 90, 50); // A 的遠距孤格飛地
+  probe.chance = () => true;
+  probe.enclaveYear(A);
+  assert(!A.territory.has(50 * 96 + 90), '遠距孤格飛地叛離/被吸收');
+  // 主角：預設自行選機緣、傾向指引、關閉後手動抉擇
+  const bw = new World('basin-auto');
+  const heir = bw.agents.find(a => bw.canInherit(a));
+  bw.merit = 200; assert(bw.bindBasin(heir.id), '主角認主');
+  assert(bw.basin.autoChoice === true, '預設自行選機緣開');
+  bw.basin.nextOpportunityYear = bw.year;
+  bw.basinYear();
+  assert(bw.basin.autoChoices >= 1 && bw.basin.lastChoice, '主角自行抉擇機緣並記錄');
+  assert(bw.basinIntervene('guidance', 'secret'), '傳音指引可用');
+  assert(bw.basin.tendency === 'secret', '指引設定傾向');
+  bw.basin.nextOpportunityYear = bw.year; bw.basinYear();
+  assert(bw.basin.lastChoice === 'secret', '自行抉擇尊重天道傾向');
+  assert(bw.setBasinAutoChoice(false), '可關閉自行抉擇');
+  bw.basin.nextOpportunityYear = bw.year; bw.basinYear();
+  assert(bw.basin.pendingOpportunity && bw.basin.pendingOpportunity.options.length === 3,
+    '關閉後機緣待玩家抉擇');
+  assert(bw.chooseBasinOpportunity(bw.basin.pendingOpportunity.options[0]), '手動抉擇機緣');
+  // 干預選項：成本/冷卻/效果/護道擋死劫
+  bw.merit = 200;
+  const beforeDao = bw.daoHeartOf(heir);
+  assert(bw.basinIntervene('enlighten'), '點化可用');
+  assert(bw.daoHeartOf(heir) > beforeDao, '點化提升道心');
+  assert(!bw.basinInterveneInfo('enlighten').ok, '點化冷卻中不可重複');
+  const beforeLuck = heir.luck;
+  assert(bw.basinIntervene('fortune'), '改運可用');
+  assert(heir.luck > beforeLuck, '改運提升氣運');
+  assert(bw.basinIntervene('trial'), '降考驗可用');
+  assert(bw.basinIntervene('gift', 'pill'), '賜機緣（丹藥方向）可用');
+  assert(bw.basinIntervene('guard'), '護道可用');
+  bw.kill(heir, '測試死劫', true, { cat: 'killed' });
+  assert(heir.alive && bw.basinOwner() === heir, '護道擋下一次死劫');
+  assert(bw.stats.basinGuardSaves >= 1, '護道救援計數');
+  bw.merit = 0;
+  assert(!bw.basinInterveneInfo('trial').ok, '功德不足干預不可用');
+  // 舊存檔 basin 無新欄位：載入預設 autoChoice=true
+  const legacy = JSON.parse(bw.toSaveString());
+  for (const k of ['autoChoice','personality','tendency','nextOpportunityYear',
+    'pendingOpportunity','guardCharges','cooldowns','autoChoices','lastChoice'])
+    delete legacy.basin[k];
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.basin.autoChoice === true, '舊存檔主角預設自行選機緣');
+  console.log('飛地治理通過（宗門' + m.sects + ' 有飛地' + m.sectsWithEnclaves
+    + ' 飛地' + m.enclaves + '處/' + m.enclaveTiles + '格 錨點據點' + m.anchored
+    + ' 遠距單格' + m.singleFar + ' 最大連通塊數' + m.maxComponents
+    + '；累計補給費' + (world.stats.enclaveUpkeepPaid || 0)
+    + ' 飛地喪失' + (world.stats.enclaveLost || 0) + '次/'
+    + (world.stats.enclaveTilesLost || 0) + '格 連通割地'
+    + (world.stats.contiguousSpoils || 0) + '次 改掠奪'
+    + (world.stats.plunderInsteadOfAnnex || 0) + '次）');
+  console.log('天道主角通過（自行抉擇' + bw.basin.autoChoices
+    + ' 干預' + bw.stats.basinInterventions + ' 護道救援' + bw.stats.basinGuardSaves + '）');
+}
+
 console.log('ALL ASSERTIONS PASSED');

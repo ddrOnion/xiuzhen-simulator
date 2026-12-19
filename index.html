@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261219-faction1">
+<link rel="stylesheet" href="style.css?v=20261219-enclave-basin1">
 </head>
 <body>
 <header>
@@ -70,9 +70,30 @@
         <progress id="basin-meter" max="100" aria-label="下品靈石"></progress>
         <span id="basin-stock"></span>
         <button class="btn" id="basin-use">煉化 30 枚</button>
+        <p class="meta-line" id="basin-auto-line"></p>
+        <div class="intervention-btns">
+          <button class="btn" id="basin-auto-toggle">🤖 自行選機緣：開</button>
+          <label>機緣傾向 <select id="basin-tendency" aria-label="機緣傾向">
+            <option value="">依性情</option><option value="technique">功法傳承</option>
+            <option value="pill">丹藥靈果</option><option value="beast">靈獸結緣</option>
+            <option value="partner">道侶緣分</option><option value="secret">秘境線索</option>
+            <option value="refine">煉化靈石</option><option value="seclusion">閉關悟道</option>
+          </select></label>
+        </div>
+        <div id="basin-pending" class="intervention-btns" hidden></div>
+        <h4>天道干預主角 <small>（煉化之外；消耗功德，有冷卻）</small></h4>
+        <div class="intervention-btns" id="basin-interventions">
+          <button class="btn" data-basin-action="gift">✨ 賜機緣 <span class="cost"></span></button>
+          <button class="btn" data-basin-action="trial">⚔ 降考驗 <span class="cost"></span></button>
+          <button class="btn" data-basin-action="guard">🛡 護道 <span class="cost"></span></button>
+          <button class="btn" data-basin-action="enlighten">☯ 點化 <span class="cost"></span></button>
+          <button class="btn" data-basin-action="fortune">🍀 改運 <span class="cost"></span></button>
+          <button class="btn" data-basin-action="guidance">🔮 傳音指引 <span class="cost"></span></button>
+        </div>
+        <p class="meta-line" id="basin-intervene-note"></p>
       </div>
       <p class="meta-line">金圈標示主角，修煉速度 ×4。每年增加 1 枚靈石，另每存 10 枚多生 1 枚。達 60 枚後，每年有 8% 機會引來強者奪走 30 枚。</p>
-      <p class="meta-line">每次煉化增加本境 25% 修為，瓶頸降低 10。修為滿時立即衝關，仍有隕落風險。</p>
+      <p class="meta-line">主角預設自行選機緣（依性情、氣運、業力、道心與你設定的傾向），可關閉改為手動抉擇。每次煉化增加本境 25% 修為，瓶頸降低 10。修為滿時立即衝關，仍有隕落風險。</p>
       <details><summary>歷代傳人紀事 · 最近 40 筆</summary><div id="basin-notes"></div></details>
     </section>
     <div class="interventions">
@@ -212,6 +233,6 @@
   <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
   <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
 </footer>
-<script src="game.js?v=20261219-faction1"></script>
+<script src="game.js?v=20261219-enclave-basin1"></script>
 </body>
 </html>

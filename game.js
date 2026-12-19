@@ -123,6 +123,24 @@ const DEMON_COURT_MIN_KINGS=4;      // 立庭至少在世妖王數
 const DEMON_COURT_MIN_TIER_SUM=16;  // 立庭妖王等階總和門檻
 const DEMON_RELATION_MIN=-100,DEMON_RELATION_MAX=100;
 const DEMON_HUMAN_ROLES={guest:'宗門客卿',rogue:'化形散修',spy:'潛伏細作',envoy:'妖族使者'};
+/* 宗門飛地合理性：領地以山門連通主體為常態；遠距小碎片須有洞天/高品靈脈
+   錨點並付補給維持費，否則逐年叛離/被吸收。戰爭割地只取與勝者接壤的
+   連通塊，或以資源目標為核心的據點塊，不再散取遠方單格。 */
+const ENCLAVE_ANCHOR_MIN=5;      // 遠距據點至少連通格數（資源戰核心塊）
+const ENCLAVE_TINY=2,ENCLAVE_SMALL=6,ENCLAVE_FAR=8;
+const BASIN_OPPORTUNITIES={
+  technique:{name:'功法傳承',icon:'📜'},pill:{name:'丹藥靈果',icon:'💊'},
+  beast:{name:'靈獸結緣',icon:'🐾'},partner:{name:'道侶緣分',icon:'💞'},
+  secret:{name:'秘境線索',icon:'🌀'},refine:{name:'煉化靈石',icon:'💎'},
+  seclusion:{name:'閉關悟道',icon:'🧘'}};
+const BASIN_PERSONALITIES=['穩健','進取','求道','重情','趨利'];
+const BASIN_INTERVENTIONS={
+  gift:{name:'賜機緣',icon:'✨',cost:35,cooldown:20},
+  trial:{name:'降考驗',icon:'⚔',cost:25,cooldown:25},
+  guard:{name:'護道',icon:'🛡',cost:45,cooldown:40},
+  enlighten:{name:'點化',icon:'☯',cost:30,cooldown:30},
+  fortune:{name:'改運',icon:'🍀',cost:30,cooldown:30},
+  guidance:{name:'傳音指引',icon:'🔮',cost:15,cooldown:10}};
 
 /* 勢力邊緣（地圖渲染）：領地邊框偵測、斜紋規格、標籤避碰皆為純函數，
    不碰模擬狀態、不耗 RNG，Node 可直接測試；瀏覽器端只負責把結果畫到
@@ -353,7 +371,9 @@ demonCourtFounded:0,demonCourtCollapsed:0,demonEmperorSuccessions:0,demonCourtCh
 demonCourtWars:0,demonCourtWarWins:0,coordinatedBeastTides:0,humanDemonTrades:0,demonEnvoys:0,
 antiDemonAlliances:0,demonCollusions:0,demonCollusionsExposed:0,guardianDefections:0,
 guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonPartners:0,
-demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0};
+demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0,
+enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguousSpoils:0,plunderInsteadOfAnnex:0,
+basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
@@ -955,27 +975,250 @@ demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0};
     this.basin.notes.length=Math.min(40,this.basin.notes.length);
     this.log('聚寶仙盆 · '+line,kind);
   }
+  ensureBasinState(){
+    if(!this.basin||typeof this.basin!=='object')return null;
+    const b=this.basin;
+    b.stones=Number.isFinite(b.stones)?Math.max(0,Math.min(100,Math.floor(b.stones))):0;
+    if(!Array.isArray(b.notes))b.notes=[];
+    b.notes=b.notes.filter(t=>typeof t==='string').slice(0,40);
+    if(b.autoChoice===undefined)b.autoChoice=true; // 預設自行選機緣，不需玩家微操
+    b.autoChoice=!!b.autoChoice;
+    if(!BASIN_PERSONALITIES.includes(b.personality))b.personality='穩健';
+    if(b.tendency&&!BASIN_OPPORTUNITIES[b.tendency])b.tendency=null;
+    b.tendencyUntil=Number.isFinite(b.tendencyUntil)?b.tendencyUntil:0;
+    if(b.tendencyUntil<=this.year)b.tendency=null;
+    b.nextOpportunityYear=Number.isFinite(b.nextOpportunityYear)?b.nextOpportunityYear:this.year+4;
+    if(b.pendingOpportunity&&(!Array.isArray(b.pendingOpportunity.options)
+      ||!b.pendingOpportunity.options.length))b.pendingOpportunity=null;
+    if(b.pendingOpportunity)b.pendingOpportunity.options=
+      [...new Set(b.pendingOpportunity.options.filter(k=>BASIN_OPPORTUNITIES[k]))].slice(0,3);
+    if(b.pendingOpportunity&&!b.pendingOpportunity.options.length)b.pendingOpportunity=null;
+    b.guardCharges=Math.max(0,Math.min(1,Math.floor(b.guardCharges||0)));
+    b.guardUntil=Number.isFinite(b.guardUntil)?b.guardUntil:0;
+    if(b.guardUntil<=this.year)b.guardCharges=0;
+    if(!b.cooldowns||typeof b.cooldowns!=='object'||Array.isArray(b.cooldowns))b.cooldowns={};
+    for(const k of Object.keys(BASIN_INTERVENTIONS))
+      b.cooldowns[k]=Number.isFinite(b.cooldowns[k])?b.cooldowns[k]:0;
+    b.autoChoices=Math.max(0,Math.floor(b.autoChoices||0));
+    b.lastChoice=typeof b.lastChoice==='string'?b.lastChoice:null;
+    return b;
+  }
   bindBasin(id){
     const a=this.agents.find(p=>p.id===id);
     if(this.basinOwner()||this.merit<40||!a||!this.canInherit(a))return false;
     this.merit-=40;
     a.root={grade:'雜靈根',element:'五行',label:'五行雜靈根',mult:ROOT_GRADES[0].mult};
     this.awaken(a,true);
-    this.basin={id:a.id,stones:10,notes:this.basin?.notes||[]};
-    this.basinNote(a,'以五行雜靈根踏入煉氣期，仙盆認主，得下品靈石 10 枚。','major');
+    // 性格由氣運/業力/道心傾向推導（確定性優先，綁定時定型）
+    const personality=this.karmaNet(a)>=30?'重情':a.luck>=1.55?'趨利'
+      :this.daoHeartOf(a)>=68?'求道':a.age<=14?'進取':'穩健';
+    this.basin={id:a.id,stones:10,notes:this.basin?.notes||[],autoChoice:true,
+      personality,tendency:null,tendencyUntil:0,nextOpportunityYear:this.year+this.ri(3,6),
+      pendingOpportunity:null,guardCharges:0,guardUntil:0,cooldowns:{},autoChoices:0,lastChoice:null};
+    this.basinNote(a,'以五行雜靈根踏入煉氣期，仙盆認主，得下品靈石 10 枚。性情'+personality+'，機緣將至時會自行抉擇。','major');
     return true;
   }
   releaseBasin(a,reason){
     if(this.basin?.id!==a.id)return;
+    this.ensureBasinState();
     this.basinNote(a,'於'+REALMS[a.realm].name+reason+'，仙盆歸隱。','major');
-    this.basin.id=null;
-    this.basin.stones=0;
+    this.basin.id=null;this.basin.stones=0;this.basin.pendingOpportunity=null;
+    this.basin.guardCharges=0;this.basin.tendency=null;
+  }
+  basinPartnerCandidate(a){
+    if(!a||a.partnerId||a.heartSealed||a.realm<2)return null;
+    const pool=this.agents.filter(p=>p.alive&&p.id!==a.id&&p.realm>=2&&!p.partnerId
+      &&!p.heartSealed&&Math.abs(p.realm-a.realm)<=2);
+    // partnerCompatible 含正魔小機率擲骰；此處只做靜態篩選，結緣時再裁決
+    const ok=pool.filter(p=>!(a.parentIds||[]).includes(p.id)&&!(p.parentIds||[]).includes(a.id)
+      &&!(a.familyId&&p.familyId===a.familyId)&&a.masterId!==p.id&&p.masterId!==a.id);
+    return ok.length?ok.sort((x,y)=>(y.luck||1)-(x.luck||1))[0]:null;
+  }
+  basinOpportunityOptions(a){
+    const b=this.ensureBasinState();if(!a||!b)return [];
+    const kinds=['technique','pill','secret','seclusion'];
+    if(!a.pet)kinds.push('beast');
+    if(this.basinPartnerCandidate(a))kinds.push('partner');
+    if(b.stones>=60&&a.realm<REALMS.length-1)kinds.push('refine'); // 平時煉化不佔機緣名額
+    const score=k=>{
+      let v=this.rng()*1.4;
+      if(k==='pill'||k==='seclusion')v+=(a.bottleneck||0)/28;
+      if(k==='technique')v+=a.realm<4?0.8:0.25;
+      if(k==='secret')v+=(a.luck-1)*0.9+(this.karmaNet(a)<-30?0.5:0);
+      if(k==='beast')v+=a.pet?-9:0.75;
+      if(k==='partner')v+=0.55;
+      if(k==='refine')v+=b.stones>=60?1.45:0.05; // 寶光外洩風險促使及時煉化，平時優先其他機緣
+      const pref={穩健:['pill','seclusion','refine'],進取:['secret','technique','refine'],
+        求道:['seclusion','technique'],重情:['partner','beast','pill'],
+        趨利:['secret','refine','beast']}[b.personality]||[];
+      if(pref.includes(k))v+=1.15;
+      if(b.tendency===k)v+=4; // 天道傳音指引：主角原則上順指引而行
+      if(this.daoHeartOf(a)<38&&(k==='seclusion'||k==='pill'))v+=0.8;
+      return v;
+    };
+    return kinds.map(k=>[k,score(k)]).sort((x,y)=>y[1]-x[1]).slice(0,3).map(x=>x[0]);
+  }
+  applyBasinOpportunity(kind,source){
+    const a=this.basinOwner(),b=this.ensureBasinState();
+    if(!a||!b||!BASIN_OPPORTUNITIES[kind])return false;
+    const meta=BASIN_OPPORTUNITIES[kind],strong=source==='gift';
+    let text='';
+    if(kind==='refine'){
+      if(b.stones<30)return false;
+      b.stones-=30;a.progress+=strong?0.34:0.25;
+      a.bottleneck=Math.max(0,(a.bottleneck||0)-10);
+      text='煉化 30 枚靈石，修為增進，瓶頸鬆動。';
+    }else if(kind==='technique'){
+      a.progress+=strong?0.34:0.16+this.rng()*0.12;
+      a.bottleneck=Math.max(0,(a.bottleneck||0)-6);
+      const sect=a.sectId?this.sectById(a.sectId):null;
+      if(sect&&this.chance(strong?0.8:0.45))
+        this.gainTechnique(sect,this.rollTechniqueGrade('ruin'),'主角機緣',{quiet:true});
+      text='偶得古修玉簡，參悟功法，修為精進。';
+    }else if(kind==='pill'){
+      a.progress+=strong?0.32:0.15+this.rng()*0.10;
+      a.bottleneck=Math.max(0,(a.bottleneck||0)-(strong?22:13));
+      a.injuredUntil=0;text='服下靈果丹藥，傷勢盡復，瓶頸大鬆。';
+    }else if(kind==='beast'){
+      if(!a.pet){a.pet=this.pick(['赤焰虎','青鸞幼鳥','玄龜','九尾靈狐','雷鷹','碧水蛟','尋寶鼠']);
+        text='與靈獸【'+a.pet+'】結緣，收為夥伴。';}
+      else text='靈獸【'+a.pet+'】尋得靈草，助其修行。';
+      a.luck=Math.min(2.8,(a.luck||1)+0.08);a.progress+=0.10;
+    }else if(kind==='partner'){
+      const mate=this.basinPartnerCandidate(a);
+      if(mate&&this.formPartner(a,mate,'機緣相遇',{force:true}))
+        text='機緣巧合，與'+mate.name+'結為道侶。';
+      else{a.luck=Math.min(2.8,(a.luck||1)+0.06);a.progress+=0.08;
+        text='紅塵歷練，道心愈發通透（緣分未至）。';}
+    }else if(kind==='secret'){
+      const danger=Math.max(0.05,0.24-(a.luck-1)*0.08-(strong?0.10:0));
+      if(this.chance(danger)){
+        a.injuredUntil=Math.max(a.injuredUntil||0,this.year+this.ri(1,3));
+        a.bottleneck=Math.min(100,(a.bottleneck||0)+6);
+        text='循秘境線索探險，觸動禁制重傷而歸，僅帶回殘篇。';
+        a.progress+=0.12;
+      }else{
+        const got=this.ri(strong?12:6,strong?24:16);
+        b.stones=Math.min(100,b.stones+got);a.progress+=strong?0.42:0.28;
+        a.luck=Math.min(2.8,(a.luck||1)+0.05);
+        text='循秘境線索得寶，仙盆靈石 +'+got+'，修為躍升。';
+      }
+    }else{ // seclusion
+      this.adjustDaoHeart(a,strong?10:6);
+      a.bottleneck=Math.max(0,(a.bottleneck||0)-(strong?24:14));
+      a.progress+=strong?0.20:0.10;text='閉關悟道，道心清明，瓶頸消解。';
+    }
+    b.lastChoice=kind;b.pendingOpportunity=null;
+    if(source!=='auto-refine')b.nextOpportunityYear=this.year+this.ri(4,9);
+    if(source==='auto'||source==='auto-refine'){b.autoChoices++;this.stats.basinAutoChoices=(this.stats.basinAutoChoices||0)+1;}
+    if(source==='manual')this.stats.basinManualChoices=(this.stats.basinManualChoices||0)+1;
+    const who=source==='auto-refine'?'靈石將滿，自行煉化避寶光：':source==='auto'?'自行抉擇機緣「'+meta.name+'」：'
+      :source==='gift'?'蒙天道賜下機緣「'+meta.name+'」：':'抉擇機緣「'+meta.name+'」：';
+    this.basinNote(a,who+text,source==='gift'?'major':'good');
+    if(a.progress>=1&&a.alive)this.attemptBreakthrough(a);
+    return true;
+  }
+  basinOpportunityYear(){
+    const a=this.basinOwner(),b=this.ensureBasinState();
+    if(!a||!b||this.year<b.nextOpportunityYear||b.pendingOpportunity)return;
+    const options=this.basinOpportunityOptions(a);
+    if(!options.length)return;
+    if(b.autoChoice)this.applyBasinOpportunity(options[0],'auto');
+    else{
+      b.pendingOpportunity={year:this.year,options};
+      this.basinNote(a,'機緣將至（'+options.map(k=>BASIN_OPPORTUNITIES[k].name).join('／')
+        +'），靜候天道抉擇。','major');
+    }
+  }
+  chooseBasinOpportunity(kind){
+    const b=this.ensureBasinState();
+    if(!b||!b.pendingOpportunity||!b.pendingOpportunity.options.includes(kind))return false;
+    return this.applyBasinOpportunity(kind,'manual');
+  }
+  setBasinAutoChoice(on){
+    const b=this.ensureBasinState();if(!b||!this.basinOwner())return false;
+    b.autoChoice=!!on;
+    if(b.autoChoice&&b.pendingOpportunity)
+      this.applyBasinOpportunity(b.pendingOpportunity.options[0],'auto');
+    return true;
+  }
+  basinInterveneInfo(action,arg){
+    const a=this.basinOwner(),b=this.ensureBasinState(),meta=BASIN_INTERVENTIONS[action];
+    if(!meta)return {ok:false,reason:'未知干預',cost:0,cooldownUntil:0};
+    if(!a||!b)return {ok:false,reason:'尚無主角',cost:meta.cost,cooldownUntil:0};
+    const cd=b.cooldowns[action]||0;
+    if(action==='gift'&&arg&&!BASIN_OPPORTUNITIES[arg])
+      return {ok:false,reason:'機緣方向無效',cost:meta.cost,cooldownUntil:cd};
+    if(action==='gift'&&arg==='refine'&&b.stones<30)
+      return {ok:false,reason:'靈石不足 30',cost:meta.cost,cooldownUntil:cd};
+    if(action==='gift'&&arg==='partner'&&!this.basinPartnerCandidate(a))
+      return {ok:false,reason:'暫無合適道侶緣分',cost:meta.cost,cooldownUntil:cd};
+    if(action==='guard'&&b.guardCharges>0&&b.guardUntil>this.year)
+      return {ok:false,reason:'護道已生效至第 '+b.guardUntil+' 年',cost:meta.cost,cooldownUntil:cd};
+    if(this.year<cd)return {ok:false,reason:'冷卻至第 '+cd+' 年',cost:meta.cost,cooldownUntil:cd};
+    if(this.merit<meta.cost)return {ok:false,reason:'功德不足',cost:meta.cost,cooldownUntil:cd};
+    return {ok:true,reason:'',cost:meta.cost,cooldownUntil:cd};
+  }
+  basinIntervene(action,arg){
+    const a=this.basinOwner(),b=this.ensureBasinState();
+    const info=this.basinInterveneInfo(action,arg);
+    if(!info.ok)return false;
+    const meta=BASIN_INTERVENTIONS[action];
+    this.merit-=meta.cost;b.cooldowns[action]=this.year+meta.cooldown;
+    this.stats.basinInterventions=(this.stats.basinInterventions||0)+1;
+    if(action==='gift'){
+      const kind=arg&&BASIN_OPPORTUNITIES[arg]?arg:this.basinOpportunityOptions(a)[0];
+      return this.applyBasinOpportunity(kind,'gift');
+    }
+    if(action==='trial'){
+      this.stats.basinTrials=(this.stats.basinTrials||0)+1;
+      const p=Math.max(0.25,Math.min(0.88,0.48+(a.luck-1)*0.16
+        +(this.daoHeartOf(a)-55)/180+a.realm*0.012));
+      if(this.chance(p)){
+        a.progress+=0.38;this.adjustDaoHeart(a,7);
+        a.bottleneck=Math.max(0,(a.bottleneck||0)-12);
+        a.luck=Math.min(2.8,(a.luck||1)+0.06);
+        this.basinNote(a,'蒙天道降下考驗，於強敵與心魔磨礪中勝出，修為與道心俱進。','major');
+        if(a.progress>=1)this.attemptBreakthrough(a);
+      }else{
+        a.injuredUntil=Math.max(a.injuredUntil||0,this.year+this.ri(2,4));
+        a.bottleneck=Math.min(100,(a.bottleneck||0)+10);this.adjustDaoHeart(a,-5);
+        a.progress=Math.max(0,a.progress-0.08);
+        this.basinNote(a,'天道考驗未過，重傷閉關療養，道心受挫。','bad');
+      }
+      return true;
+    }
+    if(action==='guard'){
+      b.guardCharges=1;b.guardUntil=this.year+30;
+      this.basinNote(a,'蒙天道護道：三十年內可擋一次死劫。','major');return true;
+    }
+    if(action==='enlighten'){
+      this.adjustDaoHeart(a,12);a.bottleneck=Math.max(0,(a.bottleneck||0)-18);
+      a.progress+=0.14;this.basinNote(a,'蒙天道點化，悟性大開，道心通明。','major');
+      if(a.progress>=1)this.attemptBreakthrough(a);return true;
+    }
+    if(action==='fortune'){
+      const delta=arg==='down'?-0.22:0.28;
+      a.luck=Math.max(0.35,Math.min(2.8,(a.luck||1)+delta));
+      this.basinNote(a,delta>0?'蒙天道改運，氣運陡增。':'天道撥動命盤，氣運暫衰，磨礪其心。',
+        delta>0?'major':'bad');return true;
+    }
+    if(action==='guidance'){
+      const kind=arg&&BASIN_OPPORTUNITIES[arg]?arg:'technique';
+      b.tendency=kind;b.tendencyUntil=this.year+25;
+      b.nextOpportunityYear=Math.min(b.nextOpportunityYear,this.year+2);
+      this.basinNote(a,'聞天道傳音指引，下次機緣傾向「'+BASIN_OPPORTUNITIES[kind].name+'」。','major');
+      return true;
+    }
+    return false;
   }
   basinYear(){
     const a=this.basinOwner();
     if(!a)return;
-    const b=this.basin;
+    const b=this.ensureBasinState();
     b.stones=Math.min(100,b.stones+1+Math.floor(b.stones/10));
+    this.basinOpportunityYear();
+    if(!a.alive)return; // 自行機緣衝關可能隕落
     if(b.stones>=60&&this.chance(0.08)){
       const rivals=this.agents.filter(p=>p.alive&&p.realm>a.realm&&(!a.sectId||p.sectId!==a.sectId));
       if(!rivals.length)return;
@@ -987,12 +1230,7 @@ demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0};
   refineBasin(){
     const a=this.basinOwner();
     if(!a||this.basin.stones<30||a.realm>=REALMS.length-1)return false;
-    this.basin.stones-=30;
-    a.progress+=0.25;
-    a.bottleneck=Math.max(0,(a.bottleneck||0)-10);
-    this.basinNote(a,'煉化 30 枚靈石，修為增進，瓶頸鬆動。');
-    if(a.progress>=1)this.attemptBreakthrough(a);
-    return true;
+    return this.applyBasinOpportunity('refine','manual');
   }
 
   livingCultivators(){return this.agents.filter(a=>a.alive&&a.realm>=1)}
@@ -1328,6 +1566,21 @@ this.stats['tribDeaths'+bucket]++;
 
   kill(a,cause,notable,opts){
     if(!a.alive)return;
+    // 天道護道：擋一次非壽元死劫（壽終/坐化不逆天改命）
+    if(this.basin?.id===a.id){
+      const b=this.ensureBasinState(),cat=opts&&opts.cat;
+      if(b&&b.guardCharges>0&&b.guardUntil>this.year
+        &&cat!=='lifespan'&&cat!=='sitting'){
+        b.guardCharges=0;b.guardUntil=0;
+        a.injuredUntil=Math.max(a.injuredUntil||0,this.year+this.ri(2,5));
+        a.progress=Math.max(0,(a.progress||0)-0.15);
+        a.bottleneck=Math.min(100,(a.bottleneck||0)+12);
+        this.adjustDaoHeart(a,-4);
+        this.stats.basinGuardSaves=(this.stats.basinGuardSaves||0)+1;
+        this.basinNote(a,'死劫臨身（'+cause+'），天道護道金光擋下致命一擊，重傷保命。','major');
+        return;
+      }
+    }
     this.releaseBasin(a,'隕落（'+cause+'）');
     a.alive=false;this.totalDeaths++;
     a.seclusionUntil=0;a.seclusionSince=0; // 隕落即出關，閉關狀態不殘留
@@ -1545,17 +1798,220 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
     return {counts,topArray,
       holy:counts[2],daotong:counts[3]};
   }
+  /* ============ 領地連通性與飛地治理 ============
+     審查結論：舊制戰爭/大比按「距勝者山門最近」散取敗者領地、資源戰只取
+     目標單格、擴張圓盤跳過強宗/海洋，長跑後多數宗門有大量遠距碎片。
+     新制：擴張沿連通路徑、割地取接壤連通塊（或資源據點塊）、飛地付補給費，
+     無錨點遠距小碎片逐年叛離/被鄰宗吸收。 */
+  neighborIdx(idx){
+    const x=idx%W,y=Math.floor(idx/W),out=[];
+    if(x>0)out.push(idx-1);if(x<W-1)out.push(idx+1);
+    if(y>0)out.push(idx-W);if(y<H-1)out.push(idx+W);
+    return out;
+  }
+  territoryComponents(sect){
+    const set=sect&&sect.territory?sect.territory:new Set(),seen=new Set(),comps=[];
+    for(const idx of set){
+      if(seen.has(idx)||!this.tiles[idx])continue;
+      const q=[idx],comp=[];seen.add(idx);
+      while(q.length){const i=q.pop();comp.push(i);
+        for(const n of this.neighborIdx(i))
+          if(set.has(n)&&!seen.has(n)){seen.add(n);q.push(n);}}
+      comps.push(comp);
+    }
+    return comps.sort((a,b)=>b.length-a.length);
+  }
+  tileAnchorKind(t){
+    if(!t)return null;
+    if(t.resource==='dragonVein'||(t.veinGrade||0)>=5)return '龍脈';
+    if(t.resource==='paradise')return '洞天福地';
+    if((t.veinGrade||0)>=4)return '極品靈脈';
+    if((t.caveLevel||0)>0)return '洞天建築';
+    if(t.resource==='spiritMine'&&(t.veinGrade||0)>=3)return '靈石礦脈';
+    return null;
+  }
+  enclaveInfo(sect){
+    const comps=this.territoryComponents(sect);
+    if(!comps.length)return {components:0,mainSize:0,enclaves:[]};
+    const hqIdx=sect.y*W+sect.x;
+    let main=comps.find(c=>c.includes(hqIdx));
+    if(!main||main.length<10)main=comps[0]; // 山門格易主/主體遷移時以最大塊為主體
+    const enclaves=comps.filter(c=>c!==main).map(comp=>{
+      let dist=Infinity,anchor=null;
+      for(const idx of comp){const t=this.tiles[idx];
+        dist=Math.min(dist,Math.hypot(t.x-sect.x,t.y-sect.y));
+        anchor=anchor||this.tileAnchorKind(t);}
+      return {tiles:comp,size:comp.length,dist,anchored:!!anchor,anchor};
+    }).sort((a,b)=>b.size-a.size);
+    return {components:comps.length,mainSize:main.length,enclaves};
+  }
+  enclaveMetrics(){
+    let sectsWith=0,components=0,enclaves=0,enclaveTiles=0,single=0,singleFar=0,
+      anchored=0,distSum=0,maxComponents=0;
+    for(const s of this.sects){
+      const info=this.enclaveInfo(s);
+      components+=info.components;maxComponents=Math.max(maxComponents,info.components);
+      if(info.enclaves.length)sectsWith++;
+      for(const e of info.enclaves){enclaves++;enclaveTiles+=e.size;distSum+=e.dist;
+        if(e.anchored)anchored++;
+        if(e.size===1){single++;if(e.dist>ENCLAVE_FAR)singleFar++;}}
+    }
+    return {sects:this.sects.length,sectsWithEnclaves:sectsWith,components,enclaves,
+      enclaveTiles,single,singleFar,anchored,maxComponents,
+      avgEnclaveDist:enclaves?distSum/enclaves:0};
+  }
+  /* 連通割地：勝者只接收與自家領地接壤、且彼此連通的敗者邊境塊；
+     有資源目標時以目標為核心取至少 ENCLAVE_ANCHOR_MIN 格據點塊。
+     無接壤又無目標時不割地（改掠奪，見呼叫端），杜絕遠方散格飛地。 */
+  transferTerritoryBlock(winner,loser,count,objectiveTile){
+    if(!winner||!loser||winner===loser||count<=0)return [];
+    const want=objectiveTile?Math.max(count,ENCLAVE_ANCHOR_MIN):count;
+    const selected=new Set();
+    const frontier=new Map();
+    const addFrontier=idx=>{
+      if(selected.has(idx)||frontier.has(idx)||!loser.territory.has(idx))return;
+      const t=this.tiles[idx];if(!t||t.type==='ocean')return;
+      let adjWinner=0,adjSelected=0;
+      for(const n of this.neighborIdx(idx)){
+        if(winner.territory.has(n))adjWinner++;
+        if(selected.has(n))adjSelected++;}
+      if(!objectiveTile&&!adjWinner&&!adjSelected)return;
+      if(objectiveTile&&selected.size&&!adjSelected)return;
+      frontier.set(idx,adjWinner*3+adjSelected*2
+        +Math.min(3,this.resourceObjectiveScore(t)/35)
+        -Math.hypot(t.x-winner.x,t.y-winner.y)*0.03);
+    };
+    if(objectiveTile){
+      const oi=objectiveTile.y*W+objectiveTile.x;
+      if(loser.territory.has(oi))frontier.set(oi,100);
+    }else{
+      for(const idx of loser.territory)
+        if(this.neighborIdx(idx).some(n=>winner.territory.has(n)))addFrontier(idx);
+    }
+    while(selected.size<want&&frontier.size){
+      let best=null,bestScore=-Infinity;
+      for(const [idx,score] of frontier)if(score>bestScore){bestScore=score;best=idx;}
+      frontier.delete(best);selected.add(best);
+      for(const n of this.neighborIdx(best))addFrontier(n);
+      // 已選集合改變後，邊境格的接壤分需更新
+      for(const idx of [...frontier.keys()]){frontier.delete(idx);addFrontier(idx);}
+    }
+    const moved=[...selected];
+    for(const idx of moved){
+      loser.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id;
+    }
+    if(moved.length)this.stats.contiguousSpoils=(this.stats.contiguousSpoils||0)+1;
+    return moved;
+  }
+  /* 移除領地（妖王進犯/衰弱收縮）：優先邊緣、遠山門、少鄰居的格，
+     盡量不把主體攔腰切斷製造新飛地；山門格永不移除。 */
+  removeTerritoryTiles(sect,count,nearTile){
+    const removed=[],hqIdx=sect.y*W+sect.x;
+    while(removed.length<count&&sect.territory.size>1){
+      let best=null,bestScore=-Infinity;
+      for(const idx of sect.territory){
+        if(idx===hqIdx)continue;
+        const t=this.tiles[idx];
+        const ownNb=this.neighborIdx(idx).filter(n=>sect.territory.has(n)).length;
+        let score=(4-ownNb)*2+Math.hypot(t.x-sect.x,t.y-sect.y)*0.22
+          -(this.tileAnchorKind(t)?6:0);
+        if(nearTile)score-=Math.hypot(t.x-nearTile.x,t.y-nearTile.y)*0.30;
+        if(score>bestScore){bestScore=score;best=idx;}
+      }
+      if(best===null)break;
+      sect.territory.delete(best);this.tiles[best].sectId=null;removed.push(best);
+    }
+    return removed;
+  }
+  loseEnclaveTiles(sect,tiles,reason){
+    let absorbed=0;
+    for(const idx of tiles){
+      if(!sect.territory.has(idx))continue;
+      sect.territory.delete(idx);
+      const owners={};
+      for(const n of this.neighborIdx(idx)){
+        const oid=this.tiles[n]&&this.tiles[n].sectId;
+        if(oid&&oid!==sect.id)owners[oid]=(owners[oid]||0)+1;}
+      const top=Object.entries(owners).sort((a,b)=>b[1]-a[1])[0];
+      const taker=top?this.sectById(Number(top[0])):null;
+      if(taker){taker.territory.add(idx);this.tiles[idx].sectId=taker.id;absorbed++;}
+      else this.tiles[idx].sectId=null;
+    }
+    if(tiles.length){
+      this.stats.enclaveLost=(this.stats.enclaveLost||0)+1;
+      this.stats.enclaveTilesLost=(this.stats.enclaveTilesLost||0)+tiles.length;
+      if(tiles.length>=4)this.log(`【${sect.name}】遠距飛地補給斷絕，${tiles.length} 格領地${absorbed?'被鄰宗吸收':'叛離重歸無主'}（${reason}）。`,'bad');
+    }
+    return absorbed;
+  }
+  enclaveYear(sect){
+    const info=this.enclaveInfo(sect);
+    sect.enclaveCount=info.enclaves.length;
+    sect.anchoredEnclaves=info.enclaves.filter(e=>e.anchored).length;
+    let changed=false;
+    for(const e of info.enclaves){
+      const upkeep=Math.ceil(e.size*(0.7+e.dist*0.10)*(e.anchored?1:1.7));
+      const canPay=(sect.wealth||0)>=upkeep*2.5; // 留戰備財富：補給費不得抽乾山門
+      if(e.anchored||e.size>=12){ // 有錨點據點/分舵規模：付補給費可合理存續
+        if(canPay){sect.wealth-=upkeep;
+          this.stats.enclaveUpkeepPaid=(this.stats.enclaveUpkeepPaid||0)+upkeep;
+          if(e.anchored)this.stats.enclaveAnchored=(this.stats.enclaveAnchored||0)+1;
+          continue;}
+        const shrink=e.tiles.slice().sort((x,y)=>
+          Math.hypot(this.tiles[y].x-sect.x,this.tiles[y].y-sect.y)
+          -Math.hypot(this.tiles[x].x-sect.x,this.tiles[x].y-sect.y))
+          .slice(0,Math.max(1,Math.ceil(e.size*0.2)));
+        this.loseEnclaveTiles(sect,shrink,'無力維持據點');changed=true;continue;
+      }
+      if(e.size<=ENCLAVE_TINY&&e.dist>ENCLAVE_FAR){
+        if(this.chance(0.50)){this.loseEnclaveTiles(sect,e.tiles,'孤懸遠方');changed=true;}
+        continue;
+      }
+      if(e.size<ENCLAVE_SMALL&&e.dist>ENCLAVE_FAR){
+        if(canPay)sect.wealth-=upkeep;
+        if(this.chance(canPay?0.16:0.38)){
+          this.loseEnclaveTiles(sect,e.tiles,'補給線過長');changed=true;}
+        continue;
+      }
+      if(canPay){sect.wealth-=upkeep;
+        this.stats.enclaveUpkeepPaid=(this.stats.enclaveUpkeepPaid||0)+upkeep;}
+      else if(this.chance(0.30)){
+        this.loseEnclaveTiles(sect,e.tiles.slice(0,Math.ceil(e.size/2)),'無力補給');
+        changed=true;}
+    }
+    if(changed){const after=this.enclaveInfo(sect);
+      sect.enclaveCount=after.enclaves.length;
+      sect.anchoredEnclaves=after.enclaves.filter(e=>e.anchored).length;
+      this.refreshSectVein(sect);}
+    return changed;
+  }
   claimTerritory(sect,radius,force){
-    for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
-      if(Math.hypot(dx,dy)>radius+0.4)continue;
-      const t=this.tile(sect.x+dx,sect.y+dy);
-      if(!t||t.type==='ocean')continue;
+    // 沿山門連通路徑擴張：海洋/強宗阻隔處不跳格圈地，避免圓盤碎成飛地
+    const hq=this.tile(sect.x,sect.y);if(!hq||hq.type==='ocean')return;
+    const inDisc=t=>Math.hypot(t.x-sect.x,t.y-sect.y)<=radius+0.4;
+    const eligible=t=>{
+      if(!t||t.type==='ocean'||!inDisc(t))return false;
       if(t.sectId&&t.sectId!==sect.id&&!force){
         const other=this.sectById(t.sectId);
-        if(other&&this.sectStrength(other)>=this.sectStrength(sect))continue;
-        if(other)other.territory.delete(t.y*W+t.x);
+        if(other&&this.sectStrength(other)>=this.sectStrength(sect))return false;
       }
-      t.sectId=sect.id;sect.territory.add(t.y*W+t.x);
+      return true;
+    };
+    const seen=new Set([hq.y*W+hq.x]),queue=[hq];
+    while(queue.length){
+      const t=queue.shift(),idx=t.y*W+t.x;
+      if(eligible(t)||sect.territory.has(idx)){
+        if(t.sectId&&t.sectId!==sect.id){
+          const other=this.sectById(t.sectId);
+          if(other)other.territory.delete(idx);
+        }
+        t.sectId=sect.id;sect.territory.add(idx);
+        for(const n of this.neighborIdx(idx)){
+          if(seen.has(n))continue;seen.add(n);
+          const nt=this.tiles[n];
+          if(nt&&(eligible(nt)||sect.territory.has(n)))queue.push(nt);
+        }
+      }
     }
     sect.radius=Math.max(sect.radius||0,radius);
     this.maxTerritory=Math.max(this.maxTerritory,sect.territory.size);
@@ -1568,11 +2024,7 @@ else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(fou
       if(s.territory.size>before+6&&this.chance(0.4))
         this.log(`【${s.name}】勢力擴張，領地已達 ${s.territory.size} 格，門下弟子遍布一方。`,'good');
     }else if(s.peakRealm<=2&&s.territory.size>24&&this.chance(0.3)){
-      // 衰弱宗門領地收縮
-      const outer=[...s.territory].sort((a,b)=>{
-        const ta=this.tiles[a],tb=this.tiles[b];
-        return Math.hypot(tb.x-s.x,tb.y-s.y)-Math.hypot(ta.x-s.x,ta.y-s.y);}).slice(0,6);
-      for(const idx of outer){this.tiles[idx].sectId=null;s.territory.delete(idx)}
+      this.removeTerritoryTiles(s,6,null); // 衰弱收縮先棄邊緣，不切主體
       s.radius=Math.max(2,(s.radius||2)-1);
     }
     if(s._resCacheSize!==s.territory.size||this.year%10===0){
@@ -2031,11 +2483,19 @@ for(const a of factionList){a.sectId=sect.id;a.x=home.x;a.y=home.y;}
 sect.strongest=[...factionList].sort((x,y)=>y.realm-x.realm)[0];
 // 領地分家：新山門周邊＋原領地近新址一小部分
 this.claimTerritory(sect,2,true);
-const transfer=[...s.territory]
-.filter(idx=>{const t=this.tiles[idx];return t&&!(t.x===s.x&&t.y===s.y);})
-.sort((x,y)=>Math.hypot(this.tiles[x].x-home.x,this.tiles[x].y-home.y)
--Math.hypot(this.tiles[y].x-home.x,this.tiles[y].y-home.y))
-.slice(0,Math.floor(s.territory.size*0.16));
+// 分家領地取新山門周邊連通塊（不散取近格碎片）；原山門格不分
+const transfer=[];{const want=Math.floor(s.territory.size*0.16);
+const frontier=new Set([...sect.territory].flatMap(i=>this.neighborIdx(i))
+  .filter(i=>s.territory.has(i)&&!(this.tiles[i].x===s.x&&this.tiles[i].y===s.y)));
+while(transfer.length<want&&frontier.size){
+  const best=[...frontier].sort((x,y)=>
+    Math.hypot(this.tiles[x].x-home.x,this.tiles[x].y-home.y)
+    -Math.hypot(this.tiles[y].x-home.x,this.tiles[y].y-home.y))[0];
+  frontier.delete(best);transfer.push(best);
+  for(const n of this.neighborIdx(best))
+    if(s.territory.has(n)&&!transfer.includes(n)&&!sect.territory.has(n)
+      &&!(this.tiles[n].x===s.x&&this.tiles[n].y===s.y))frontier.add(n);
+}}
 for(const idx of transfer){s.territory.delete(idx);sect.territory.add(idx);this.tiles[idx].sectId=sect.id;}
 this.damageArray(s,0.8,'宗門分裂');
 this.refreshSectVein(s);this.refreshSectVein(sect);
@@ -3867,11 +4327,7 @@ const kingPower=king.tier*4.6+king.power*0.12+(king.transformed?4:0)+this.rng()*
 const sectPower=this.sectDefensePower(sect)+this.alliesOf(sect.id).reduce((sum,al)=>sum+this.sectStrength(al)*0.25,0)+this.rng()*6; // 守方品階+護宗大陣加成
 this.log('靈脈之爭！'+this.demonLabel(king)+'率群妖進犯【'+sect.name+'】領地，欲奪靈脈巢穴，雙方大戰一場。','major');
 if(kingPower>sectPower){ // 妖王勝：奪領地、掠財富丹藥
-const spoils=[...sect.territory]
-.sort((x,y)=>Math.hypot(this.tiles[x].x-king.x,this.tiles[x].y-king.y)
--Math.hypot(this.tiles[y].x-king.x,this.tiles[y].y-king.y))
-.slice(0,this.ri(2,7));
-for(const idx of spoils){sect.territory.delete(idx);this.tiles[idx].sectId=null}
+const spoils=this.removeTerritoryTiles(sect,this.ri(2,7),king); // 妖王掠邊境，不切碎主體
 this.addKarma(king,0,36); // 妖王奪靈脈掠山門，惡業
 const loot=Math.min(sect.wealth||0,this.ri(80,500));
 sect.wealth-=loot;king.hoard+=loot;
@@ -4094,10 +4550,7 @@ this.leadBeastTide(emp,true);
 if(courtPower>sectPower){
 this.stats.demonCourtWarWins=(this.stats.demonCourtWarWins||0)+1;
 c.prestige=Math.min(200,c.prestige+6);c.relation=Math.max(DEMON_RELATION_MIN,c.relation-11);
-const spoils=[...target.territory]
-.sort((x,y)=>Math.hypot(this.tiles[x].x-c.x,this.tiles[x].y-c.y)
--Math.hypot(this.tiles[y].x-c.x,this.tiles[y].y-c.y)).slice(0,this.ri(2,8));
-for(const idx of spoils){target.territory.delete(idx);this.tiles[idx].sectId=null;}
+const spoils=this.removeTerritoryTiles(target,this.ri(2,8),c);
 const loot=Math.min(target.wealth||0,this.ri(150,900));
 target.wealth-=loot;emp.hoard+=loot;
 target.pills=Math.max(0,(target.pills||0)-this.ri(0,16));
@@ -4644,7 +5097,7 @@ grade>=4?'major':'good');
     const wSum=weights.reduce((a,b)=>a+b,0)||1;
     this.sects.forEach((s,i)=>{s.disciples=s.members+Math.round(poolTotal*0.72*weights[i]/wSum)});
     for(const s of this.sects)if(s.moraleShock)s.moraleShock*=0.90; // 士氣震盪逐年平復
-    for(const s of this.sects){this.expandSect(s);this.sectSupplyYear(s);this.sectEconomyYear(s);this.sectTechniqueBonus(s);
+    for(const s of this.sects){this.expandSect(s);this.sectSupplyYear(s);this.sectEconomyYear(s);this.enclaveYear(s);this.sectTechniqueBonus(s);
 if(s.peakRealm<=3&&s.techniques&&s.techniques.length>1&&this.chance(0.015)){ // 衰弱宗門功法漸失傳
 const lowest=s.techniques.reduce((lo,t)=>t.grade<lo.grade?t:lo,s.techniques[0]);
 s.techniques.splice(s.techniques.indexOf(lowest),1);this.stats.techniquesLost++;
@@ -4737,11 +5190,15 @@ for(const idx of s.territory)this.tiles[idx].sectId=null;
         const bPower=this.sectDefensePower(b)+allyBonus(b,bAllies); // 守方另享護宗大陣加成
         const winner=aPower>=bPower?a:b;
         const loser=winner===a?b:a;
-        const spoils=[...loser.territory]
-          .sort((x,y)=>Math.hypot(this.tiles[x].x-winner.x,this.tiles[x].y-winner.y)
-                        -Math.hypot(this.tiles[y].x-winner.x,this.tiles[y].y-winner.y))
-          .slice(0,loser===b?Math.max(1,this.ri(3,10)-Math.floor((b.arrayLevel||0)/2)):this.ri(3,10)); // 守方大陣護住核心領地，戰利品減少
-        for(const idx of spoils){loser.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id}
+        const spoilCount=loser===b?Math.max(1,this.ri(3,10)-Math.floor((b.arrayLevel||0)/2)):this.ri(3,10); // 守方大陣護住核心領地，戰利品減少
+        // 割地只取接壤連通塊；資源目標則取據點塊。無接壤不製造遠方飛地，改掠奪靈石
+        const spoils=this.transferTerritoryBlock(winner,loser,spoilCount,
+          winner===a?warObjective:null);
+        if(spoils.length<spoilCount){
+          const plunder=Math.min(loser.wealth||0,(spoilCount-spoils.length)*90);
+          loser.wealth-=plunder;winner.wealth=(winner.wealth||0)+plunder;
+          this.stats.plunderInsteadOfAnnex=(this.stats.plunderInsteadOfAnnex||0)+1;
+        }
         if(warObjective)this.resolveResourceWar(a,b,winner,loser,warObjective,spoils);
         else{ // 一般宗門戰偶然奪得龍脈/洞天，亦記錄易主
           for(const idx of spoils){const t=this.tiles[idx];
@@ -4849,12 +5306,12 @@ winner.wealth=(winner.wealth||0)+Math.round(420*this.market.priceIndex); // 坊�
       }
     }
     if(last!==winner&&last.territory.size>30){
-      const spoils=[...last.territory]
-        .sort((x,y)=>Math.hypot(this.tiles[x].x-winner.x,this.tiles[x].y-winner.y)
-                      -Math.hypot(this.tiles[y].x-winner.x,this.tiles[y].y-winner.y))
-        .slice(0,this.ri(2,5));
-      for(const idx of spoils){last.territory.delete(idx);winner.territory.add(idx);this.tiles[idx].sectId=winner.id}
-      if(spoils.length)this.log(`【${winner.name}】依大比之約，自【${last.name}】取得 ${spoils.length} 格領地。`,'good');
+      const spoils=this.transferTerritoryBlock(winner,last,this.ri(2,5),null);
+      if(spoils.length)this.log(`【${winner.name}】依大比之約，自【${last.name}】取得接壤領地 ${spoils.length} 格。`,'good');
+      else{const comp=Math.min(last.wealth||0,320);last.wealth-=comp;
+        winner.wealth=(winner.wealth||0)+comp;
+        this.stats.plunderInsteadOfAnnex=(this.stats.plunderInsteadOfAnnex||0)+1;
+        this.log(`【${winner.name}】與【${last.name}】領地不接壤，大比之約改以 ${comp} 靈石折抵，不割遠方飛地。`,'good');}
     }
   }
 
@@ -5406,7 +5863,9 @@ demonCourtFounded:0,demonCourtCollapsed:0,demonEmperorSuccessions:0,demonCourtCh
 demonCourtWars:0,demonCourtWarWins:0,coordinatedBeastTides:0,humanDemonTrades:0,demonEnvoys:0,
 antiDemonAlliances:0,demonCollusions:0,demonCollusionsExposed:0,guardianDefections:0,
 guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonPartners:0,
-demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0},w.stats);
+demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0,
+enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguousSpoils:0,plunderInsteadOfAnnex:0,
+basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -5518,10 +5977,12 @@ demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0},w.stats);
       w.normalizeDemonCourtState(); // 舊存檔無王庭/化形欄位補預設，畸形王庭裁決繼承或崩解
       const b=d.basin;
       if(b&&typeof b==='object'){
-        w.basin={id:Number.isSafeInteger(b.id)?b.id:null,
+        // 舊存檔只有 id/stones/notes：ensureBasinState 補 autoChoice=true 等預設
+        w.basin={...b,id:Number.isSafeInteger(b.id)?b.id:null,
           stones:Number.isFinite(b.stones)?Math.max(0,Math.min(100,Math.floor(b.stones))):0,
           notes:Array.isArray(b.notes)?b.notes.filter(t=>typeof t==='string').slice(0,40):[]};
-        if(!w.basinOwner()){w.basin.id=null;w.basin.stones=0;}
+        w.ensureBasinState();
+        if(!w.basinOwner()){w.basin.id=null;w.basin.stones=0;w.basin.pendingOpportunity=null;w.basin.guardCharges=0;}
       }
       return w;
     }catch(e){return null;}
@@ -5545,7 +6006,7 @@ demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -6154,6 +6615,36 @@ ctx.fillText('庭',x,y+0.5);}
       $('basin-meter').value=b.stones;
       $('basin-stock').textContent='下品靈石 '+b.stones+' / 100 · '+(b.stones>=60?'⚠ 寶光外洩':'寶光內斂');
       $('basin-use').disabled=b.stones<30||a.realm>=REALMS.length-1;
+      world.ensureBasinState();
+      $('basin-auto-line').textContent='性情'+b.personality+' · 自行選機緣'+(b.autoChoice?'開':'關')
+        +'（已自行抉擇 '+b.autoChoices+' 次）'
+        +(b.lastChoice?' · 上次「'+BASIN_OPPORTUNITIES[b.lastChoice].name+'」':'')
+        +' · 下次機緣約第 '+b.nextOpportunityYear+' 年'
+        +(b.guardCharges?' · 🛡護道生效至第 '+b.guardUntil+' 年':'');
+      const tog=$('basin-auto-toggle');
+      tog.textContent='🤖 自行選機緣：'+(b.autoChoice?'開':'關');
+      tog.classList.toggle('active',!!b.autoChoice);
+      const tend=$('basin-tendency');
+      if(document.activeElement!==tend)tend.value=b.tendency||'';
+      const pend=$('basin-pending');
+      if(b.pendingOpportunity){
+        pend.hidden=false;
+        pend.replaceChildren(...b.pendingOpportunity.options.map(k=>{
+          const btn=document.createElement('button');btn.className='btn primary';
+          btn.textContent=BASIN_OPPORTUNITIES[k].icon+' 選「'+BASIN_OPPORTUNITIES[k].name+'」';
+          btn.onclick=()=>basinAction(world.chooseBasinOpportunity(k));return btn;}));
+      }else pend.hidden=true;
+      const notes=[];
+      document.querySelectorAll('[data-basin-action]').forEach(btn=>{
+        const act=btn.dataset.basinAction;
+        const arg=(act==='gift'||act==='guidance')?($('basin-tendency').value||undefined):undefined;
+        const info=world.basinInterveneInfo(act,arg);
+        const span=btn.querySelector('.cost');
+        if(span)span.textContent='功德 '+info.cost;
+        btn.disabled=!info.ok;btn.title=info.ok?'':info.reason;
+        if(!info.ok)notes.push(BASIN_INTERVENTIONS[act].name+'：'+info.reason);
+      });
+      $('basin-intervene-note').textContent=notes.length?notes.join(' · '):'賜機緣/傳音指引依上方「機緣傾向」方向（未選則依性情）。';
     }else{
       if(listedWorld!==world||listedYear!==world.year){
         const prev=listedWorld===world?heir.value:'';
@@ -6176,6 +6667,18 @@ ctx.fillText('庭',x,y+0.5);}
   }
   $('basin-bind').onclick=()=>basinAction(world.bindBasin(Number(heir.value)));
   $('basin-use').onclick=()=>basinAction(world.refineBasin());
+  $('basin-auto-toggle').onclick=()=>basinAction(
+    world.setBasinAutoChoice(!(world.basin&&world.basin.autoChoice)));
+  $('basin-tendency').onchange=e=>{
+    const b=world.ensureBasinState();if(!b)return;
+    b.tendency=e.target.value||null;
+    b.tendencyUntil=b.tendency?world.year+100000:0; // 玩家設定傾向長期有效
+    refresh();if(!autosavePaused)saveWorld(false);};
+  document.querySelectorAll('[data-basin-action]').forEach(btn=>{
+    btn.onclick=()=>{
+      const act=btn.dataset.basinAction;
+      const arg=(act==='gift'||act==='guidance')?($('basin-tendency').value||undefined):undefined;
+      basinAction(world.basinIntervene(act,arg));};});
 
   function renderPanels(){
     renderBasin();
@@ -6242,7 +6745,7 @@ btn.disabled=world.merit<c;});
     }
     $('sect-list').innerHTML=sects.length?sects.map(s=>
       `<li class="faction-row${pinnedSectId===s.id?' map-highlighted':''}" data-sect-id="${s.id}" title="點選在地圖高亮此宗門勢力"><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''}${s.veinBest?' <span class="meta">'+(s.dragonVeins?'🐉龍脈':'⛰'+VEIN_GRADES[s.veinBest].name)+'·靈氣'+Math.round(s.veinAvgQi||0)+'</span>':''}${world.buildingTotal(s)?' <span class="meta">🏯洞天建築'+world.buildingTotal(s)+'級</span>':''} <span class="meta">[${s.alignment}]</span>
-       <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格 · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · ${(()=>{const c=world.coreTechnique(s);return c?'📜《'+c.name+'》'+TECHNIQUE_GRADES[c.grade].name+' · ':''})()}💰${fmt(Math.round(s.wealth||0))}靈石${s.guardianBeast?' · 🐺護宗'+s.guardianBeast:''} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 👑掌門${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老${(s.elderIds||[]).length}人 · 凝聚力${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規${Math.round(s.discipline===undefined?55:s.discipline)}${(s.internalTension||0)>=55?' · ⚠內鬥張力'+Math.round(s.internalTension):''} · 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年${world.karmaIcon(s)?' · '+world.karmaIcon(s):''} · 共業善${Math.round(s.karmaGood||0)}/惡${Math.round(s.karmaBad||0)}</span></li>`
+       <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格${s.enclaveCount?' · 飛地'+s.enclaveCount+'處'+(s.anchoredEnclaves?'（據點'+s.anchoredEnclaves+'）':''):''} · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · ${(()=>{const c=world.coreTechnique(s);return c?'📜《'+c.name+'》'+TECHNIQUE_GRADES[c.grade].name+' · ':''})()}💰${fmt(Math.round(s.wealth||0))}靈石${s.guardianBeast?' · 🐺護宗'+s.guardianBeast:''} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 👑掌門${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老${(s.elderIds||[]).length}人 · 凝聚力${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規${Math.round(s.discipline===undefined?55:s.discipline)}${(s.internalTension||0)>=55?' · ⚠內鬥張力'+Math.round(s.internalTension):''} · 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年${world.karmaIcon(s)?' · '+world.karmaIcon(s):''} · 共業善${Math.round(s.karmaGood||0)}/惡${Math.round(s.karmaBad||0)}</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
 
     const veinEl=$('vein-stats');
