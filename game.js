@@ -304,6 +304,19 @@ const MILESTONE_DEFS=[
   {key:'population1m',name:'凡人人口破百萬',merit:10},
 ];
 
+/* 凡人城鎮・郡縣民生：30 處聚落依人口分五階（村莊→鎮→縣城→郡城，
+王都唯一、由最大郡城定都/遷都），每處有民生/民怨/糧倉（皆 0–100
+有界）。民生目標由王朝國力、坊市繁榮、轄地宗門正邪與護宗大陣、
+糧倉、擁擠度與量劫共同決定；回饋皆小幅封頂：人口成長倍率
+0.945–1.038（民生 60 中性）、聚合弟子流入倍率 0.96–1.06、王朝國力年漂移 ±0.0024，
+不動搖境界金字塔。饑荒/民變單次人口損失封頂 1.5%/2%，皆有冷卻。 */
+const TOWN_TIERS=[
+{name:'村莊',icon:'🏡',pop:0},{name:'鎮',icon:'🏮',pop:6000},
+{name:'縣城',icon:'🏯',pop:15000},{name:'郡城',icon:'🌆',pop:35000},
+{name:'王都',icon:'👑',pop:60000}];
+const TOWN_WELFARE_MIN=5,TOWN_WELFARE_MAX=98;
+const TOWN_AWAKEN_MIN=0.96,TOWN_AWAKEN_MAX=1.06; // 民生對弟子流入倍率封頂
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -365,6 +378,7 @@ this.demonCourt=null; // 妖族王庭（null=未立/已崩；妖皇/諸侯/威�
 this.demonCourtCooldownUntil=0; // 王庭崩解後冷卻，避免年年重立
 this.techniquePoolBonus=0; // 全天下功法底蘊對聚合弟子突破率的加成（上限 0.05）
 this.market={prosperity:100,priceIndex:1,shock:0}; // 坊市繁榮度/靈石物價/戰爭獸潮衝擊
+this.towns=null; // 郡縣民生總覽（王都/平均民生/弟子流入倍率，ensureTownState 補齊）
 this.ascended=[]; // 飛升榜/上界仙人（最新在前，上限 80；含已於上界隕落者）
 this.clans=[]; // 修真世家（以血脈 familyId 聚合，興衰/滅族/與宗門關係）
 this.calamity={phase:'calm',kind:null,intensity:0,omenUntil:0,endYear:0,
@@ -411,11 +425,14 @@ guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonP
 demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0,
 enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguousSpoils:0,plunderInsteadOfAnnex:0,
 basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0,
-epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0};
+epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0,
+townPromotions:0,townDemotions:0,townFamines:0,townReliefs:0,
+townUprisings:0,townMigrations:0,capitalMoves:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
-    this.epoch=null; this.ensureEpochState('天地初開，史官立紀，依天下初勢判定');
+ this.ensureTownState(true); // 聚落階級/民生依初始人口與國力推導（不寫大事記）
+ this.epoch=null; this.ensureEpochState('天地初開，史官立紀，依天下初勢判定');
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
   rand(){return this.rng()}
@@ -1288,7 +1305,8 @@ epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0};
     // 村莊人口（聚合層）
     for(const v of this.villages){
       v.capacity*=1.00045; // 城鎮緩慢擴張，人口上限隨世紀成長
-      const growth=v.pop*0.011*(1-v.pop/v.capacity)*(0.7+this.qi*0.3)*this.dynasty.prosperity;
+      const welfareF=0.94+(Number.isFinite(v.welfare)?v.welfare:60)/100*0.10; // 民生 60 為中性（0.945–1.038 封頂）
+      const growth=v.pop*0.011*(1-v.pop/v.capacity)*(0.7+this.qi*0.3)*this.dynasty.prosperity*welfareF;
       v.pop=Math.max(80,Math.round(v.pop+growth+(this.rng()-0.5)*v.pop*0.01));
     }
     // 出生（具名個體，總量受控）
@@ -1339,6 +1357,7 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
  this.ascensionYear(); // 飛升上界：渡劫期以上強者飛升，上界仙人降下仙緣/傳訊
     this.dynastyYear();
     this.worldEvents();
+    this.townYear(); // 郡縣民生：階級升降/民生民怨糧倉/饑荒賑災/民變/遷徙/定都遷都
     this.cleanupRelations(); // tick 結束再裁決一次：本年後段系統新建的關係也不得同盟+仇敵並存
     this.normalizeMasterRelations(); // 年末師徒對稱/上限/禁忌再裁決（後段死亡/飛升/秘境亦涵蓋）
     this.governanceYear(false); // 年末內政修復：掌門必為在世宗門成員（後段隕落/飛升即補繼承）
@@ -1353,7 +1372,9 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     const territory=this.sects.reduce((sum,s)=>sum+(s.territory?s.territory.size:0),0);
     const avgWealth=this.sects.length?this.sects.reduce((sum,s)=>sum+(s.wealth||0),0)/this.sects.length:0;
 const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.25,avgWealth/60000); // 宗門招收弟子/測靈根，富宗招收更廣
-    const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity;
+ const townF=(this.towns&&Number.isFinite(this.towns.awakenFactor))
+?Math.max(TOWN_AWAKEN_MIN,Math.min(TOWN_AWAKEN_MAX,this.towns.awakenFactor)):1; // 民生佳則測靈根者眾（封頂）
+ const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity*townF;
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
       // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
@@ -5653,6 +5674,237 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     }
   }
 
+  /* ============ 凡人城鎮・郡縣民生 ============ */
+  townTierForPop(pop){ // 非王都最高郡城；王都由定都/遷都授予
+    let t=0;for(let i=1;i<=3;i++)if(pop>=TOWN_TIERS[i].pop)t=i;return t;
+  }
+  townOwner(v){const t=this.tile(v.x,v.y);
+    return t&&t.sectId?this.sectById(t.sectId):null;}
+  /* 城鎮狀態補齊/裁決（確定性、不耗 RNG、不寫大事記、不給功德）：
+  舊存檔聚落無民生欄位時，階級依人口、民生依王朝國力/坊市/階級/
+  擁擠度、民怨與糧倉依民生推導；王都失效時由最大郡城默默遞補。 */
+  ensureTownState(deriveCapital){
+    if(!this.stats||typeof this.stats!=='object')this.stats={};
+    for(const k of ['townPromotions','townDemotions','townFamines','townReliefs',
+      'townUprisings','townMigrations','capitalMoves'])
+    if(!Number.isFinite(this.stats[k]))this.stats[k]=0;
+    if(!this.towns||typeof this.towns!=='object'||Array.isArray(this.towns))
+    this.towns={capitalId:null,capitalSince:this.year,lastMigrationYear:-99,
+        avgWelfare:55,avgUnrest:15,awakenFactor:1};
+    const dyn=(this.dynasty&&Number.isFinite(this.dynasty.prosperity))
+      ?this.dynasty.prosperity:1;
+    const mkt=(this.market&&Number.isFinite(this.market.prosperity))
+      ?this.market.prosperity:100;
+    for(const v of this.villages||[]){
+      v.pop=Number.isFinite(v.pop)?Math.max(80,v.pop):80;
+      if(!Number.isFinite(v.capacity)||v.capacity<=0)v.capacity=v.pop*3; // 容量不因人口超限而重置放大
+      if(!Number.isInteger(v.tier)||v.tier<0||v.tier>4)
+      v.tier=this.townTierForPop(v.pop);
+      if(!Number.isInteger(v.peakTier)||v.peakTier<v.tier)v.peakTier=v.tier;
+      if(!Number.isFinite(v.welfare))
+      v.welfare=42+dyn*12+Math.min(10,mkt/100*7)+v.tier*3
+      -Math.min(1,v.pop/v.capacity)*10;
+      v.welfare=Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,v.welfare));
+      if(!Number.isFinite(v.unrest))v.unrest=Math.max(0,55-v.welfare)*0.7;
+      v.unrest=Math.max(0,Math.min(100,v.unrest));
+      if(!Number.isFinite(v.granary))v.granary=42+v.welfare*0.32;
+      v.granary=Math.max(0,Math.min(100,v.granary));
+      if(!Number.isFinite(v.tierSince))v.tierSince=this.year;
+      if(!Number.isFinite(v.townCooldownUntil))v.townCooldownUntil=0;
+    }
+    const towns=this.towns;
+    let capital=(this.villages||[]).find(v=>v.id===towns.capitalId)||null;
+    if(capital&&capital.pop<TOWN_TIERS[3].pop*0.72)capital=null; // 王都衰落至郡城門檻下，另立
+    if(!capital&&deriveCapital){ // 僅開局/載入推導時默默定都；運行中定都由 townYear 宣告
+      capital=(this.villages||[]).find(v=>v.tier===4)
+        ||[...(this.villages||[])].sort((a,b)=>b.pop-a.pop)
+          .find(v=>v.pop>=TOWN_TIERS[4].pop)||null;
+      if(capital){towns.capitalId=capital.id;towns.capitalSince=this.year;}
+      else towns.capitalId=null;
+    }else if(!capital)towns.capitalId=null;
+    for(const v of this.villages||[])
+    v.tier=(capital&&v.id===capital.id)?4:Math.min(3,v.tier);
+    if(capital)capital.peakTier=4;
+    if(!Number.isFinite(towns.capitalSince))towns.capitalSince=this.year;
+    if(!Number.isFinite(towns.lastMigrationYear))towns.lastMigrationYear=-99;
+    // 人口加權平均民生/民怨與弟子流入倍率（封頂）
+    let popSum=0,wSum=0,uSum=0;
+    for(const v of this.villages||[]){
+      popSum+=v.pop;wSum+=v.pop*v.welfare;uSum+=v.pop*v.unrest;}
+    towns.avgWelfare=popSum?wSum/popSum:55;
+    towns.avgUnrest=popSum?uSum/popSum:15;
+    towns.awakenFactor=Math.max(TOWN_AWAKEN_MIN,Math.min(TOWN_AWAKEN_MAX,
+      1+(towns.avgWelfare-60)/600));
+    return towns;
+  }
+  townWelfareTarget(v){
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    const mkt=(this.market&&this.market.prosperity)||100;
+    const owner=this.townOwner(v);
+    const calamity=this.calamity&&this.calamity.phase==='active'
+      ?-Math.min(12,4*(this.calamity.intensity||1))
+      :this.calamity&&this.calamity.phase==='omen'?-4:0;
+    return Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
+      42+dyn*16+Math.min(14,mkt/100*9)+Math.min(3,v.tier)*2.5
+    -Math.min(1,v.pop/v.capacity)*10+v.granary*0.08
+      +(owner?(owner.evil?-7:6+Math.min(4,owner.arrayLevel||0)):0)
+      +(v.tier===4?6:0)+calamity));
+  }
+  townNoise(v,salt){ // 確定性雜湊噪聲（-0.5..0.5）：不耗 RNG，不擾動既有隨機串流
+    let h=(Math.imul(v.id||1,2654435761)^Math.imul(this.year+1,40503)
+      ^Math.imul(salt||1,2246822519))>>>0;
+    h^=h>>>13;h=Math.imul(h,3266489917)>>>0;h^=h>>>16;
+    return h/4294967296-0.5;
+  }
+  townYear(){
+    const towns=this.ensureTownState();
+    for(const v of this.villages){
+      const owner=this.townOwner(v);
+      // 階級升降（遲滯：降級門檻 72%、升降間隔至少 30 年；
+      // 容量獎勵只在首度達到該階時給，避免升降循環刷容量）
+      if(v.tier<4&&this.year-v.tierSince>=30){
+        const desired=this.townTierForPop(v.pop);
+        if(desired>v.tier){
+          v.tier=desired;v.tierSince=this.year;
+          if(desired>v.peakTier){v.peakTier=desired;v.capacity*=1.04;}
+          this.stats.townPromotions++;
+          this.log('🏙 郡縣升格：'+v.name+'人口達 '+Math.round(v.pop).toLocaleString()
+            +'，'+(this.dynasty?this.dynasty.name:'王朝')+'敕封為【'+TOWN_TIERS[desired].name+'】，市井漸興、商旅輻輳。',
+            desired>=3?'major':'good');
+        }else if(v.tier>0&&v.pop<TOWN_TIERS[v.tier].pop*0.72){
+          v.tier--;v.tierSince=this.year;this.stats.townDemotions++;
+          this.log('🏚 郡縣衰落：'+v.name+'人口凋零至 '+Math.round(v.pop).toLocaleString()
+            +'，降為【'+TOWN_TIERS[v.tier].name+'】，昔日繁華不再。','bad');
+        }
+      }
+      // 民生向目標緩慢靠攏；糧倉隨民生/國力豐歉；民怨隨民生與轄地正邪
+      v.welfare=Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
+        v.welfare+(this.townWelfareTarget(v)-v.welfare)*0.05+this.townNoise(v,1)*0.6));
+      const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+      v.granary=Math.max(0,Math.min(100,v.granary+(v.welfare-44)*0.06
+        +(dyn-0.9)*1.2-Math.min(3,v.tier)*0.15+this.townNoise(v,2)*1.6));
+      let unrestDelta=v.welfare<42?(42-v.welfare)*0.07
+        :v.welfare>62?-(v.welfare-62)*0.10-0.25:-0.08;
+      if(owner&&owner.evil)unrestDelta+=0.12; // 魔道轄地苛政，民怨漸積
+      if(this.calamity&&this.calamity.phase==='active')
+      unrestDelta+=0.3*(this.calamity.intensity||1);
+      v.unrest=Math.max(0,Math.min(100,v.unrest+unrestDelta));
+      // 饑荒與賑災（糧倉見底才觸發，冷卻 30 年，損失封頂 1.5%）
+      if(v.granary<=5&&this.year>=v.townCooldownUntil&&this.chance(0.15)){
+        v.townCooldownUntil=this.year+30;
+        const relieved=(owner&&!owner.evil)||(this.market.prosperity>=115)||dyn>=0.95;
+        if(relieved){
+          v.granary=55;v.welfare=Math.min(TOWN_WELFARE_MAX,v.welfare+4);
+          v.unrest=Math.max(0,v.unrest-10);this.stats.townReliefs++;
+          if(owner&&!owner.evil){owner.fame=(owner.fame||0)+3;this.addKarma(owner,3,0);}
+          this.log('🍚 賑災安民：'+v.name+'糧倉見底，'
+            +(owner&&!owner.evil?'【'+owner.name+'】開倉放糧、修士護送賑糧'
+            :dyn>=1.05?(this.dynasty.name+'朝廷撥糧賑濟'):'坊市商賈平糶濟民')
+            +'，百姓感念，民怨稍平。','good');
+        }else{
+          const loss=Math.round(v.pop*0.015);
+          v.pop=Math.max(80,v.pop-loss);v.granary=16;
+          v.unrest=Math.min(100,v.unrest+10);this.stats.townFamines++;
+          this.log('🌾 饑荒：'+v.name+'連年歉收、糧倉見底，餓殍流離 '+loss.toLocaleString()
+            +' 人，民怨沸騰。','bad');
+        }
+      }
+      // 民變與安撫（民怨爆表才觸發，冷卻 30 年，損失封頂 2%）
+      if(v.unrest>=90&&this.year>=v.townCooldownUntil){
+        v.townCooldownUntil=this.year+30;
+        if(owner&&!owner.evil&&this.chance(0.55)){
+          v.unrest=42;v.welfare=Math.min(TOWN_WELFARE_MAX,v.welfare+5);
+          v.granary=Math.min(100,v.granary+12);this.stats.townReliefs++;
+          owner.fame=(owner.fame||0)+5;this.addKarma(owner,5,0);
+          this.log('🕊 安撫民變：'+v.name+'民怨沸騰，【'+owner.name+'】修士入城賑濟安撫、懲治貪官，化干戈於未起，百姓立生祠祀之。','good');
+        }else{
+          const loss=Math.round(v.pop*0.02);
+          v.pop=Math.max(80,v.pop-loss);v.unrest=45;
+          v.welfare=Math.max(TOWN_WELFARE_MIN,v.welfare-6);
+          if(this.dynasty)this.dynasty.prosperity=Math.max(0.8,this.dynasty.prosperity-0.008);
+          this.market.shock=Math.min(60,(this.market.shock||0)+4);
+          this.stats.townUprisings++;
+          this.log('🔥 民變：'+v.name+'民怨積至爆發，百姓揭竿而起，死傷流離 '
+            +loss.toLocaleString()+' 人，'+(this.dynasty?this.dynasty.name:'王朝')
+            +'朝廷震動、坊市受衝擊。','major');
+        }
+      }
+    }
+    // 定都/遷都：王都唯一；遷都需新城人口逾舊都 30% 且舊都已立至少 100 年
+    const largest=[...this.villages].sort((a,b)=>b.pop-a.pop)[0];
+    const capital=this.villages.find(v=>v.id===towns.capitalId)||null;
+    if(largest&&largest.pop>=TOWN_TIERS[4].pop){
+      if(!capital){
+        towns.capitalId=largest.id;towns.capitalSince=this.year;
+        largest.tier=4;largest.peakTier=4;largest.tierSince=this.year;
+        this.log('👑 定都：'+(this.dynasty?this.dynasty.name:'王朝')+'定都'+largest.name
+          +'（人口 '+Math.round(largest.pop).toLocaleString()
+          +'），敕封【王都】，萬民來朝、市井鼎盛。','major');
+      }else if(largest.id!==capital.id&&largest.pop>capital.pop*1.3
+      &&this.year-towns.capitalSince>=100){
+        capital.tier=3;capital.tierSince=this.year;
+        towns.capitalId=largest.id;towns.capitalSince=this.year;
+        largest.tier=4;largest.peakTier=4;largest.tierSince=this.year;
+        this.stats.capitalMoves++;
+        this.log('👑 遷都：'+largest.name+'人口逾舊都'+capital.name
+          +'三成，'+(this.dynasty?this.dynasty.name:'王朝')+'遷都於此，'
+          +capital.name+'降為郡城。','major');
+      }
+    }
+    // 流民遷徙：困苦之地向安樂之城緩慢流動（15 年至多一次、封頂 1%）
+    if(this.year-towns.lastMigrationYear>=15){
+      const worst=[...this.villages].filter(v=>v.unrest>=60&&v.welfare<=45)
+        .sort((a,b)=>b.unrest-a.unrest)[0];
+      const best=[...this.villages].filter(v=>v.welfare>=65&&v.unrest<=30)
+        .sort((a,b)=>b.welfare-a.welfare)[0];
+      if(worst&&best&&worst.id!==best.id){
+        const move=Math.min(Math.round(worst.pop*0.01),800);
+        if(move>=50){
+          worst.pop=Math.max(80,worst.pop-move);best.pop+=move;
+          worst.unrest=Math.max(0,worst.unrest-8);
+          best.unrest=Math.min(100,best.unrest+3);
+          towns.lastMigrationYear=this.year;this.stats.townMigrations++;
+          this.log('🧳 流民遷徙：'+worst.name+'民不聊生，'+move.toLocaleString()
+            +' 名百姓扶老攜幼遷往安樂的'+best.name+'，另謀生路。','');
+        }
+      }
+    }
+    this.ensureTownState(); // 重算平均民生/流入倍率（本年變化即時反映）
+    if(this.dynasty) // 民生回饋國力（年漂移封頂 ±0.0024，不改既有國力範圍）
+    this.dynasty.prosperity=Math.max(0.8,Math.min(1.25,
+      this.dynasty.prosperity+Math.max(-0.0024,Math.min(0.0024,
+      (towns.avgWelfare-55)*0.00006))));
+  }
+  /* 面板資料（有界）：階級分布＋王都＋人口前 8 城＋民怨前 3 困苦之地。 */
+  townPanelData(){
+    const towns=this.ensureTownState();
+    const counts=[0,0,0,0,0];
+    for(const v of this.villages)counts[v.tier]++;
+    const row=v=>{const owner=this.townOwner(v);return {
+        id:v.id,name:v.name,tier:v.tier,tierName:TOWN_TIERS[v.tier].name,
+          icon:TOWN_TIERS[v.tier].icon,pop:Math.round(v.pop),
+          welfare:Math.round(v.welfare),unrest:Math.round(v.unrest),
+          granary:Math.round(v.granary),
+          ownerName:owner?owner.name:null,ownerEvil:!!(owner&&owner.evil)};};
+    const capital=this.villages.find(v=>v.id===towns.capitalId)||null;
+    return {
+      counts,avgWelfare:Math.round(towns.avgWelfare),
+        avgUnrest:Math.round(towns.avgUnrest),
+        awakenFactor:towns.awakenFactor,
+        dynastyName:this.dynasty?this.dynasty.name:null,
+        dynastyProsperity:this.dynasty?this.dynasty.prosperity:1,
+        capital:capital?row(capital):null,
+        top:[...this.villages].sort((a,b)=>b.pop-a.pop).slice(0,8).map(row),
+        troubled:[...this.villages].filter(v=>v.unrest>=55)
+        .sort((a,b)=>b.unrest-a.unrest).slice(0,3).map(row),
+        promotions:this.stats.townPromotions||0,
+        demotions:this.stats.townDemotions||0,
+        famines:this.stats.townFamines||0,reliefs:this.stats.townReliefs||0,
+        uprisings:this.stats.townUprisings||0,
+        migrations:this.stats.townMigrations||0,
+        capitalMoves:this.stats.capitalMoves||0,
+    };
+  }
 
   /* ============ 天下紀元・史官編年 ============ */
   /* 候選紀元判定（不耗 RNG、不改狀態）：各候選先過門檻再以正規化
@@ -6002,8 +6254,9 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.normalizeMasterRelations(); // 存檔前師徒對稱/上限/禁忌裁決
     this.governanceYear(false); // 存檔前掌門/長老/嫡傳修復（確定性，不擲骰）
     this.normalizeVeinState(); // 存檔前靈脈/建築裁決，異常狀態不寫回存檔
-    this.normalizeDemonCourtState(); // 存檔前王庭/化形身分裁決
-    const plain=v=>JSON.parse(JSON.stringify(v));
+ this.normalizeDemonCourtState(); // 存檔前王庭/化形身分裁決
+ this.ensureTownState(); // 存檔前郡縣民生裁決（階級/王都唯一/平均值）
+ const plain=v=>JSON.parse(JSON.stringify(v));
     const sects=this.sects.map(s=>{
       const o={...s,territory:[...s.territory]};
       delete o.strongest;delete o._resCacheSize;
@@ -6030,7 +6283,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       ascended:plain(this.ascended),calamity:plain(this.calamity),
       clans:plain(this.clans||[]),lastSecretYear:this.lastSecretYear||null,
       veinRevival:plain(this.ensureVeinRevivalState()), // 靈脈復甦排程（舊存檔無此欄位，載入推導）
-      villages:plain(this.villages),
+ villages:plain(this.villages), // 含階級/民生/民怨/糧倉（舊存檔無此欄位，載入推導）
+ towns:plain(this.ensureTownState()),
       agents:this.agents.map(a=>{const o=plain(a);
         // 省略家族系統預設值，控制存檔大小（載入時 ensureFamilyFields 補齊）
         for(const k of ['parentIds','parentNames','childrenIds'])
@@ -6113,7 +6367,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       w.calamity=Object.assign({phase:'calm',kind:null,intensity:0,omenUntil:0,
         endYear:0,count:0,lastKind:null,nextAt:w.year+400},d.calamity);
       w.clans=Array.isArray(d.clans)?d.clans:[]; // 舊存檔無世家欄位，familyYear 重建
-      w.epoch=(d.epoch&&typeof d.epoch==='object')?d.epoch:null; // 舊存檔無紀元欄位，載入末尾補紀
+ w.epoch=(d.epoch&&typeof d.epoch==='object')?d.epoch:null; // 舊存檔無紀元欄位，載入末尾補紀
+ w.towns=(d.towns&&typeof d.towns==='object')?d.towns:null; // 舊存檔無郡縣欄位，載入推導
       w.veinRevival=(d.veinRevival&&typeof d.veinRevival==='object')?d.veinRevival:null; // 舊存檔無復甦排程，ensure/migrate 推導
       w.lastSecretYear=Number.isFinite(d.lastSecretYear)?d.lastSecretYear:null;
        w.events=Array.isArray(d.events)?d.events:[];
@@ -6154,7 +6409,9 @@ guardianDefenses:0,transformedGuests:0,demonSpies:0,demonExposures:0,humanDemonP
 demonCoresTraded:0,demonCoreValue:0,demonEmperorAscensions:0,
 enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguousSpoils:0,plunderInsteadOfAnnex:0,
 basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0,
-epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0},w.stats);
+epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0,
+townPromotions:0,townDemotions:0,townFamines:0,townReliefs:0,
+townUprisings:0,townMigrations:0,capitalMoves:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -6273,7 +6530,8 @@ epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0},w.stats)
         w.ensureBasinState();
         if(!w.basinOwner()){w.basin.id=null;w.basin.stones=0;w.basin.pendingOpportunity=null;w.basin.guardCharges=0;}
       }
-      w.ensureEpochState(); // 舊存檔補紀：依現況判定紀元、已達成里程碑標載入前（不刷大事記/不給功德）
+ w.ensureTownState(true); // 舊存檔聚落無民生欄位：依人口/國力/坊市推導（不刷大事記/不給功德）
+ w.ensureEpochState(); // 舊存檔補紀：依現況判定紀元、已達成里程碑標載入前（不刷大事記/不給功德）
       return w;
     }catch(e){return null;}
   }
@@ -6296,7 +6554,7 @@ epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0},w.stats)
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -6987,6 +7245,9 @@ if(veinStatEl){const vs=world.veinStats();
   veinStatEl.textContent='龍脈'+vs.counts[5]+' · 洞天'+vs.caves+' · 建築'+vs.buildingLevels+'級';}
 const marketEl=$('stat-market');
 if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價'+world.market.priceIndex.toFixed(2);
+const townStatEl=$('stat-town');
+if(townStatEl){const tp=world.townPanelData();
+townStatEl.textContent='民生'+tp.avgWelfare+' · '+(tp.capital?'👑'+tp.capital.name:'未定都');}
     $('stat-merit').textContent=Math.floor(world.merit);
 const kt=world.karmaTotals();
 const karmaEl=$('stat-karma');
@@ -7027,7 +7288,29 @@ btn.disabled=world.merit<c;});
       ).join('')||'<li class="meta">天下第一次尚未發生。</li>';
     }
 
-    const top=world.leaderboard(10);
+ const townEl=$('town-stats');
+if(townEl){
+const tp=world.townPanelData();
+townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity.toFixed(2)+'｜':'')
++'👑王都 '+tp.counts[4]+' · 🌆郡城 '+tp.counts[3]+' · 🏯縣城 '+tp.counts[2]
++' · 🏮鎮 '+tp.counts[1]+' · 🏡村莊 '+tp.counts[0]
++'｜平均民生 '+tp.avgWelfare+' · 平均民怨 '+tp.avgUnrest
++' · 測靈根流入 ×'+tp.awakenFactor.toFixed(2)
++'｜歷代升格 '+tp.promotions+' · 衰落 '+tp.demotions
++' · 饑荒 '+tp.famines+' · 賑災安民 '+tp.reliefs
++' · 民變 '+tp.uprisings+' · 流民遷徙 '+tp.migrations
++' · 遷都 '+tp.capitalMoves;
+const townRow=t=>'<li>'+t.icon+' <b>'+t.name+'</b> <span class="meta">【'+t.tierName
++'】人口 '+fmt(t.pop)+' · 民生 '+t.welfare+' · 民怨 '+t.unrest
++' · 糧倉 '+t.granary+(t.ownerName?' · '+(t.ownerEvil?'☠':'☯')+'【'+t.ownerName+'】轄地':'')
++'</span></li>';
+$('town-list').innerHTML=tp.top.map(townRow).join('')
+||'<li class="meta">尚無聚落。</li>';
+$('town-troubled').innerHTML=tp.troubled.length?tp.troubled.map(townRow).join('')
+:'<li class="meta">天下暫無民怨沸騰之地。</li>';
+}
+
+const top=world.leaderboard(10);
     const leaderIds=new Set(world.sects.map(x=>x.leaderId).filter(Boolean));
     const elderIds=new Set(world.sects.flatMap(x=>x.elderIds||[]));
     $('leaderboard').innerHTML=top.length?top.map(a=>{

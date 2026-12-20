@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -1386,7 +1386,7 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   }
   // 探針：合成強妖立庭→互市→勢力戰→勾結事發→細作暴露→護宗叛宗→妖皇繼承
   const probe = new World('demon-court-probe');
-  for (let y = 0; y < 220; y++) probe.tick();
+  for (let y = 0; y < 600 && probe.sects.length < 2; y++) probe.tick(); // 開宗時機隨機，跑到有宗門為止
   assert(probe.sects.length >= 2, '探針世界已有宗門');
   probe.demonCourt = null; probe.demonCourtCooldownUntil = 0;
   for (const k of probe.demonKings) { k.alive = false; k.courtRole = null; }
@@ -1407,7 +1407,7 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   assert(probe.demonCourtMembers().length >= 3, '諸侯入朝');
   courtInvariant(probe, '立庭後');
   // 互市：宗門內丹售出、關係緩和
-  probe.sects[0].demonCores = 5;
+  for (const s of probe.sects) s.demonCores = 5; // 全宗門備內丹，避免單宗售量擲 0 的脆弱探針
   const relBefore = probe.demonCourt.relation;
   assert(probe.humanDemonTrade(true), '人妖互市可舉行');
   assert(probe.demonCourt.relation > relBefore, '互市緩和人妖關係');
@@ -1776,6 +1776,112 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + JSON.stringify(dist) + ' 里程碑' + mKeys.length + '/' + MILESTONE_DEFS.length
     + '：' + mKeys.map(k => MILESTONE_DEFS.find(d => d.key === k).name
       + '@' + e.milestones[k].year).join(' ') + ' 功德+' + meritSum + '）');
+}
+
+/* 凡人城鎮・郡縣民生：階級/民生有界、王都唯一、升降遲滯、舊存檔推導 */
+{
+  const tp = world.townPanelData();
+  assert(tp.counts.reduce((a, b) => a + b, 0) === world.villages.length,
+    '階級分布總和=聚落數');
+  assert(tp.counts[4] <= 1, '王都至多一處');
+  assert(tp.top.length <= 8 && tp.troubled.length <= 3, '城鎮面板資料有界');
+  assert(tp.awakenFactor >= TOWN_AWAKEN_MIN && tp.awakenFactor <= TOWN_AWAKEN_MAX,
+    '弟子流入倍率封頂（' + tp.awakenFactor.toFixed(3) + '）');
+  for (const v of world.villages) {
+    assert(Number.isInteger(v.tier) && v.tier >= 0 && v.tier <= 4, '階級合法 ' + v.name);
+    assert(v.welfare >= TOWN_WELFARE_MIN && v.welfare <= TOWN_WELFARE_MAX
+      && v.unrest >= 0 && v.unrest <= 100 && v.granary >= 0 && v.granary <= 100,
+      '民生/民怨/糧倉有界 ' + v.name);
+    if (v.tier === 4) assert(world.towns.capitalId === v.id, '王都與 capitalId 一致');
+  }
+  if (tp.capital) assert(tp.capital.tier === 4 && tp.counts[4] === 1, '面板王都正確');
+  // ensure/panel 不耗 RNG（確定性裁決）
+  const rngState = world.rng.state;
+  world.ensureTownState(); world.townPanelData();
+  assert(world.rng.state === rngState, 'ensureTownState/townPanelData 不耗 RNG');
+  // 升格與容量獎勵只給首度達階（升降循環不刷容量）
+  const probe = new World('town-probe');
+  for (const v of probe.villages) { v.welfare = 70; v.unrest = 0; v.granary = 80; v.tierSince = probe.year; }
+  const pv = probe.villages[0];
+  pv.pop = 16000; pv.capacity = 100000; pv.tier = 1; pv.peakTier = 1;
+  pv.tierSince = probe.year - 40;
+  const capBefore = pv.capacity;
+  probe.townYear();
+  assert(pv.tier === 2 && probe.stats.townPromotions === 1, '人口達門檻升格縣城');
+  assert(Math.abs(pv.capacity - capBefore * 1.04) < 1, '首度達階容量 +4%');
+  pv.pop = 100; pv.tierSince = probe.year - 40; probe.townYear();
+  assert(pv.tier === 1 && probe.stats.townDemotions === 1, '人口凋零降格（遲滯門檻）');
+  const capAfterDemote = pv.capacity;
+  pv.pop = 16000; pv.tierSince = probe.year - 40; probe.townYear();
+  assert(pv.tier === 2 && pv.capacity === capAfterDemote, '重返舊階不重複給容量獎勵');
+  // 定都與遷都（遷都需逾舊都三成且舊都已立百年）
+  const cap = new World('town-capital');
+  for (const v of cap.villages) { v.pop = 1000; v.capacity = 500000; v.welfare = 70; v.unrest = 0; v.granary = 80; v.tier = 0; v.peakTier = 0; v.tierSince = cap.year; }
+  cap.villages[0].pop = 70000;
+  cap.townYear();
+  assert(cap.towns.capitalId === cap.villages[0].id && cap.villages[0].tier === 4,
+    '最大城達門檻定都為王都');
+  assert(cap.events.some(e => e.text.includes('定都')), '定都寫入大事記');
+  cap.villages[1].pop = 100000;
+  cap.townYear();
+  assert(cap.towns.capitalId === cap.villages[0].id, '舊都未滿百年不遷都');
+  cap.towns.capitalSince = cap.year - 150;
+  cap.townYear();
+  assert(cap.towns.capitalId === cap.villages[1].id && cap.villages[1].tier === 4
+    && cap.villages[0].tier === 3 && cap.stats.capitalMoves === 1,
+    '新城逾舊都三成且滿百年遷都，舊都降郡城');
+  // 饑荒賑災與民變（損失封頂、冷卻、國力受損有界）
+  const dis = new World('town-disaster');
+  for (const v of dis.villages) { v.welfare = 70; v.unrest = 0; v.granary = 80; v.tierSince = dis.year; }
+  const dv = dis.villages[0];
+  dv.granary = 0; dv.welfare = 20; dv.townCooldownUntil = 0;
+  dis.market.prosperity = 200; dis.dynasty.prosperity = 1.2;
+  dis.chance = () => true;
+  dis.townYear();
+  assert(dis.stats.townReliefs === 1 && dv.granary === 55, '糧倉見底逢坊市繁榮得賑災');
+  dv.unrest = 99; dv.welfare = 20; dv.granary = 80; dv.townCooldownUntil = 0;
+  const popBefore = dv.pop, dynBefore = dis.dynasty.prosperity;
+  dis.townYear();
+  assert(dis.stats.townUprisings === 1 && dv.unrest === 45, '民怨爆表爆發民變後回落');
+  assert(popBefore - dv.pop <= Math.round(popBefore * 0.02) + 1, '民變人口損失封頂 2%');
+  assert(Math.abs((dynBefore - dis.dynasty.prosperity) - 0.008) < 0.003,
+    '民變國力受損有界（-0.008，含民生漂移）');
+  // 舊存檔：刪 towns 與聚落民生欄位，載入推導不刷大事記/不給功德
+  const legacy = JSON.parse(world.toSaveString());
+  delete legacy.towns;
+  for (const v of legacy.villages) {
+    delete v.tier; delete v.peakTier; delete v.welfare;
+    delete v.unrest; delete v.granary; delete v.tierSince; delete v.townCooldownUntil;
+  }
+  legacy.merit = 37;
+  const townLogsBefore = legacy.events
+    .filter(e => /郡縣升格|郡縣衰落|定都|遷都/.test(e.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.towns, '舊存檔郡縣狀態可推導');
+  assert(loaded.merit === 37, '舊存檔載入不給功德');
+  assert(loaded.events.filter(e => /郡縣升格|郡縣衰落|定都|遷都/.test(e.text)).length
+    === townLogsBefore, '舊存檔載入不刷郡縣大事記');
+  for (const v of loaded.villages)
+    assert(Number.isInteger(v.tier) && v.welfare >= TOWN_WELFARE_MIN
+      && v.welfare <= TOWN_WELFARE_MAX && v.unrest >= 0 && v.unrest <= 100
+      && v.granary >= 0 && v.granary <= 100, '舊存檔推導欄位有界 ' + v.name);
+  assert(loaded.villages.filter(v => v.tier === 4).length <= 1, '舊存檔王都至多一處');
+  for (let y = 0; y < 30; y++) loaded.tick();
+  const lp = loaded.townPanelData();
+  assert(lp.counts.reduce((a, b) => a + b, 0) === loaded.villages.length
+    && lp.counts[4] <= 1, '舊存檔續演階級/王都不變量成立');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.towns.capitalId === loaded.towns.capitalId
+    && reloaded.villages.every((v, i) => v.tier === loaded.villages[i].tier),
+    '郡縣 round-trip 一致（王都/階級）');
+  console.log('郡縣民生通過（分布 王都' + tp.counts[4] + '/郡城' + tp.counts[3]
+    + '/縣城' + tp.counts[2] + '/鎮' + tp.counts[1] + '/村莊' + tp.counts[0]
+    + ' 平均民生' + tp.avgWelfare + ' 平均民怨' + tp.avgUnrest
+    + ' 流入×' + tp.awakenFactor.toFixed(3)
+    + ' 升格' + tp.promotions + ' 衰落' + tp.demotions
+    + ' 饑荒' + tp.famines + ' 賑災' + tp.reliefs
+    + ' 民變' + tp.uprisings + ' 遷徙' + tp.migrations
+    + ' 遷都' + tp.capitalMoves + '）');
 }
 
 console.log('ALL ASSERTIONS PASSED');
