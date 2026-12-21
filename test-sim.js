@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -1883,5 +1883,190 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 民變' + tp.uprisings + ' 遷徙' + tp.migrations
     + ' 遷都' + tp.capitalMoves + '）');
 }
+
+/* 天時四季・旱澇蝗疫：遲滯轉換、分區暴露、災害封頂、舊存檔推導 */
+{
+  const cp = world.climatePanelData();
+  assert(CLIMATE_KINDS[world.climate.kind], '目前天時合法');
+  assert(world.climate.moisture >= -1 && world.climate.moisture <= 1
+    && world.climate.temp >= -1 && world.climate.temp <= 1, '濕溫指數有界');
+  assert(cp.awakenFactor >= CLIMATE_AWAKEN_MIN
+    && cp.awakenFactor <= CLIMATE_AWAKEN_MAX, '天時弟子流入倍率封頂');
+  assert(cp.transitions <= Math.floor(world.year / CLIMATE_MIN_YEARS) + 1,
+    '天時年均轉換次數有界（遲滯，' + cp.transitions + '次/' + world.year + '年）');
+  assert(world.climate.history.length <= CLIMATE_HISTORY_CAP
+    && world.climate.recent.length <= CLIMATE_RECENT_CAP, '天時歷史/災害紀錄有界');
+  for (let i = 1; i < world.climate.history.length; i++)
+    assert(world.climate.history[i].since > world.climate.history[i - 1].since,
+      '天時歷史年份單調遞增');
+  const yearsSum = Object.values(cp.yearsByKind).reduce((a, b) => a + b, 0);
+  assert(yearsSum === cp.yearsTracked && cp.yearsTracked <= world.year,
+    '天時年數統計一致');
+  assert(cp.fairRatio >= 0 && cp.fairRatio <= 1, '豐年比例有界');
+  assert(cp.regions.length === Object.keys(CLIMATE_REGIONS).length
+    && cp.regions.reduce((a, r) => a + r.count, 0) === world.villages.length,
+    '分區概況涵蓋全部聚落');
+  assert(cp.recent.length <= 10
+    && cp.recent.every(r => r.year > world.year - 10
+      && r.lossFrac <= CLIMATE_MAX_LOSS_FRAC), '近十年災害面板有界且損失封頂');
+  assert(cp.maxLossFrac <= CLIMATE_MAX_LOSS_FRAC,
+    '歷代單次災害人口損失封頂 1.5%（最大 ' + (cp.maxLossFrac * 100).toFixed(2) + '%）');
+  if (world.year >= 1000)
+    assert(cp.droughts + cp.floods + cp.locusts + cp.plagues > 0, '災害確有發生');
+  for (const v of world.villages)
+    assert(v.welfare >= TOWN_WELFARE_MIN && v.welfare <= TOWN_WELFARE_MAX
+      && v.unrest >= 0 && v.unrest <= 100 && v.granary >= 0 && v.granary <= 100,
+      '天時下民生/民怨/糧倉仍有界 ' + v.name);
+  assert(world.townPanelData().counts[4] <= 1, '天時下王都至多一處');
+  assert(cur[1] > cur[2] && cur[2] > cur[3] && cur[3] > cur[4],
+    '天時下金字塔分布不變');
+  // ensure/panel 不耗 RNG
+  const rngState = world.rng.state;
+  world.ensureClimateState(); world.climatePanelData(); world.climateCandidate();
+  assert(world.rng.state === rngState, 'ensureClimateState/panel/candidate 不耗 RNG');
+  // 分區差異：旱傷北方、澇傷南方、嚴寒傷北方、蝗傷中原
+  assert(world.climateExposure('drought', 'north')
+    > world.climateExposure('drought', 'south'), '旱災暴露北境>南疆');
+  assert(world.climateExposure('flood', 'south')
+    > world.climateExposure('flood', 'north'), '洪澇暴露南疆>北境');
+  assert(world.climateExposure('cold', 'north')
+    > world.climateExposure('cold', 'south'), '嚴寒暴露北境>南疆');
+  assert(world.climateExposure('locust', 'central')
+    > world.climateExposure('locust', 'south'), '蝗災暴露中原>南疆');
+  // 遲滯：候選連續成立但現天時未滿 6 年不轉換，滿 6 年才轉換
+  const probe = new World('climate-probe');
+  for (const v of probe.villages) v.climateCooldownUntil = 99999;
+  probe.climate.kind = 'normal'; probe.climate.since = probe.year;
+  probe.climate.moisture = -0.9; probe.climate.temp = 0;
+  probe.climate.candidate = null; probe.climate.candidateStreak = 0;
+  for (let i = 0; i < CLIMATE_STREAK_NEEDED; i++) probe.climateYear();
+  assert(probe.climate.kind === 'normal'
+    && probe.climate.candidateStreak >= CLIMATE_STREAK_NEEDED,
+    '候選連續成立但天時未滿 6 年不轉換（遲滯）');
+  probe.climate.since = probe.year - 10;
+  probe.climate.history[probe.climate.history.length - 1].since = probe.year - 10;
+  probe.climateYear();
+  assert(probe.climate.kind === 'drought' && probe.stats.climateTransitions === 1,
+    '滿 6 年且候選持續成立才轉入久旱');
+  // 豐年回饋封頂：糧倉/民生小幅上升、流入 ×1.01
+  const fair = new World('climate-fair');
+  for (const v of fair.villages) {
+    v.climateCooldownUntil = 99999; v.granary = 50; v.welfare = 60; v.unrest = 20;
+  }
+  fair.climate.kind = 'fair'; fair.climate.since = fair.year;
+  fair.climate.moisture = 0.05; fair.climate.temp = 0.05;
+  fair.climate.candidate = null; fair.climate.candidateStreak = 0;
+  const fv = fair.villages[0];
+  fair.climateYear();
+  assert(fv.granary > 50.3 && fv.granary < 51, '豐年糧倉回升有界（+' + (fv.granary - 50).toFixed(2) + '）');
+  assert(fv.welfare > 60.05 && fv.welfare < 60.3, '豐年民生微升有界');
+  assert(fv.unrest < 20 && fv.unrest > 19.5, '豐年民怨微降有界');
+  assert(fair.climate.awakenFactor === CLIMATE_AWAKEN_MAX, '豐年弟子流入倍率封頂 1.02');
+  // 災年衝擊封頂且不抽乾糧倉（底線 10）
+  const dry = new World('climate-dry');
+  for (const v of dry.villages) {
+    v.climateCooldownUntil = 99999; v.granary = 50; v.welfare = 60; v.unrest = 20;
+  }
+  dry.climate.kind = 'drought'; dry.climate.since = dry.year;
+  dry.climate.moisture = -0.6; dry.climate.temp = 0.1;
+  dry.climate.candidate = null; dry.climate.candidateStreak = 0;
+  const dv = dry.villages[0]; dv.granary = 8;
+  const dv2 = dry.villages[1];
+  dry.climateYear();
+  assert(dv2.granary < 49.7 && dv2.granary > 48.5, '旱年糧倉下降有界');
+  assert(dv.granary >= 8, '天時年效應不抽乾糧倉（底線保護）');
+  assert(dry.climate.awakenFactor >= CLIMATE_AWAKEN_MIN
+    && dry.climate.awakenFactor < 1, '災年弟子流入倍率有界');
+  // 災害機率連動：疫病隨民怨/密度/糧倉低上升；旱災隨天時/分區上升
+  const sickTown = { x: 48, y: 60, pop: 90000, capacity: 100000, granary: 10, unrest: 80 };
+  const calmTown = { x: 48, y: 60, pop: 10000, capacity: 100000, granary: 90, unrest: 0 };
+  assert(world.climateDisasterProb(sickTown, 'plague')
+    > world.climateDisasterProb(calmTown, 'plague') * 2,
+    '疫病機率隨民怨/密度/糧倉低上升');
+  const northTown = { x: 48, y: 2, pop: 10000, capacity: 100000, granary: 50, unrest: 0 };
+  const southTown = { x: 48, y: 60, pop: 10000, capacity: 100000, granary: 50, unrest: 0 };
+  probe.climate.kind = 'drought';
+  const droughtNorthP = probe.climateDisasterProb(northTown, 'drought');
+  probe.climate.kind = 'fair';
+  assert(droughtNorthP > probe.climateDisasterProb(southTown, 'drought') * 3,
+    '旱災機率隨久旱天時與北境暴露上升');
+  // 單次災害結算：損失封頂、冷卻、減災封頂、賑災善業、劫掠惡業
+  const dis = new World('climate-disaster');
+  const tv = dis.villages[0];
+  const tile = dis.tile(tv.x, tv.y); tile.sectId = null;
+  Object.assign(tv, { pop: 100000, capacity: 300000, granary: 80, welfare: 70, unrest: 10 });
+  const rec = dis.applyClimateDisaster(tv, 'plague', 1, {});
+  assert(rec.loss <= Math.round(100000 * CLIMATE_MAX_LOSS_FRAC)
+    && rec.lossFrac <= CLIMATE_MAX_LOSS_FRAC, '疫病單次人口損失封頂 1.5%');
+  assert(tv.climateCooldownUntil === dis.year + 12, '災後冷卻 12 年');
+  assert(dis.stats.climatePlagues === 1, '疫病統計計數');
+  const fakeSect = { id: 99991, name: '試煉宗', evil: false, arrayLevel: 10,
+    alchemists: 5, buildings: { alchemyRoom: 3, herbGarden: 3 },
+    fame: 0, karmaGood: 0, karmaBad: 0, wealth: 0 };
+  dis.sects.push(fakeSect); tile.sectId = fakeSect.id;
+  const profs = { 99991: { '煉丹師': 5, '靈植師': 5 } };
+  const plagueMit = dis.climateMitigation(tv, 'plague', fakeSect, profs);
+  assert(plagueMit > 0.4 && plagueMit <= CLIMATE_MITIGATION_CAP,
+    '煉丹師防疫減災有界（' + plagueMit.toFixed(2) + '）');
+  const locustMit = dis.climateMitigation(tv, 'locust', fakeSect, profs);
+  assert(locustMit <= CLIMATE_MITIGATION_CAP && locustMit > plagueMit,
+    '靈植師+護宗大陣驅蝗減災封頂 55%');
+  let relieved = false;
+  for (let i = 0; i < 30 && !relieved; i++) {
+    dis.year++;
+    Object.assign(tv, { pop: 100000, granary: 80, welfare: 70, unrest: 10 });
+    relieved = dis.applyClimateDisaster(tv, 'drought', 0.5, profs).relieved;
+  }
+  assert(relieved && fakeSect.karmaGood > 0 && dis.stats.climateReliefs >= 1,
+    '正道轄地賑災得善業聲望');
+  fakeSect.evil = true;
+  let looted = false;
+  for (let i = 0; i < 30 && !looted; i++) {
+    dis.year++;
+    Object.assign(tv, { pop: 100000, granary: 80, welfare: 70, unrest: 10 });
+    looted = dis.applyClimateDisaster(tv, 'flood', 0.5, profs).looted;
+  }
+  assert(looted && fakeSect.karmaBad > 0 && dis.stats.climateLootings >= 1,
+    '魔道趁災劫掠得惡業');
+  assert(dis.climateMitigation(tv, 'plague', fakeSect, profs) < plagueMit,
+    '魔道轄地減災打折（護己不護民）');
+  // 舊存檔：刪 climate 與聚落災害冷卻/天時統計，載入推導不刷事件/不給功德/不選主角
+  const legacy = JSON.parse(world.toSaveString());
+  delete legacy.climate;
+  for (const v of legacy.villages) delete v.climateCooldownUntil;
+  for (const k of Object.keys(legacy.stats))
+    if (k.startsWith('climate')) delete legacy.stats[k];
+  legacy.merit = 37;
+  const basinIdBefore = legacy.basin ? legacy.basin.id : null;
+  const climateLogsBefore = legacy.events
+    .filter(e => /天時轉換|旱災：|洪澇：|蝗災：|疫病：/.test(e.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.climate && CLIMATE_KINDS[loaded.climate.kind],
+    '舊存檔天時可依紀元/靈氣推導');
+  assert(loaded.climate.since === loaded.year, '舊存檔天時 since=載入年份');
+  assert(loaded.merit === 37, '舊存檔載入不給功德');
+  assert((loaded.basin ? loaded.basin.id : null) === basinIdBefore,
+    '舊存檔載入不選/不換主角');
+  assert(loaded.events.filter(e => /天時轉換|旱災：|洪澇：|蝗災：|疫病：/.test(e.text)).length
+    === climateLogsBefore, '舊存檔載入不刷天時/災害大事記');
+  assert(loaded.villages.every(v => Number.isFinite(v.climateCooldownUntil)),
+    '舊存檔聚落災害冷卻預設補齊');
+  for (let y = 0; y < 30; y++) loaded.tick();
+  const lp = loaded.climatePanelData();
+  assert(CLIMATE_KINDS[lp.kind] && lp.maxLossFrac <= CLIMATE_MAX_LOSS_FRAC
+    && loaded.townPanelData().counts[4] <= 1, '舊存檔續演天時/王都不變量成立');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.climate.kind === loaded.climate.kind
+    && reloaded.climate.since === loaded.climate.since,
+    '天時 round-trip 一致');
+  console.log('天時四季通過（目前【' + cp.name + '】持續' + cp.duration + '年 分布'
+    + Object.keys(CLIMATE_KINDS).map(k => CLIMATE_KINDS[k].name
+      + (cp.yearsTracked ? Math.round(cp.yearsByKind[k] / cp.yearsTracked * 100) : 0) + '%').join(' ')
+    + ' 轉換' + cp.transitions + '次 災害 旱' + cp.droughts + '/澇' + cp.floods
+    + '/蝗' + cp.locusts + '/疫' + cp.plagues + ' 賑災' + cp.reliefs
+    + ' 劫掠' + cp.lootings + ' 災損人口' + cp.disasterLoss
+    + ' 單次最大損失' + (cp.maxLossFrac * 100).toFixed(2) + '%）');
+}
+
 
 console.log('ALL ASSERTIONS PASSED');

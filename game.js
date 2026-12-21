@@ -317,6 +317,55 @@ const TOWN_TIERS=[
 const TOWN_WELFARE_MIN=5,TOWN_WELFARE_MAX=98;
 const TOWN_AWAKEN_MIN=0.96,TOWN_AWAKEN_MAX=1.06; // 民生對弟子流入倍率封頂
 
+/* 天時四季・旱澇蝗疫：天下天時由濕度/溫度兩個潛在指數（-1..1，
+   向靈氣潮汐與紀元決定的目標緩慢漂移）判定，入門檻嚴於退出門檻
+   （遲滯），且候選須連續成立 3 年、現天時已滿 6 年才轉換，避免
+   年年跳動。年度效應依聚落分區（北境/南疆/西陲/東陲/中原）暴露
+   倍率放大/縮小，旱傷北方、澇傷南方，不全圖一刀切。回饋皆封頂：
+   豐年糧倉年 +0.9（分區 0.9–1.1 倍）、民生 +0.12、弟子流入
+   ×1.02；災年流入最低 ×0.985，與城鎮民生倍率相乘後再夾
+   0.95–1.08，不疊加失控。災害（旱/澇/蝗/疫）單次人口損失
+   嚴格封頂 1.5%，每聚落災後冷卻 12 年；護宗大陣/靈植師/煉丹師
+   減災合計封頂 55%。判定全用確定性雜湊，不耗 RNG。 */
+const CLIMATE_KINDS={
+  fair:   {name:'風調雨順',icon:'🌾',granary:0.9, welfare:0.12, unrest:-0.25,awaken:1.02,
+    desc:'四季分明、雨水適中，田疇豐稔、倉廩漸實'},
+  normal: {name:'四季如常',icon:'🍃',granary:0.15,welfare:0.03, unrest:-0.05,awaken:1,
+    desc:'天時平平，百姓按時耕作、收成中平'},
+  drought:{name:'久旱少雨',icon:'☀', granary:-0.9,welfare:-0.16,unrest:0.15, awaken:0.99,
+    desc:'赤地千里、井泉漸涸，北方糧倉首當其衝'},
+  rain:   {name:'霪雨連綿',icon:'🌧',granary:-0.7,welfare:-0.14,unrest:0.13, awaken:0.99,
+    desc:'淫雨霏霏、江河暴漲，南方低地屢受水患'},
+  cold:   {name:'嚴寒霜雪',icon:'❄', granary:-0.65,welfare:-0.17,unrest:0.11, awaken:0.985,
+    desc:'朔風凜冽、霜雪早降，北境秋收大減'},
+  heat:   {name:'酷暑炎炎',icon:'🌡',granary:-0.7,welfare:-0.15,unrest:0.14, awaken:0.99,
+    desc:'烈日如焚、暑氣逼人，疫病與蝗蟲易生'},
+};
+const CLIMATE_MIN_YEARS=6;        // 天時最短存續（遲滯）
+const CLIMATE_STREAK_NEEDED=3;    // 候選連續成立年數
+const CLIMATE_HISTORY_CAP=24;
+const CLIMATE_RECENT_CAP=40;      // 近期災害紀錄上限（面板只顯示近十年）
+const CLIMATE_MAX_LOSS_FRAC=0.015;// 單次災害人口損失封頂 1.5%
+const CLIMATE_MITIGATION_CAP=0.55;// 大陣/職業減災合計封頂
+const CLIMATE_AWAKEN_MIN=0.985,CLIMATE_AWAKEN_MAX=1.02; // 天時對弟子流入倍率封頂
+const CLIMATE_REGIONS={
+  north:  {name:'北境',exp:{fair:0.95,normal:1,drought:1.35,rain:0.65,cold:1.4, heat:0.7}},
+  south:  {name:'南疆',exp:{fair:1.05,normal:1,drought:0.65,rain:1.35,cold:0.55,heat:1.3}},
+  west:   {name:'西陲',exp:{fair:0.9, normal:1,drought:1.2, rain:0.8, cold:1.15,heat:1.15}},
+  east:   {name:'東陲',exp:{fair:1.05,normal:1,drought:0.85,rain:1.2, cold:0.9, heat:0.95}},
+  central:{name:'中原',exp:{fair:1.1, normal:1,drought:1,   rain:1,   cold:1,   heat:1}},
+};
+const CLIMATE_DISASTERS={
+  drought:{name:'旱災',icon:'🌵',stat:'climateDroughts',loss:[0.002,0.006],
+    granary:-10,welfare:-2.2,unrest:4},
+  flood:  {name:'洪澇',icon:'🌊',stat:'climateFloods',  loss:[0.003,0.009],
+    granary:-8, welfare:-2.8,unrest:4},
+  locust: {name:'蝗災',icon:'🦗',stat:'climateLocusts', loss:[0.001,0.004],
+    granary:-12,welfare:-1.8,unrest:3},
+  plague: {name:'疫病',icon:'🦠',stat:'climatePlagues', loss:[0.004,0.013],
+    granary:-3, welfare:-3.2,unrest:5},
+};
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -379,6 +428,7 @@ this.demonCourtCooldownUntil=0; // 王庭崩解後冷卻，避免年年重立
 this.techniquePoolBonus=0; // 全天下功法底蘊對聚合弟子突破率的加成（上限 0.05）
 this.market={prosperity:100,priceIndex:1,shock:0}; // 坊市繁榮度/靈石物價/戰爭獸潮衝擊
 this.towns=null; // 郡縣民生總覽（王都/平均民生/弟子流入倍率，ensureTownState 補齊）
+this.climate=null; // 天時四季（濕度/溫度/候選遲滯/近期災害，ensureClimateState 補齊）
 this.ascended=[]; // 飛升榜/上界仙人（最新在前，上限 80；含已於上界隕落者）
 this.clans=[]; // 修真世家（以血脈 familyId 聚合，興衰/滅族/與宗門關係）
 this.calamity={phase:'calm',kind:null,intensity:0,omenUntil:0,endYear:0,
@@ -427,12 +477,16 @@ enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguou
 basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0,
 epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0,
 townPromotions:0,townDemotions:0,townFamines:0,townReliefs:0,
-townUprisings:0,townMigrations:0,capitalMoves:0};
+townUprisings:0,townMigrations:0,capitalMoves:0,
+climateTransitions:0,climateDroughts:0,climateFloods:0,climateLocusts:0,
+climatePlagues:0,climateReliefs:0,climateLootings:0,
+climateDisasterLoss:0,climateMaxLossFrac:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
  this.ensureTownState(true); // 聚落階級/民生依初始人口與國力推導（不寫大事記）
  this.epoch=null; this.ensureEpochState('天地初開，史官立紀，依天下初勢判定');
+ this.ensureClimateState(); // 初始天時依紀元/靈氣推導（不寫大事記）
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
   rand(){return this.rng()}
@@ -1301,6 +1355,7 @@ townUprisings:0,townMigrations:0,capitalMoves:0};
     this.basinYear();
     this.merit=Math.min(200,this.merit+2);
     this.calamityYear(); // 天地量劫：預兆/進行/渡過（影響本年靈氣、衝突與獸潮）
+    this.climateYear(); // 天時四季：遲滯轉換/分區年效應/旱澇蝗疫/賑災劫掠（城鎮結算前）
 
     // 村莊人口（聚合層）
     for(const v of this.villages){
@@ -1374,7 +1429,10 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
 const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.25,avgWealth/60000); // 宗門招收弟子/測靈根，富宗招收更廣
  const townF=(this.towns&&Number.isFinite(this.towns.awakenFactor))
 ?Math.max(TOWN_AWAKEN_MIN,Math.min(TOWN_AWAKEN_MAX,this.towns.awakenFactor)):1; // 民生佳則測靈根者眾（封頂）
- const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity*townF;
+ const climateF=(this.climate&&Number.isFinite(this.climate.awakenFactor))
+?Math.max(CLIMATE_AWAKEN_MIN,Math.min(CLIMATE_AWAKEN_MAX,this.climate.awakenFactor)):1; // 豐年弟子流入微增（封頂）
+ const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity
+ *Math.max(0.95,Math.min(1.08,townF*climateF)); // 民生×天時合併再夾，避免回饋疊加失控
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
       // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
@@ -5711,6 +5769,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       v.granary=Math.max(0,Math.min(100,v.granary));
       if(!Number.isFinite(v.tierSince))v.tierSince=this.year;
       if(!Number.isFinite(v.townCooldownUntil))v.townCooldownUntil=0;
+      if(!Number.isFinite(v.climateCooldownUntil))v.climateCooldownUntil=0; // 災害冷卻（舊存檔預設 0）
     }
     const towns=this.towns;
     let capital=(this.villages||[]).find(v=>v.id===towns.capitalId)||null;
@@ -5903,6 +5962,390 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         uprisings:this.stats.townUprisings||0,
         migrations:this.stats.townMigrations||0,
         capitalMoves:this.stats.capitalMoves||0,
+    };
+  }
+
+  /* ============ 天時四季・旱澇蝗疫 ============ */
+  /* 確定性均勻雜湊 0..1（不耗 RNG）：既有 townNoise 因有號
+     32 位元實際範圍為 -1..0，故 +1 正規化（不改 townNoise 本身，
+     免擾動城鎮既有平衡）。 */
+  climateRoll(v,salt){
+    return Math.max(0,Math.min(1,this.townNoise(v,salt)+1));
+  }
+  climateRegionOf(v){ // 依聚落位置分區：南北緯度優先，其次東西，中間為中原
+    if(v.y<H/3)return 'north';
+    if(v.y>=H*2/3)return 'south';
+    if(v.x<W/3)return 'west';
+    if(v.x>=W*2/3)return 'east';
+    return 'central';
+  }
+  /* 分區暴露倍率：天時直接查表；災害旱災同久旱、洪澇同霪雨，
+     蝗災偏中原/北境糧區，疫病偏南疆/東陲人口稠密之地。 */
+  climateExposure(kind,region){
+    const r=CLIMATE_REGIONS[region]||CLIMATE_REGIONS.central;
+    if(kind==='locust')return {north:1.25,south:0.85,west:0.9,east:1,central:1.3}[region]||1;
+    if(kind==='plague')return {north:0.85,south:1.2,west:0.9,east:1.15,central:1.1}[region]||1;
+    const ck=kind==='flood'?'rain':kind;
+    return (r.exp&&r.exp[ck])||1;
+  }
+  /* 初始/舊存檔天時推導（確定性）：末法寒冬或靈氣枯竭偏嚴寒，
+     靈氣盛世/凡塵盛世/正道昌隆或靈氣濃郁偏風調雨順，
+     魔焰滔天或靈氣偏低偏久旱，其餘四季如常。 */
+  deriveClimateKind(){
+    const ek=this.epoch&&this.epoch.kind;
+    const qi=Number.isFinite(this.qi)?this.qi:1;
+    if(ek==='winter'||qi<=0.58)return 'cold';
+    if(ek==='spirit'||ek==='mortal'||ek==='righteous'||qi>=1.5)return 'fair';
+    if(ek==='evil'||qi<0.8)return 'drought';
+    return 'normal';
+  }
+  /* 天時狀態補齊/裁決（確定性、不耗 RNG、不寫大事記、不給功德、
+     不選主角）：climate 缺失（舊存檔）時依紀元/靈氣推導，
+     since=載入年份；欄位畸形逐項夾值修復。 */
+  ensureClimateState(){
+    if(!this.stats||typeof this.stats!=='object')this.stats={};
+    for(const k of ['climateTransitions','climateDroughts','climateFloods',
+      'climateLocusts','climatePlagues','climateReliefs','climateLootings',
+      'climateDisasterLoss','climateMaxLossFrac'])
+      if(!Number.isFinite(this.stats[k])||this.stats[k]<0)this.stats[k]=0;
+    const seedIndex={fair:[0.08,0.05],normal:[0,0],drought:[-0.42,0.22],
+      rain:[0.44,0.08],cold:[-0.12,-0.46],heat:[-0.18,0.44]};
+    if(!this.climate||typeof this.climate!=='object'||Array.isArray(this.climate)
+      ||!CLIMATE_KINDS[this.climate.kind]){
+      const kind=this.deriveClimateKind();
+      this.climate={kind,since:this.year,
+        moisture:seedIndex[kind][0],temp:seedIndex[kind][1],
+        candidate:null,candidateStreak:0,
+        history:[{kind,since:this.year,until:null,reason:'依紀元/靈氣推導'}],
+        recent:[],yearsTracked:0,yearsByKind:{},
+        awakenFactor:CLIMATE_KINDS[kind].awaken};
+      for(const k of Object.keys(CLIMATE_KINDS))this.climate.yearsByKind[k]=0;
+      return this.climate;
+    }
+    const c=this.climate;
+    c.since=Number.isFinite(c.since)?Math.min(c.since,this.year):this.year;
+    const seed=seedIndex[c.kind];
+    c.moisture=Number.isFinite(c.moisture)
+      ?Math.max(-1,Math.min(1,c.moisture)):seed[0];
+    c.temp=Number.isFinite(c.temp)?Math.max(-1,Math.min(1,c.temp)):seed[1];
+    if(!CLIMATE_KINDS[c.candidate]||c.candidate===c.kind){
+      c.candidate=null;c.candidateStreak=0;
+    }else c.candidateStreak=Number.isFinite(c.candidateStreak)
+      ?Math.max(0,Math.floor(c.candidateStreak)):0;
+    c.history=(Array.isArray(c.history)?c.history:[])
+      .filter(h=>h&&CLIMATE_KINDS[h.kind]&&Number.isFinite(h.since))
+      .map(h=>({kind:h.kind,since:h.since,
+        until:Number.isFinite(h.until)?h.until:null,
+        reason:typeof h.reason==='string'?h.reason:''}))
+      .sort((a,b)=>a.since-b.since).slice(-CLIMATE_HISTORY_CAP);
+    const last=c.history[c.history.length-1];
+    if(!last||last.kind!==c.kind||last.since!==c.since){
+      if(last&&last.until===null)last.until=c.since;
+      c.history.push({kind:c.kind,since:c.since,until:null,reason:'天時補記'});
+      c.history=c.history.slice(-CLIMATE_HISTORY_CAP);
+    }
+    c.recent=(Array.isArray(c.recent)?c.recent:[])
+      .filter(r=>r&&CLIMATE_DISASTERS[r.kind]&&Number.isFinite(r.year)
+        &&typeof r.name==='string')
+      .map(r=>({year:r.year,kind:r.kind,name:r.name,
+        region:CLIMATE_REGIONS[r.region]?r.region:'central',
+        loss:Number.isFinite(r.loss)?Math.max(0,Math.round(r.loss)):0,
+        lossFrac:Number.isFinite(r.lossFrac)
+          ?Math.max(0,Math.min(CLIMATE_MAX_LOSS_FRAC,r.lossFrac)):0,
+        relieved:!!r.relieved,looted:!!r.looted,
+        mitigation:Number.isFinite(r.mitigation)
+          ?Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,r.mitigation)):0}))
+      .slice(-CLIMATE_RECENT_CAP);
+    c.yearsTracked=Number.isFinite(c.yearsTracked)
+      ?Math.max(0,Math.floor(c.yearsTracked)):0;
+    if(!c.yearsByKind||typeof c.yearsByKind!=='object'
+      ||Array.isArray(c.yearsByKind))c.yearsByKind={};
+    let trackedSum=0;
+    for(const k of Object.keys(CLIMATE_KINDS)){
+      c.yearsByKind[k]=Number.isFinite(c.yearsByKind[k])
+        ?Math.max(0,Math.floor(c.yearsByKind[k])):0;
+      trackedSum+=c.yearsByKind[k];
+    }
+    if(trackedSum>c.yearsTracked)c.yearsTracked=trackedSum;
+    c.awakenFactor=CLIMATE_KINDS[c.kind].awaken; // 依天時重算，不信任存檔值
+    return c;
+  }
+  /* 候選天時判定（不改狀態）：極端天時入門檻嚴、退出門檻寬
+     （遲滯帶），多項同時成立取指數絕對值最大者；濕溫適中為
+     風調雨順，其餘四季如常。 */
+  climateCandidate(){
+    const c=this.ensureClimateState();
+    const m=c.moisture,t=c.temp,cur=c.kind;
+    const extremes=[];
+    if(m<(cur==='drought'?-0.22:-0.34))extremes.push(['drought',-m]);
+    if(m>(cur==='rain'?0.24:0.36))extremes.push(['rain',m]);
+    if(t<(cur==='cold'?-0.24:-0.38))extremes.push(['cold',-t]);
+    if(t>(cur==='heat'?0.22:0.34))extremes.push(['heat',t]);
+    if(extremes.length)
+      return extremes.sort((a,b)=>b[1]-a[1])[0][0];
+    const fairNow=cur==='fair';
+    if(m>=(fairNow?-0.18:-0.10)&&m<=(fairNow?0.24:0.16)
+      &&t>=(fairNow?-0.22:-0.14)&&t<=(fairNow?0.26:0.18))return 'fair';
+    return 'normal';
+  }
+  /* 減災（合計封頂 55%）：護宗大陣主防旱澇蝗、疫病次之；
+     煉丹師（＋煉丹房/藥園）主防疫病，靈植師（＋藥園）主防蝗災
+     並輔助旱澇。魔道轄地大陣護己不護民，減災打四折。 */
+  climateMitigation(v,kind,owner,profCounts){
+    if(!owner)return 0;
+    const counts=(profCounts&&profCounts[owner.id])||{};
+    const alch=Math.max(counts['煉丹師']||0,owner.alchemists||0);
+    const plant=counts['靈植師']||0;
+    const b=owner.buildings||{};
+    const array=Math.min(0.30,(owner.arrayLevel||0)*0.03);
+    let mit=0;
+    if(kind==='plague')
+      mit=Math.min(0.40,alch*0.06+(b.alchemyRoom||0)*0.04
+        +(b.herbGarden||0)*0.02)+array*0.4;
+    else if(kind==='locust')
+      mit=Math.min(0.40,plant*0.06+(b.herbGarden||0)*0.04)+array*0.7;
+    else
+      mit=array+Math.min(0.15,plant*0.03+(b.herbGarden||0)*0.02);
+    if(owner.evil)mit*=0.4;
+    return Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,mit));
+  }
+  /* 災害年機率（每聚落）：與天時、分區暴露、糧倉、民怨、
+     人口密度連動；疫病在民怨高/擁擠/糧倉低/霪雨酷暑時易生。 */
+  climateDisasterProb(v,kind){
+    const c=this.ensureClimateState();
+    const exp=this.climateExposure(kind,this.climateRegionOf(v));
+    const granary=Number.isFinite(v.granary)?v.granary:50;
+    if(kind==='drought')
+      return ({drought:0.0055,heat:0.0035,normal:0.0012,fair:0.0008,
+        rain:0.0003,cold:0.0008}[c.kind]||0.001)*exp*(granary<30?1.3:1);
+    if(kind==='flood')
+      return ({rain:0.0055,normal:0.0012,fair:0.001,drought:0.0002,
+        heat:0.0005,cold:0.0015}[c.kind]||0.001)*exp;
+    if(kind==='locust')
+      return ({drought:0.0028,heat:0.0032,fair:0.0012,normal:0.0016,
+        rain:0.0008,cold:0.0004}[c.kind]||0.001)*exp*(granary>60?1.2:0.85);
+    const density=Math.min(1.5,v.pop/Math.max(1,v.capacity||v.pop*3));
+    const unrest=Number.isFinite(v.unrest)?v.unrest:0;
+    const base=0.0003+unrest*0.00002+density*0.0007
+      +(granary<25?0.001:granary<45?0.0004:0)
+      +({rain:0.001,heat:0.0012,cold:0.0004,drought:0.0006}[c.kind]||0);
+    return Math.min(0.011,base*exp);
+  }
+  /* 單次災害結算：人口損失封頂 1.5%（減災後更低），糧倉/民生/
+     民怨衝擊有界；正道轄地多賑災（聲望＋善業），無主之地坊市
+     繁榮或國力尚可時平糶賑濟，魔道轄地可能趁災劫掠（惡業）。
+     重大災害才寫大事記，小災只入面板紀錄，不刷屏。 */
+  applyClimateDisaster(v,kind,severityNorm,profCounts){
+    const def=CLIMATE_DISASTERS[kind];
+    if(!def||!v)return null;
+    const c=this.ensureClimateState();
+    const region=this.climateRegionOf(v);
+    const exp=this.climateExposure(kind,region);
+    const owner=this.townOwner(v);
+    const mitigation=this.climateMitigation(v,kind,owner,profCounts);
+    const sev=Math.max(0,Math.min(1,Number.isFinite(severityNorm)
+      ?severityNorm:0.5));
+    const popBefore=Math.max(80,v.pop);
+    const lossFrac=Math.min(CLIMATE_MAX_LOSS_FRAC,
+      (def.loss[0]+(def.loss[1]-def.loss[0])*sev)
+      *(0.75+0.25*exp)*(1-mitigation));
+    const loss=Math.min(Math.round(popBefore*CLIMATE_MAX_LOSS_FRAC),
+      Math.round(popBefore*lossFrac));
+    v.pop=Math.max(80,popBefore-loss);
+    const impact=(0.6+0.8*sev)*(0.7+0.3*exp)*(1-mitigation*0.7);
+    v.granary=Math.max(Math.min(v.granary||0,5),Math.min(100,(v.granary||0)
+      +def.granary*impact*(0.4+0.6*(v.granary||0)/100))); // 災害不直接抽乾（底線 5）
+    v.welfare=Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
+      (Number.isFinite(v.welfare)?v.welfare:55)+def.welfare*impact));
+    v.unrest=Math.max(0,Math.min(100,(v.unrest||0)+def.unrest*impact));
+    v.climateCooldownUntil=this.year+12; // 災後冷卻，避免同城連年受災
+    this.stats[def.stat]++;
+    this.stats.climateDisasterLoss+=loss;
+    if(lossFrac>this.stats.climateMaxLossFrac)
+      this.stats.climateMaxLossFrac=lossFrac;
+    // 賑災與劫掠（確定性雜湊擲骰，不耗 RNG）
+    const roll=this.climateRoll(v,91);
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    const mkt=(this.market&&this.market.prosperity)||100;
+    let relieved=false,looted=false,reliefNote='';
+    if(owner&&!owner.evil&&roll<0.68){
+      relieved=true;
+      owner.fame=(owner.fame||0)+2;this.addKarma(owner,3,0);
+      reliefNote='【'+owner.name+'】開倉賑災、修士護送糧藥，百姓感念';
+    }else if(owner&&owner.evil&&roll<0.45){
+      looted=true;
+      owner.wealth=(owner.wealth||0)+40;this.addKarma(owner,0,5);
+      v.granary=Math.max(0,v.granary-6);
+      v.welfare=Math.max(TOWN_WELFARE_MIN,v.welfare-1);
+      v.unrest=Math.min(100,v.unrest+4.5);
+      reliefNote='【'+owner.name+'】魔修趁災劫掠糧倉，民怨更甚';
+    }else if(!owner&&(mkt>=105||dyn>=0.9)&&roll<0.55){
+      relieved=true;
+      reliefNote=(dyn>=1.08?(this.dynasty.name+'朝廷撥糧賑濟')
+        :'坊市商賈平糶濟民');
+    }
+    if(relieved){
+      this.stats.climateReliefs++;
+      v.granary=Math.min(100,v.granary+(kind==='plague'?6:8));
+      v.welfare=Math.min(TOWN_WELFARE_MAX,v.welfare+1.2);
+      v.unrest=Math.max(0,v.unrest-3.5);
+    }
+    if(looted)this.stats.climateLootings++;
+    const record={year:this.year,kind,name:v.name,region,loss,
+      lossFrac,relieved,looted,mitigation};
+    c.recent.push(record);
+    c.recent=c.recent.slice(-CLIMATE_RECENT_CAP);
+    if(loss>=450||lossFrac>=0.009||(looted&&loss>=200)){
+      const mitNote=mitigation>=0.25&&owner
+        ?'，幸有【'+owner.name+'】'
+          +(kind==='plague'?'煉丹師施藥防疫'
+            :kind==='locust'?'靈植師與護宗大陣驅蝗護田'
+            :'護宗大陣調雨護城')+'，損失大減':'';
+      this.log(def.icon+' '+def.name+'：'+CLIMATE_REGIONS[region].name
+        +v.name+'遭'+def.name+'，死傷流離 '+loss.toLocaleString()
+        +' 人'+mitNote+(reliefNote?'；'+reliefNote:'')+'。',
+        lossFrac>=0.01?'major':'bad');
+    }
+    return record;
+  }
+  /* 天時年結算：濕溫指數向靈氣/紀元目標漂移（輕微影響、不被
+     決定）→ 候選遲滯轉換 → 分區年度效應 → 災害擲骰（雜湊）。
+     豐年回饋與災年衝擊皆封頂，見 CLIMATE_KINDS 表。 */
+  climateYear(){
+    const c=this.ensureClimateState();
+    // 聚落民生/災害冷卻欄位由建構/載入 ensureTownState 保證齊備，
+    // 此處不重跑城鎮裁決，避免改變王都/階級結算時點
+    for(const v of this.villages||[])
+      if(!Number.isFinite(v.climateCooldownUntil))v.climateCooldownUntil=0;
+    const ek=this.epoch&&this.epoch.kind;
+    const qi=Number.isFinite(this.qi)?this.qi:1;
+    const calamityActive=this.calamity&&this.calamity.phase==='active';
+    const mTarget=Math.max(-0.65,Math.min(0.65,(qi-1)*0.16
+      +({spirit:0.08,winter:-0.20,mortal:0.07,righteous:0.04,
+        evil:-0.08,demon:-0.04,heroes:0}[ek]||0)
+      +(calamityActive&&this.calamity.kind==='qiDecline'?-0.12:0)));
+    const tTarget=Math.max(-0.65,Math.min(0.65,(qi-1)*0.12
+      +({spirit:0.04,winter:-0.32,mortal:0.02,righteous:0,
+        evil:0.10,demon:0.02,heroes:0}[ek]||0)
+      +(calamityActive&&this.calamity.kind==='qiDecline'?-0.08:0)));
+    const anchor={id:7919}; // 全球雜湊噪聲（不耗 RNG）
+    // 物極必反：災年天時持續逾 40 年，濕溫指數額外向中性回歸
+    // （年增 0.2%、封頂 10%），避免數百年旱寒鎖死天下
+    const adverse=c.kind!=='fair'&&c.kind!=='normal';
+    const reversion=adverse&&this.year-c.since>40
+      ?Math.min(0.10,(this.year-c.since-40)*0.002):0;
+    c.moisture=Math.max(-1,Math.min(1,c.moisture
+      +(mTarget-c.moisture)*0.05-c.moisture*reversion
+      +(this.townNoise(anchor,71)+0.5)*0.12));
+    c.temp=Math.max(-1,Math.min(1,c.temp
+      +(tTarget-c.temp)*0.05-c.temp*reversion
+      +(this.townNoise(anchor,73)+0.5)*0.11));
+    // 遲滯轉換：候選連續 3 年成立且現天時滿 6 年才轉換
+    const cand=this.climateCandidate();
+    if(cand===c.kind){c.candidate=null;c.candidateStreak=0;}
+    else{
+      if(c.candidate===cand)c.candidateStreak++;
+      else{c.candidate=cand;c.candidateStreak=1;}
+      if(c.candidateStreak>=CLIMATE_STREAK_NEEDED
+        &&this.year-c.since>=CLIMATE_MIN_YEARS){
+        const prev=c.kind,prevSince=c.since;
+        const last=c.history[c.history.length-1];
+        if(last&&last.until===null)last.until=this.year;
+        c.kind=cand;c.since=this.year;
+        c.candidate=null;c.candidateStreak=0;
+        c.awakenFactor=CLIMATE_KINDS[cand].awaken;
+        c.history.push({kind:cand,since:this.year,until:null,
+          reason:'濕溫指數連續 '+CLIMATE_STREAK_NEEDED+' 年達門檻'});
+        c.history=c.history.slice(-CLIMATE_HISTORY_CAP);
+        this.stats.climateTransitions++;
+        const def=CLIMATE_KINDS[cand];
+        this.log(def.icon+' 天時轉換：天下由【'+CLIMATE_KINDS[prev].name
+          +'】轉入【'+def.name+'】（前者持續 '+(this.year-prevSince)
+          +' 年）。'+def.desc+'。',
+          cand==='fair'?'good':cand==='normal'?'':'bad');
+      }
+    }
+    c.yearsTracked++;
+    c.yearsByKind[c.kind]=(c.yearsByKind[c.kind]||0)+1;
+    c.awakenFactor=CLIMATE_KINDS[c.kind].awaken;
+    // 職業弟子計數（具名）：供煉丹師/靈植師減災，一年掃一次
+    const profCounts={};
+    for(const a of this.agents||[]){
+      if(!a.alive||!a.sectId||!a.profession)continue;
+      if(a.profession!=='煉丹師'&&a.profession!=='靈植師')continue;
+      if(!profCounts[a.sectId])profCounts[a.sectId]={};
+      profCounts[a.sectId][a.profession]
+        =(profCounts[a.sectId][a.profession]||0)+1;
+    }
+    const def=CLIMATE_KINDS[c.kind];
+    const disasterSalts={drought:81,flood:83,locust:85,plague:87};
+    for(const v of this.villages||[]){
+      const region=this.climateRegionOf(v);
+      const exp=this.climateExposure(c.kind,region);
+      // 分區年度效應（封頂見 CLIMATE_KINDS，暴露倍率 0.55–1.4）；
+      // 糧倉效應遞減：倉滿豐年少加、倉低災年少扣（節糧自救），
+      // 避免長災年把糧倉抽乾後饑荒/民怨螺旋失控
+      const granaryScale=def.granary>=0?1-v.granary/130
+        :0.2+0.8*v.granary/100;
+      // 天時年效應不直接抽乾糧倉（底線 10）：饑荒仍由郡縣民生
+      // 系統在民生崩壞、糧倉真正見底時觸發，避免長災年連環饑荒
+      v.granary=def.granary<0
+        ?Math.max(Math.min(v.granary,10),
+          Math.min(100,v.granary+def.granary*exp*granaryScale))
+        :Math.max(0,Math.min(100,v.granary+def.granary*exp*granaryScale));
+      v.welfare=Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
+        v.welfare+def.welfare*exp));
+      v.unrest=Math.max(0,Math.min(100,v.unrest+def.unrest*exp));
+      if(this.year<(v.climateCooldownUntil||0))continue;
+      for(const dk of Object.keys(CLIMATE_DISASTERS)){
+        const roll=this.climateRoll(v,disasterSalts[dk]);
+        if(roll<this.climateDisasterProb(v,dk)){
+          const severity=this.climateRoll(v,disasterSalts[dk]+1);
+          this.applyClimateDisaster(v,dk,severity,profCounts);
+          break; // 同城同年至多一災
+        }
+      }
+    }
+    return c;
+  }
+  /* 面板資料（有界）：目前天時＋分區概況＋近十年災害（至多 10 筆）
+     ＋歷代災害/賑災/劫掠與豐年占比。 */
+  climatePanelData(){
+    const c=this.ensureClimateState();
+    const def=CLIMATE_KINDS[c.kind];
+    const regions=Object.keys(CLIMATE_REGIONS).map(key=>{
+      const vs=(this.villages||[]).filter(v=>this.climateRegionOf(v)===key);
+      const avg=f=>vs.length
+        ?Math.round(vs.reduce((sum,v)=>sum+(v[f]||0),0)/vs.length):0;
+      return {key,name:CLIMATE_REGIONS[key].name,count:vs.length,
+        avgGranary:avg('granary'),avgWelfare:avg('welfare'),
+        exposure:this.climateExposure(c.kind,key)};
+    });
+    const recent=c.recent.filter(r=>r.year>this.year-10).slice(-10)
+      .reverse().map(r=>({...r,
+        kindName:CLIMATE_DISASTERS[r.kind].name,
+        icon:CLIMATE_DISASTERS[r.kind].icon,
+        regionName:CLIMATE_REGIONS[r.region].name}));
+    return {
+      kind:c.kind,name:def.name,icon:def.icon,desc:def.desc,
+      since:c.since,duration:Math.max(0,this.year-c.since),
+      moisture:c.moisture,temp:c.temp,awakenFactor:c.awakenFactor,
+      candidate:c.candidate,candidateStreak:c.candidateStreak,
+      regions,recent,
+      transitions:this.stats.climateTransitions||0,
+      droughts:this.stats.climateDroughts||0,
+      floods:this.stats.climateFloods||0,
+      locusts:this.stats.climateLocusts||0,
+      plagues:this.stats.climatePlagues||0,
+      reliefs:this.stats.climateReliefs||0,
+      lootings:this.stats.climateLootings||0,
+      disasterLoss:this.stats.climateDisasterLoss||0,
+      maxLossFrac:this.stats.climateMaxLossFrac||0,
+      yearsTracked:c.yearsTracked,
+      fairYears:c.yearsByKind.fair||0,
+      fairRatio:c.yearsTracked?(c.yearsByKind.fair||0)/c.yearsTracked:0,
+      yearsByKind:{...c.yearsByKind},
+      history:c.history.slice(-6),
     };
   }
 
@@ -6256,6 +6699,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.normalizeVeinState(); // 存檔前靈脈/建築裁決，異常狀態不寫回存檔
  this.normalizeDemonCourtState(); // 存檔前王庭/化形身分裁決
  this.ensureTownState(); // 存檔前郡縣民生裁決（階級/王都唯一/平均值）
+ this.ensureClimateState(); // 存檔前天時裁決（濕溫/候選/近期災害夾值）
  const plain=v=>JSON.parse(JSON.stringify(v));
     const sects=this.sects.map(s=>{
       const o={...s,territory:[...s.territory]};
@@ -6285,6 +6729,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       veinRevival:plain(this.ensureVeinRevivalState()), // 靈脈復甦排程（舊存檔無此欄位，載入推導）
  villages:plain(this.villages), // 含階級/民生/民怨/糧倉（舊存檔無此欄位，載入推導）
  towns:plain(this.ensureTownState()),
+      climate:plain(this.ensureClimateState()), // 天時四季（舊存檔無此欄位，載入推導）
       agents:this.agents.map(a=>{const o=plain(a);
         // 省略家族系統預設值，控制存檔大小（載入時 ensureFamilyFields 補齊）
         for(const k of ['parentIds','parentNames','childrenIds'])
@@ -6369,6 +6814,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       w.clans=Array.isArray(d.clans)?d.clans:[]; // 舊存檔無世家欄位，familyYear 重建
  w.epoch=(d.epoch&&typeof d.epoch==='object')?d.epoch:null; // 舊存檔無紀元欄位，載入末尾補紀
  w.towns=(d.towns&&typeof d.towns==='object')?d.towns:null; // 舊存檔無郡縣欄位，載入推導
+ w.climate=(d.climate&&typeof d.climate==='object')?d.climate:null; // 舊存檔無天時欄位，載入推導
       w.veinRevival=(d.veinRevival&&typeof d.veinRevival==='object')?d.veinRevival:null; // 舊存檔無復甦排程，ensure/migrate 推導
       w.lastSecretYear=Number.isFinite(d.lastSecretYear)?d.lastSecretYear:null;
        w.events=Array.isArray(d.events)?d.events:[];
@@ -6411,7 +6857,10 @@ enclaveUpkeepPaid:0,enclaveLost:0,enclaveTilesLost:0,enclaveAnchored:0,contiguou
 basinAutoChoices:0,basinManualChoices:0,basinInterventions:0,basinGuardSaves:0,basinTrials:0,
 epochChanges:0,epochExceptions:0,milestonesAchieved:0,milestoneMerit:0,
 townPromotions:0,townDemotions:0,townFamines:0,townReliefs:0,
-townUprisings:0,townMigrations:0,capitalMoves:0},w.stats);
+townUprisings:0,townMigrations:0,capitalMoves:0,
+climateTransitions:0,climateDroughts:0,climateFloods:0,climateLocusts:0,
+climatePlagues:0,climateReliefs:0,climateLootings:0,
+climateDisasterLoss:0,climateMaxLossFrac:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -6532,6 +6981,7 @@ townUprisings:0,townMigrations:0,capitalMoves:0},w.stats);
       }
  w.ensureTownState(true); // 舊存檔聚落無民生欄位：依人口/國力/坊市推導（不刷大事記/不給功德）
  w.ensureEpochState(); // 舊存檔補紀：依現況判定紀元、已達成里程碑標載入前（不刷大事記/不給功德）
+ w.ensureClimateState(); // 舊存檔無天時：依紀元/靈氣推導（不刷大事記/不給功德/不選主角）
       return w;
     }catch(e){return null;}
   }
@@ -6554,7 +7004,7 @@ townUprisings:0,townMigrations:0,capitalMoves:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -7248,6 +7698,9 @@ if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價
 const townStatEl=$('stat-town');
 if(townStatEl){const tp=world.townPanelData();
 townStatEl.textContent='民生'+tp.avgWelfare+' · '+(tp.capital?'👑'+tp.capital.name:'未定都');}
+const climateStatEl=$('stat-climate');
+if(climateStatEl){const cp=world.climatePanelData();
+climateStatEl.textContent=cp.icon+cp.name+'·'+cp.duration+'年';}
     $('stat-merit').textContent=Math.floor(world.merit);
 const kt=world.karmaTotals();
 const karmaEl=$('stat-karma');
@@ -7308,6 +7761,28 @@ $('town-list').innerHTML=tp.top.map(townRow).join('')
 ||'<li class="meta">尚無聚落。</li>';
 $('town-troubled').innerHTML=tp.troubled.length?tp.troubled.map(townRow).join('')
 :'<li class="meta">天下暫無民怨沸騰之地。</li>';
+const climateEl=$('climate-stats');
+if(climateEl){
+const cp=world.climatePanelData();
+climateEl.textContent=cp.icon+'【'+cp.name+'】自第 '+cp.since+' 年起，已持續 '
++cp.duration+' 年｜'+cp.desc+'｜濕度 '+(cp.moisture>=0?'+':'')+cp.moisture.toFixed(2)
++' · 溫度 '+(cp.temp>=0?'+':'')+cp.temp.toFixed(2)
++' · 弟子流入 ×'+cp.awakenFactor.toFixed(3)
++'｜豐年占比 '+(cp.yearsTracked?Math.round(cp.fairRatio*100)+'%（'+cp.fairYears+'/'+cp.yearsTracked+' 年）':'—')
++'｜歷代轉換 '+cp.transitions+' 次 · 旱災 '+cp.droughts+' · 洪澇 '+cp.floods
++' · 蝗災 '+cp.locusts+' · 疫病 '+cp.plagues
++' · 賑災 '+cp.reliefs+' · 趁災劫掠 '+cp.lootings;
+$('climate-regions').innerHTML=cp.regions.map(r=>'<li>🧭 <b>'+r.name+'</b> <span class="meta">'
++r.count+' 城 · 平均糧倉 '+r.avgGranary+' · 平均民生 '+r.avgWelfare
++' · 本天時暴露 ×'+r.exposure.toFixed(2)+'</span></li>').join('')
+||'<li class="meta">尚無聚落。</li>';
+$('climate-disasters').innerHTML=cp.recent.length?cp.recent.map(r=>'<li>'+r.icon
++' <b>'+r.kindName+'</b> <span class="meta">第 '+r.year+' 年 · '+r.regionName+r.name
++' · 死傷流離 '+fmt(r.loss)+' 人'
++(r.mitigation>=0.25?' · 減災 '+Math.round(r.mitigation*100)+'%':'')
++(r.relieved?' · 已賑災':r.looted?' · 遭劫掠':'')+'</span></li>').join('')
+:'<li class="meta">近十年天下無重大災害。</li>';
+}
 }
 
 const top=world.leaderboard(10);

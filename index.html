@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261220-town1">
+<link rel="stylesheet" href="style.css?v=20261221-climate1">
 </head>
 <body>
 <header>
@@ -25,6 +25,7 @@
     <div class="stat"><span class="stat-label">🐉 靈脈洞天</span><span class="stat-value" id="stat-vein">—</span></div>
     <div class="stat"><span class="stat-label">🐺 妖族王庭</span><span class="stat-value" id="stat-demon-court">未立庭</span></div>
     <div class="stat"><span class="stat-label">🏙 郡縣民生</span><span class="stat-value" id="stat-town">—</span></div>
+    <div class="stat"><span class="stat-label">🌦 天時四季</span><span class="stat-value" id="stat-climate">—</span></div>
     <div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div><div class="stat"><span class="stat-label">天道平衡（善-惡業）</span><span class="stat-value" id="stat-karma">0</span></div>
   </div>
 </header>
@@ -125,6 +126,11 @@
     <section class="panel">
       <h2>凡人城鎮・郡縣民生 <small>王都郡縣 · 民生民怨 · 糧倉賑災</small></h2>
       <p class="meta-line" id="town-stats">郡縣未分，民生未明。</p>
+      <h3 class="subhead">🌦 天時四季・旱澇蝗疫</h3>
+      <p class="meta-line" id="climate-stats">天時未明，四季未分。</p>
+      <ul id="climate-regions" class="sect-list"></ul>
+      <h3 class="subhead">⚠ 近十年災害</h3>
+      <ul id="climate-disasters" class="sect-list"></ul>
       <h3 class="subhead">🏙 天下大城</h3>
       <ul id="town-list" class="sect-list"></ul>
       <h3 class="subhead">🔥 民怨沸騰之地</h3>
@@ -250,6 +256,6 @@
   <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
   <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
 </footer>
-<script src="game.js?v=20261220-town1"></script>
+<script src="game.js?v=20261221-climate1"></script>
 </body>
 </html>
