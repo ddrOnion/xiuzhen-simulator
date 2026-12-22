@@ -366,6 +366,22 @@ const CLIMATE_DISASTERS={
     granary:-3, welfare:-3.2,unrest:5},
 };
 
+/* 郡縣水利・義倉醫館：凡人自建四類基礎設施（水利/義倉/醫館/驛路，
+   各 Lv.0–5），目標等級由城鎮階級、王朝國力、坊市、民生與轄地
+   正邪決定，興建/衰敗皆緩慢且有冷卻（確定性雜湊，不耗 RNG）。
+   效應皆封頂：民生目標加成合計至多 +1.25；減災貢獻至多 15%，與
+   宗門減災合計仍夾 55%；義倉 Lv.2+ 可開倉解饑荒（消耗 1 級）。
+   重災可能損毀對應設施 1 級，災後需重建——凡人不再只是被動受災。 */
+const INFRA_KINDS={
+  water:  {name:'水利',icon:'💧',desc:'堤壩渠道，引水灌溉、防旱防澇'},
+  reserve:{name:'義倉',icon:'🍚',desc:'鄉里積穀，荒年開倉賑濟'},
+  clinic: {name:'醫館',icon:'🌿',desc:'郎中藥鋪，防疫治病'},
+  road:   {name:'驛路',icon:'🛤',desc:'驛站商路，通商傳訊、運糧運藥'},
+};
+const INFRA_MAX=5;
+const INFRA_MITIGATION_CAP=0.15; // 凡人設施減災貢獻封頂
+const INFRA_WELFARE_CAP=1.25;       // 設施對民生目標加成封頂
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -480,7 +496,8 @@ townPromotions:0,townDemotions:0,townFamines:0,townReliefs:0,
 townUprisings:0,townMigrations:0,capitalMoves:0,
 climateTransitions:0,climateDroughts:0,climateFloods:0,climateLocusts:0,
 climatePlagues:0,climateReliefs:0,climateLootings:0,
-climateDisasterLoss:0,climateMaxLossFrac:0};
+climateDisasterLoss:0,climateMaxLossFrac:0,
+infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
@@ -5744,7 +5761,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
   ensureTownState(deriveCapital){
     if(!this.stats||typeof this.stats!=='object')this.stats={};
     for(const k of ['townPromotions','townDemotions','townFamines','townReliefs',
-      'townUprisings','townMigrations','capitalMoves'])
+      'townUprisings','townMigrations','capitalMoves',
+      'infraBuilt','infraDamaged','infraDecayed','infraReliefs'])
     if(!Number.isFinite(this.stats[k]))this.stats[k]=0;
     if(!this.towns||typeof this.towns!=='object'||Array.isArray(this.towns))
     this.towns={capitalId:null,capitalSince:this.year,lastMigrationYear:-99,
@@ -5770,6 +5788,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       if(!Number.isFinite(v.tierSince))v.tierSince=this.year;
       if(!Number.isFinite(v.townCooldownUntil))v.townCooldownUntil=0;
       if(!Number.isFinite(v.climateCooldownUntil))v.climateCooldownUntil=0; // 災害冷卻（舊存檔預設 0）
+      this.ensureInfra(v); // 水利/義倉/醫館/驛路（舊存檔依階級/民生推導）
     }
     const towns=this.towns;
     let capital=(this.villages||[]).find(v=>v.id===towns.capitalId)||null;
@@ -5796,6 +5815,85 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       1+(towns.avgWelfare-60)/600));
     return towns;
   }
+  /* 設施等級讀取（畸形/缺失安全回 0，供災害機率等純函數用） */
+  infraLevel(v,kind){
+    const n=v&&v.infra?v.infra[kind]:0;
+    return Number.isFinite(n)?Math.max(0,Math.min(INFRA_MAX,Math.floor(n))):0;
+  }
+  /* 設施補齊/裁決（確定性、不耗 RNG、不寫大事記）：舊存檔無 infra
+     時依階級/民生/國力推導起始等級（大城較完備、村莊多為 0–1），
+     已有等級逐項夾 0–5。 */
+  ensureInfra(v){
+    if(!v.infra||typeof v.infra!=='object'||Array.isArray(v.infra))v.infra={};
+    const dyn=(this.dynasty&&Number.isFinite(this.dynasty.prosperity))
+      ?this.dynasty.prosperity:1;
+    for(const kind of Object.keys(INFRA_KINDS)){
+      if(!Number.isFinite(v.infra[kind])){
+        const jitter=((((v.id||1)*2654435761
+          ^Object.keys(INFRA_KINDS).indexOf(kind)*40503)>>>0)%100)/100;
+        v.infra[kind]=Math.max(0,Math.min(INFRA_MAX,Math.floor(
+          (v.tier||0)*0.5+((v.welfare||55)-52)/34+(dyn-0.9)*1.2
+          +jitter*0.9-0.45)));
+      }
+      v.infra[kind]=Math.max(0,Math.min(INFRA_MAX,Math.floor(v.infra[kind])));
+    }
+    if(!Number.isFinite(v.infraCooldownUntil))v.infraCooldownUntil=0;
+    return v.infra;
+  }
+  /* 設施目標等級：階級/國力/坊市/民生為底，轄地正道扶持、魔道
+     苛政荒廢；水利在旱澇分區需求高，醫館隨擁擠、驛路隨階級、
+     義倉在糧倉偏低/災年天時時更受重視。王都額外完備。 */
+  infraTarget(v,kind){
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    const mkt=(this.market&&this.market.prosperity)||100;
+    const owner=this.townOwner(v);
+    let t=(v.tier||0)*0.55+(dyn-0.9)*1.2+(mkt-100)/90
+      +((v.welfare||55)-55)/60+(owner?(owner.evil?-0.7:0.3):0)
+      +(v.tier===4?0.5:0);
+    const region=this.climateRegionOf(v);
+    if(kind==='water')t+=({north:0.35,south:0.3,west:0.2,east:0.2,central:0.1}[region]||0);
+    if(kind==='clinic')t+=Math.min(0.4,(v.pop/Math.max(1,v.capacity||v.pop*3))*0.4);
+    if(kind==='road')t+=(v.tier>=2?0.3:0)+(mkt>=115?0.2:0);
+    if(kind==='reserve')t+=((v.granary||50)<35?0.25:0)
+      +(this.climate&&this.climate.kind!=='fair'&&this.climate.kind!=='normal'?0.15:0);
+    return Math.max(0,Math.min(INFRA_MAX,t));
+  }
+  /* 設施年結算（townYear 內）：低於目標逾 0.6 且過冷卻才興建
+     （每城每 10 年至多一項工程，年機率隨差距上升）；高於目標逾
+     1.2 才可能衰敗（國力衰/魔道轄地/民怨高時更快）。僅重大
+     工程（升至 Lv.5、王都 Lv.4+）寫大事記，不刷屏。 */
+  infraYear(){
+    const salts={water:101,reserve:103,clinic:107,road:109};
+    for(const v of this.villages||[]){
+      this.ensureInfra(v);
+      for(const kind of Object.keys(INFRA_KINDS)){
+        const level=v.infra[kind],target=this.infraTarget(v,kind);
+        const roll=this.climateRoll(v,salts[kind]);
+        if(level<target-0.6&&this.year>=(v.infraCooldownUntil||0)
+          &&roll<0.05+(target-level)*0.025){
+          v.infra[kind]=level+1;v.infraCooldownUntil=this.year+10;
+          this.stats.infraBuilt=(this.stats.infraBuilt||0)+1;
+          if(v.infra[kind]>=INFRA_MAX||(v.tier===4&&v.infra[kind]>=4))
+            this.log(INFRA_KINDS[kind].icon+' 郡縣興建：'+v.name+'【'
+              +INFRA_KINDS[kind].name+'】修至 Lv.'+v.infra[kind]
+              +'，'+INFRA_KINDS[kind].desc+'，百姓稱便。','good');
+          break; // 每城同年至多一項工程
+        }
+        if(level>target+1.2){
+          const decayP=0.03+((v.unrest||0)>=60?0.03:0)
+            +(((this.dynasty&&this.dynasty.prosperity)||1)<0.88?0.025:0);
+          if(roll<decayP){
+            v.infra[kind]=level-1;
+            this.stats.infraDecayed=(this.stats.infraDecayed||0)+1;
+            if(level>=4)
+              this.log('🏚 設施荒廢：'+v.name+'【'+INFRA_KINDS[kind].name
+                +'】年久失修，降至 Lv.'+v.infra[kind]+'。','bad');
+            break;
+          }
+        }
+      }
+    }
+  }
   townWelfareTarget(v){
     const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
     const mkt=(this.market&&this.market.prosperity)||100;
@@ -5803,8 +5901,11 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     const calamity=this.calamity&&this.calamity.phase==='active'
       ?-Math.min(12,4*(this.calamity.intensity||1))
       :this.calamity&&this.calamity.phase==='omen'?-4:0;
+    const infraBonus=Math.min(INFRA_WELFARE_CAP,
+      this.infraLevel(v,'water')*0.085+this.infraLevel(v,'clinic')*0.11
+      +this.infraLevel(v,'road')*0.12+this.infraLevel(v,'reserve')*0.06);
     return Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
-      42+dyn*16+Math.min(14,mkt/100*9)+Math.min(3,v.tier)*2.5
+      42+dyn*16+Math.min(14,mkt/100*9)+Math.min(3,v.tier)*2.5+infraBonus
     -Math.min(1,v.pop/v.capacity)*10+v.granary*0.08
       +(owner?(owner.evil?-7:6+Math.min(4,owner.arrayLevel||0)):0)
       +(v.tier===4?6:0)+calamity));
@@ -5817,6 +5918,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
   }
   townYear(){
     const towns=this.ensureTownState();
+    this.infraYear(); // 水利/義倉/醫館/驛路興建與衰敗（本年民生結算前）
     for(const v of this.villages){
       const owner=this.townOwner(v);
       // 階級升降（遲滯：降級門檻 72%、升降間隔至少 30 年；
@@ -5845,19 +5947,28 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       let unrestDelta=v.welfare<42?(42-v.welfare)*0.07
         :v.welfare>62?-(v.welfare-62)*0.10-0.25:-0.08;
       if(owner&&owner.evil)unrestDelta+=0.12; // 魔道轄地苛政，民怨漸積
+      unrestDelta-=this.infraLevel(v,'road')*0.003
+        +this.infraLevel(v,'clinic')*0.002; // 驛路通商/醫館防疫，民怨緩解（封頂 -0.025）
       if(this.calamity&&this.calamity.phase==='active')
       unrestDelta+=0.3*(this.calamity.intensity||1);
       v.unrest=Math.max(0,Math.min(100,v.unrest+unrestDelta));
       // 饑荒與賑災（糧倉見底才觸發，冷卻 30 年，損失封頂 1.5%）
       if(v.granary<=5&&this.year>=v.townCooldownUntil&&this.chance(0.15)){
         v.townCooldownUntil=this.year+30;
-        const relieved=(owner&&!owner.evil)||(this.market.prosperity>=115)||dyn>=0.95;
+        const outsideRelief=(owner&&!owner.evil)
+          ||(this.market.prosperity>=115)||dyn>=0.95;
+        const useReserve=!outsideRelief&&this.infraLevel(v,'reserve')>=2;
+        const relieved=useReserve||outsideRelief;
         if(relieved){
           v.granary=55;v.welfare=Math.min(TOWN_WELFARE_MAX,v.welfare+4);
           v.unrest=Math.max(0,v.unrest-10);this.stats.townReliefs++;
-          if(owner&&!owner.evil){owner.fame=(owner.fame||0)+3;this.addKarma(owner,3,0);}
+          if(useReserve){ // 義倉開倉：消耗 1 級積穀，無外援時凡人自救
+            v.infra.reserve-=1;
+            this.stats.infraReliefs=(this.stats.infraReliefs||0)+1;
+          }else if(owner&&!owner.evil){owner.fame=(owner.fame||0)+3;this.addKarma(owner,3,0);}
           this.log('🍚 賑災安民：'+v.name+'糧倉見底，'
-            +(owner&&!owner.evil?'【'+owner.name+'】開倉放糧、修士護送賑糧'
+            +(useReserve?'鄉里義倉開倉放糧（義倉降至 Lv.'+v.infra.reserve+'）'
+            :owner&&!owner.evil?'【'+owner.name+'】開倉放糧、修士護送賑糧'
             :dyn>=1.05?(this.dynasty.name+'朝廷撥糧賑濟'):'坊市商賈平糶濟民')
             +'，百姓感念，民怨稍平。','good');
         }else{
@@ -5944,6 +6055,10 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
           icon:TOWN_TIERS[v.tier].icon,pop:Math.round(v.pop),
           welfare:Math.round(v.welfare),unrest:Math.round(v.unrest),
           granary:Math.round(v.granary),
+          infra:{water:this.infraLevel(v,'water'),
+            reserve:this.infraLevel(v,'reserve'),
+            clinic:this.infraLevel(v,'clinic'),
+            road:this.infraLevel(v,'road')},
           ownerName:owner?owner.name:null,ownerEvil:!!(owner&&owner.evil)};};
     const capital=this.villages.find(v=>v.id===towns.capitalId)||null;
     return {
@@ -5962,6 +6077,13 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         uprisings:this.stats.townUprisings||0,
         migrations:this.stats.townMigrations||0,
         capitalMoves:this.stats.capitalMoves||0,
+        infraAvg:Object.fromEntries(Object.keys(INFRA_KINDS).map(k=>[k,
+          this.villages.length?this.villages.reduce(
+            (sum,v)=>sum+this.infraLevel(v,k),0)/this.villages.length:0])),
+        infraBuilt:this.stats.infraBuilt||0,
+        infraDamaged:this.stats.infraDamaged||0,
+        infraDecayed:this.stats.infraDecayed||0,
+        infraReliefs:this.stats.infraReliefs||0,
     };
   }
 
@@ -6054,7 +6176,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
           ?Math.max(0,Math.min(CLIMATE_MAX_LOSS_FRAC,r.lossFrac)):0,
         relieved:!!r.relieved,looted:!!r.looted,
         mitigation:Number.isFinite(r.mitigation)
-          ?Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,r.mitigation)):0}))
+          ?Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,r.mitigation)):0,
+        infraDamaged:INFRA_KINDS[r.infraDamaged]?r.infraDamaged:null}))
       .slice(-CLIMATE_RECENT_CAP);
     c.yearsTracked=Number.isFinite(c.yearsTracked)
       ?Math.max(0,Math.floor(c.yearsTracked)):0;
@@ -6092,7 +6215,16 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
      煉丹師（＋煉丹房/藥園）主防疫病，靈植師（＋藥園）主防蝗災
      並輔助旱澇。魔道轄地大陣護己不護民，減災打四折。 */
   climateMitigation(v,kind,owner,profCounts){
-    if(!owner)return 0;
+    // 凡人設施減災（封頂 22%，無主/魔道轄地亦有效——百姓自建自護）
+    let infraMit=0;
+    if(kind==='plague')infraMit=this.infraLevel(v,'clinic')*0.03
+      +this.infraLevel(v,'road')*0.004;
+    else if(kind==='locust')infraMit=this.infraLevel(v,'reserve')*0.02
+      +this.infraLevel(v,'water')*0.01;
+    else infraMit=this.infraLevel(v,'water')*0.025
+      +this.infraLevel(v,'reserve')*0.007;
+    infraMit=Math.min(INFRA_MITIGATION_CAP,infraMit);
+    if(!owner)return Math.min(CLIMATE_MITIGATION_CAP,infraMit);
     const counts=(profCounts&&profCounts[owner.id])||{};
     const alch=Math.max(counts['煉丹師']||0,owner.alchemists||0);
     const plant=counts['靈植師']||0;
@@ -6106,8 +6238,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       mit=Math.min(0.40,plant*0.06+(b.herbGarden||0)*0.04)+array*0.7;
     else
       mit=array+Math.min(0.15,plant*0.03+(b.herbGarden||0)*0.02);
-    if(owner.evil)mit*=0.4;
-    return Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,mit));
+    if(owner.evil)mit*=0.4; // 宗門減災打折，凡人設施不打折
+    return Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,mit+infraMit));
   }
   /* 災害年機率（每聚落）：與天時、分區暴露、糧倉、民怨、
      人口密度連動；疫病在民怨高/擁擠/糧倉低/霪雨酷暑時易生。 */
@@ -6117,19 +6249,22 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     const granary=Number.isFinite(v.granary)?v.granary:50;
     if(kind==='drought')
       return ({drought:0.0055,heat:0.0035,normal:0.0012,fair:0.0008,
-        rain:0.0003,cold:0.0008}[c.kind]||0.001)*exp*(granary<30?1.3:1);
+        rain:0.0003,cold:0.0008}[c.kind]||0.001)*exp*(granary<30?1.3:1)
+        *(1-this.infraLevel(v,'water')*0.03); // 水利引水，旱災機率下降
     if(kind==='flood')
       return ({rain:0.0055,normal:0.0012,fair:0.001,drought:0.0002,
-        heat:0.0005,cold:0.0015}[c.kind]||0.001)*exp;
+        heat:0.0005,cold:0.0015}[c.kind]||0.001)*exp
+        *(1-this.infraLevel(v,'water')*0.03); // 堤壩防洪
     if(kind==='locust')
       return ({drought:0.0028,heat:0.0032,fair:0.0012,normal:0.0016,
-        rain:0.0008,cold:0.0004}[c.kind]||0.001)*exp*(granary>60?1.2:0.85);
+        rain:0.0008,cold:0.0004}[c.kind]||0.001)*exp*(granary>60?1.2:0.85)
+        *(1-this.infraLevel(v,'water')*0.012);
     const density=Math.min(1.5,v.pop/Math.max(1,v.capacity||v.pop*3));
     const unrest=Number.isFinite(v.unrest)?v.unrest:0;
     const base=0.0003+unrest*0.00002+density*0.0007
       +(granary<25?0.001:granary<45?0.0004:0)
       +({rain:0.001,heat:0.0012,cold:0.0004,drought:0.0006}[c.kind]||0);
-    return Math.min(0.011,base*exp);
+    return Math.min(0.011,base*exp*(1-this.infraLevel(v,'clinic')*0.035)); // 醫館防疫
   }
   /* 單次災害結算：人口損失封頂 1.5%（減災後更低），糧倉/民生/
      民怨衝擊有界；正道轄地多賑災（聲望＋善業），無主之地坊市
@@ -6191,8 +6326,23 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       v.unrest=Math.max(0,v.unrest-3.5);
     }
     if(looted)this.stats.climateLootings++;
+    // 重災損毀對應設施 1 級（旱澇傷水利、蝗災耗義倉、疫病耗醫館、
+    // 洪澇沖驛路），災後由 infraYear 緩慢重建
+    let infraDamaged=null;
+    const damageKind={drought:'water',flood:'water',locust:'reserve',
+      plague:'clinic'}[kind];
+    this.ensureInfra(v);
+    if(sev>0.65&&v.infra[damageKind]>0
+      &&this.climateRoll(v,97)<0.35){
+      v.infra[damageKind]-=1;infraDamaged=damageKind;
+      this.stats.infraDamaged=(this.stats.infraDamaged||0)+1;
+    }else if(kind==='flood'&&sev>0.8&&v.infra.road>0
+      &&this.climateRoll(v,98)<0.3){
+      v.infra.road-=1;infraDamaged='road';
+      this.stats.infraDamaged=(this.stats.infraDamaged||0)+1;
+    }
     const record={year:this.year,kind,name:v.name,region,loss,
-      lossFrac,relieved,looted,mitigation};
+      lossFrac,relieved,looted,mitigation,infraDamaged};
     c.recent.push(record);
     c.recent=c.recent.slice(-CLIMATE_RECENT_CAP);
     if(loss>=450||lossFrac>=0.009||(looted&&loss>=200)){
@@ -6203,7 +6353,9 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
             :'護宗大陣調雨護城')+'，損失大減':'';
       this.log(def.icon+' '+def.name+'：'+CLIMATE_REGIONS[region].name
         +v.name+'遭'+def.name+'，死傷流離 '+loss.toLocaleString()
-        +' 人'+mitNote+(reliefNote?'；'+reliefNote:'')+'。',
+        +' 人'+mitNote+(infraDamaged?'，【'+INFRA_KINDS[infraDamaged].name
+          +'】亦遭損毀（降至 Lv.'+v.infra[infraDamaged]+'）':'')
+        +(reliefNote?'；'+reliefNote:'')+'。',
         lossFrac>=0.01?'major':'bad');
     }
     return record;
@@ -7004,7 +7156,7 @@ climateDisasterLoss:0,climateMaxLossFrac:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -7749,13 +7901,18 @@ townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity
 +' · 🏮鎮 '+tp.counts[1]+' · 🏡村莊 '+tp.counts[0]
 +'｜平均民生 '+tp.avgWelfare+' · 平均民怨 '+tp.avgUnrest
 +' · 測靈根流入 ×'+tp.awakenFactor.toFixed(2)
++'｜設施平均 💧水利 '+tp.infraAvg.water.toFixed(1)+' 🍚義倉 '+tp.infraAvg.reserve.toFixed(1)
++' 🌿醫館 '+tp.infraAvg.clinic.toFixed(1)+' 🛤驛路 '+tp.infraAvg.road.toFixed(1)
++'（歷代興建 '+tp.infraBuilt+' · 災損 '+tp.infraDamaged+' · 荒廢 '+tp.infraDecayed
++' · 義倉開倉 '+tp.infraReliefs+'）'
 +'｜歷代升格 '+tp.promotions+' · 衰落 '+tp.demotions
 +' · 饑荒 '+tp.famines+' · 賑災安民 '+tp.reliefs
 +' · 民變 '+tp.uprisings+' · 流民遷徙 '+tp.migrations
 +' · 遷都 '+tp.capitalMoves;
 const townRow=t=>'<li>'+t.icon+' <b>'+t.name+'</b> <span class="meta">【'+t.tierName
 +'】人口 '+fmt(t.pop)+' · 民生 '+t.welfare+' · 民怨 '+t.unrest
-+' · 糧倉 '+t.granary+(t.ownerName?' · '+(t.ownerEvil?'☠':'☯')+'【'+t.ownerName+'】轄地':'')
++' · 糧倉 '+t.granary+' · 💧'+t.infra.water+'🍚'+t.infra.reserve+'🌿'+t.infra.clinic+'🛤'+t.infra.road
++(t.ownerName?' · '+(t.ownerEvil?'☠':'☯')+'【'+t.ownerName+'】轄地':'')
 +'</span></li>';
 $('town-list').innerHTML=tp.top.map(townRow).join('')
 ||'<li class="meta">尚無聚落。</li>';

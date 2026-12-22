@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -1407,11 +1407,17 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   assert(probe.demonCourtMembers().length >= 3, '諸侯入朝');
   courtInvariant(probe, '立庭後');
   // 互市：宗門內丹售出、關係緩和
-  for (const s of probe.sects) s.demonCores = 5; // 全宗門備內丹，避免單宗售量擲 0 的脆弱探針
   const relBefore = probe.demonCourt.relation;
-  assert(probe.humanDemonTrade(true), '人妖互市可舉行');
+  // 售量 ri(0,3) 單次可能全擲 0（宗門少時尤甚）：重複開市至內丹流通，
+  // 測的是互市機制本身，不賭單次擲骰
+  let traded = false;
+  for (let i = 0; i < 12 && !traded; i++) {
+    for (const s of probe.sects) s.demonCores = 5;
+    assert(probe.humanDemonTrade(true), '人妖互市可舉行');
+    traded = probe.stats.demonCoresTraded > 0;
+  }
   assert(probe.demonCourt.relation > relBefore, '互市緩和人妖關係');
-  assert(probe.stats.demonCoresTraded > 0, '內丹經互市流通');
+  assert(traded, '內丹經互市流通');
   // 勢力戰：強制開戰，戰後關係下降、統計記錄
   const warsBefore = probe.stats.demonCourtWars;
   assert(probe.demonCourtWar(true), '人妖勢力戰可舉行');
@@ -2005,6 +2011,7 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     fame: 0, karmaGood: 0, karmaBad: 0, wealth: 0 };
   dis.sects.push(fakeSect); tile.sectId = fakeSect.id;
   const profs = { 99991: { '煉丹師': 5, '靈植師': 5 } };
+  tv.infra = { water: 0, reserve: 0, clinic: 0, road: 0 }; // 隔離宗門減災（設施另測）
   const plagueMit = dis.climateMitigation(tv, 'plague', fakeSect, profs);
   assert(plagueMit > 0.4 && plagueMit <= CLIMATE_MITIGATION_CAP,
     '煉丹師防疫減災有界（' + plagueMit.toFixed(2) + '）');
@@ -2066,6 +2073,153 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + '/蝗' + cp.locusts + '/疫' + cp.plagues + ' 賑災' + cp.reliefs
     + ' 劫掠' + cp.lootings + ' 災損人口' + cp.disasterLoss
     + ' 單次最大損失' + (cp.maxLossFrac * 100).toFixed(2) + '%）');
+}
+
+
+/* 郡縣水利・義倉醫館：設施有界、興建/衰敗、減災封頂、義倉解饑、舊存檔推導 */
+{
+  const tp = world.townPanelData();
+  for (const v of world.villages)
+    for (const k of Object.keys(INFRA_KINDS))
+      assert(Number.isInteger(v.infra[k]) && v.infra[k] >= 0
+        && v.infra[k] <= INFRA_MAX, '設施等級有界 ' + v.name + k);
+  for (const k of Object.keys(INFRA_KINDS))
+    assert(tp.infraAvg[k] >= 0 && tp.infraAvg[k] <= INFRA_MAX,
+      '設施平均有界 ' + k);
+  if (world.year >= 1000)
+    assert(tp.infraBuilt > 0, '設施確有興建（歷代 ' + tp.infraBuilt + '）');
+  assert(tp.top.every(t => t.infra
+    && Object.keys(INFRA_KINDS).every(k => t.infra[k] >= 0 && t.infra[k] <= INFRA_MAX)),
+    '面板城鎮列含設施等級');
+  assert(cur[1] > cur[2] && cur[2] > cur[3] && cur[3] > cur[4],
+    '設施下金字塔分布不變');
+  // ensure/panel/target 不耗 RNG
+  const rngState = world.rng.state;
+  world.ensureTownState(); world.townPanelData();
+  world.infraTarget(world.villages[0], 'water');
+  assert(world.rng.state === rngState, 'ensureInfra/panel/target 不耗 RNG');
+  // 設施減災：無主之地亦有效、封頂 22% 貢獻、合計夾 55%
+  const probe = new World('infra-probe');
+  const pv = probe.villages[0];
+  probe.tile(pv.x, pv.y).sectId = null;
+  pv.infra = { water: 5, reserve: 5, clinic: 5, road: 5 };
+  const plagueMit = probe.climateMitigation(pv, 'plague', null, {});
+  assert(plagueMit > 0.1 && plagueMit <= INFRA_MITIGATION_CAP,
+    '醫館防疫減災（無主亦有效，' + plagueMit.toFixed(3) + '）');
+  assert(probe.climateMitigation(pv, 'drought', null, {}) > 0.1,
+    '水利防旱減災');
+  pv.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+  assert(probe.climateMitigation(pv, 'plague', null, {}) === 0,
+    '無設施無主減災為 0');
+  // 設施降低災害機率
+  const base = { x: 48, y: 60, pop: 50000, capacity: 100000, granary: 50, unrest: 40 };
+  const withClinic = { ...base, infra: { clinic: 5 } };
+  assert(probe.climateDisasterProb(withClinic, 'plague')
+    < probe.climateDisasterProb(base, 'plague'), '醫館降低疫病機率');
+  probe.climate.kind = 'drought';
+  const northBase = { x: 48, y: 2, pop: 10000, capacity: 100000, granary: 50, unrest: 0 };
+  assert(probe.climateDisasterProb({ ...northBase, infra: { water: 5 } }, 'drought')
+    < probe.climateDisasterProb(northBase, 'drought') * 0.9, '水利降低旱災機率');
+  // 興建：目標高、等級低、過冷卻 → 數年內升級且每城冷卻 10 年
+  const build = new World('infra-build');
+  const bv = build.villages[0];
+  Object.assign(bv, { tier: 4, welfare: 85, unrest: 0, granary: 60 });
+  bv.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+  bv.infraCooldownUntil = 0;
+  for (const v of build.villages.slice(1)) v.infraCooldownUntil = 99999;
+  build.dynasty.prosperity = 1.2; build.market.prosperity = 140;
+  let builtYear = null;
+  for (let y = 0; y < 60 && builtYear === null; y++) {
+    build.year++; build.infraYear();
+    if (build.stats.infraBuilt > 0) builtYear = build.year;
+  }
+  assert(builtYear !== null, '高目標城鎮設施確有興建');
+  assert(bv.infraCooldownUntil === builtYear + 10, '興建後工程冷卻 10 年');
+  assert(Object.values(bv.infra).reduce((a, b) => a + b, 0) === 1,
+    '每城同年至多一項工程');
+  // 衰敗：目標低、等級高 → 數十年內荒廢
+  const decay = new World('infra-decay');
+  const dv = decay.villages[0];
+  Object.assign(dv, { tier: 0, welfare: 25, unrest: 80, granary: 20 });
+  dv.infra = { water: 5, reserve: 5, clinic: 5, road: 5 };
+  for (const v of decay.villages.slice(1)) {
+    v.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+  }
+  decay.dynasty.prosperity = 0.8; decay.market.prosperity = 70;
+  for (let y = 0; y < 200; y++) { decay.year++; decay.infraYear(); }
+  assert(decay.stats.infraDecayed > 0
+    && Object.values(dv.infra).reduce((a, b) => a + b, 0) < 20,
+    '低目標城鎮設施荒廢（衰敗 ' + decay.stats.infraDecayed + '）');
+  // 義倉解饑：糧倉見底 + 義倉 Lv.2+ → 開倉消耗 1 級、不餓死人
+  const famine = new World('infra-famine');
+  const fv = famine.villages[0];
+  famine.tile(fv.x, fv.y).sectId = null;
+  famine.dynasty.prosperity = 0.8; famine.market.prosperity = 80;
+  let reserveUsed = false;
+  for (let y = 0; y < 80 && !reserveUsed; y++) {
+    Object.assign(fv, { pop: 50000, capacity: 150000, tier: 3,
+      welfare: 55, unrest: 20, granary: 3, townCooldownUntil: 0 });
+    fv.infra = { water: 0, reserve: 3, clinic: 0, road: 0 };
+    fv.infraCooldownUntil = 99999; // 隔離興建，專測開倉
+    const reliefsBefore = famine.stats.infraReliefs || 0;
+    famine.townYear();
+    reserveUsed = (famine.stats.infraReliefs || 0) > reliefsBefore;
+    if (reserveUsed)
+      assert(fv.infra.reserve === 2 && fv.granary >= 50,
+        '義倉開倉消耗 1 級並補糧倉');
+  }
+  assert(reserveUsed, '義倉 Lv.2+ 確能開倉解饑');
+  // 重災損毀設施
+  const dmg = new World('infra-damage');
+  const gv = dmg.villages[0];
+  dmg.tile(gv.x, gv.y).sectId = null;
+  let damaged = false;
+  for (let y = 0; y < 40 && !damaged; y++) {
+    dmg.year++;
+    Object.assign(gv, { pop: 80000, capacity: 240000, granary: 80,
+      welfare: 70, unrest: 10 });
+    gv.infra = { water: 4, reserve: 4, clinic: 4, road: 4 };
+    const rec = dmg.applyClimateDisaster(gv, 'flood', 1, {});
+    damaged = !!rec.infraDamaged;
+    if (damaged)
+      assert(gv.infra[rec.infraDamaged] === 3
+        && dmg.stats.infraDamaged >= 1, '重災損毀設施 1 級');
+  }
+  assert(damaged, '重災確能損毀設施');
+  // 舊存檔：刪 infra 與設施統計，載入推導不刷事件/不給功德/不選主角
+  const legacy = JSON.parse(world.toSaveString());
+  for (const v of legacy.villages) { delete v.infra; delete v.infraCooldownUntil; }
+  for (const k of Object.keys(legacy.stats))
+    if (k.startsWith('infra')) delete legacy.stats[k];
+  legacy.merit = 37;
+  const basinIdBefore = legacy.basin ? legacy.basin.id : null;
+  const infraLogsBefore = legacy.events
+    .filter(e => /郡縣興建|設施荒廢/.test(e.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.villages.every(v => v.infra
+    && Object.keys(INFRA_KINDS).every(k => Number.isInteger(v.infra[k])
+      && v.infra[k] >= 0 && v.infra[k] <= INFRA_MAX)),
+    '舊存檔設施可依階級/民生推導');
+  assert(loaded.merit === 37, '舊存檔載入不給功德');
+  assert((loaded.basin ? loaded.basin.id : null) === basinIdBefore,
+    '舊存檔載入不選/不換主角');
+  assert(loaded.events.filter(e => /郡縣興建|設施荒廢/.test(e.text)).length
+    === infraLogsBefore, '舊存檔載入不刷設施大事記');
+  for (let y = 0; y < 30; y++) loaded.tick();
+  assert(loaded.townPanelData().counts[4] <= 1
+    && loaded.villages.every(v => v.welfare >= TOWN_WELFARE_MIN
+      && v.welfare <= TOWN_WELFARE_MAX && v.granary >= 0 && v.granary <= 100),
+    '舊存檔續演設施/民生不變量成立');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.villages.every((v, i) =>
+    Object.keys(INFRA_KINDS).every(k => v.infra[k] === loaded.villages[i].infra[k])),
+    '設施 round-trip 一致');
+  console.log('郡縣設施通過（平均 💧' + tp.infraAvg.water.toFixed(2)
+    + ' 🍚' + tp.infraAvg.reserve.toFixed(2)
+    + ' 🌿' + tp.infraAvg.clinic.toFixed(2)
+    + ' 🛤' + tp.infraAvg.road.toFixed(2)
+    + ' 興建' + tp.infraBuilt + ' 災損' + tp.infraDamaged
+    + ' 荒廢' + tp.infraDecayed + ' 義倉開倉' + tp.infraReliefs + '）');
 }
 
 
