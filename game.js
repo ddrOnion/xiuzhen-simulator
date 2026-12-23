@@ -382,6 +382,20 @@ const INFRA_MAX=5;
 const INFRA_MITIGATION_CAP=0.15; // 凡人設施減災貢獻封頂
 const INFRA_WELFARE_CAP=1.25;       // 設施對民生目標加成封頂
 
+/* 書院科舉・人才流動：每聚落書院 Lv.0–5（目標由階級/國力/坊市/
+   民生/驛路/轄地正邪決定，王都額外興學；興建/荒廢緩慢且有冷卻，
+   確定性雜湊不耗 RNG），官員質素與貪腐皆 0–100 有界。每 3 年
+   科舉一次（年份整除判定）：應試人數隨書院/人口/驛路，狀元僅
+   質素卓異或每十屆寫入大事記，不刷屏。效應皆封頂：官員對民生
+   目標至多 +0.9、貪腐至多 -0.7；書院對弟子流入倍率
+   0.995–1.015，與民生/天時相乘後仍夾既有 0.95–1.08 合併上限；
+   士子遊學遷徙每 9 年至多一次、封頂 120 人；貪腐案有 18 年
+   冷卻，爆發後清廉回升（負回饋）。 */
+const ACADEMY_MAX=5;
+const EXAM_PERIOD=3;               // 科舉週期（年）
+const EXAM_WELFARE_CAP=0.9;        // 官員質素對民生目標加成封頂
+const EXAM_AWAKEN_MIN=0.995,EXAM_AWAKEN_MAX=1.015; // 書院對弟子流入倍率封頂
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -497,7 +511,9 @@ townUprisings:0,townMigrations:0,capitalMoves:0,
 climateTransitions:0,climateDroughts:0,climateFloods:0,climateLocusts:0,
 climatePlagues:0,climateReliefs:0,climateLootings:0,
 climateDisasterLoss:0,climateMaxLossFrac:0,
-infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0};
+infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0,
+academyBuilt:0,academyDecayed:0,examsHeld:0,examCandidates:0,
+examTopScholars:0,corruptionCases:0,scholarMigrations:0,academyDisciples:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
@@ -1448,8 +1464,10 @@ const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.2
 ?Math.max(TOWN_AWAKEN_MIN,Math.min(TOWN_AWAKEN_MAX,this.towns.awakenFactor)):1; // 民生佳則測靈根者眾（封頂）
  const climateF=(this.climate&&Number.isFinite(this.climate.awakenFactor))
 ?Math.max(CLIMATE_AWAKEN_MIN,Math.min(CLIMATE_AWAKEN_MAX,this.climate.awakenFactor)):1; // 豐年弟子流入微增（封頂）
+ const examF=(this.towns&&Number.isFinite(this.towns.examFactor))
+?Math.max(EXAM_AWAKEN_MIN,Math.min(EXAM_AWAKEN_MAX,this.towns.examFactor)):1; // 書院興學，測靈根士子微增（封頂）
  const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity
- *Math.max(0.95,Math.min(1.08,townF*climateF)); // 民生×天時合併再夾，避免回饋疊加失控
+ *Math.max(0.95,Math.min(1.08,townF*climateF*examF)); // 民生×天時×書院合併再夾，避免回饋疊加失控
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
       // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
@@ -5762,11 +5780,18 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     if(!this.stats||typeof this.stats!=='object')this.stats={};
     for(const k of ['townPromotions','townDemotions','townFamines','townReliefs',
       'townUprisings','townMigrations','capitalMoves',
-      'infraBuilt','infraDamaged','infraDecayed','infraReliefs'])
+      'infraBuilt','infraDamaged','infraDecayed','infraReliefs',
+      'academyBuilt','academyDecayed','examsHeld','examCandidates',
+      'examTopScholars','corruptionCases','scholarMigrations',
+      'academyDisciples'])
     if(!Number.isFinite(this.stats[k]))this.stats[k]=0;
     if(!this.towns||typeof this.towns!=='object'||Array.isArray(this.towns))
     this.towns={capitalId:null,capitalSince:this.year,lastMigrationYear:-99,
-        avgWelfare:55,avgUnrest:15,awakenFactor:1};
+        avgWelfare:55,avgUnrest:15,awakenFactor:1,
+        avgAcademy:0,avgOfficials:50,avgCorruption:25,examFactor:1,
+        lastScholarMigrationYear:-99,
+        exam:{lastYear:null,lastTopName:null,lastTopTown:null,
+          lastCandidates:0,lastQuality:0}};
     const dyn=(this.dynasty&&Number.isFinite(this.dynasty.prosperity))
       ?this.dynasty.prosperity:1;
     const mkt=(this.market&&Number.isFinite(this.market.prosperity))
@@ -5789,6 +5814,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       if(!Number.isFinite(v.townCooldownUntil))v.townCooldownUntil=0;
       if(!Number.isFinite(v.climateCooldownUntil))v.climateCooldownUntil=0; // 災害冷卻（舊存檔預設 0）
       this.ensureInfra(v); // 水利/義倉/醫館/驛路（舊存檔依階級/民生推導）
+      this.ensureAcademy(v); // 書院/官員/貪腐（舊存檔依階級/民生/國力推導）
     }
     const towns=this.towns;
     let capital=(this.villages||[]).find(v=>v.id===towns.capitalId)||null;
@@ -5805,14 +5831,36 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     if(capital)capital.peakTier=4;
     if(!Number.isFinite(towns.capitalSince))towns.capitalSince=this.year;
     if(!Number.isFinite(towns.lastMigrationYear))towns.lastMigrationYear=-99;
+    if(!Number.isFinite(towns.lastScholarMigrationYear))
+      towns.lastScholarMigrationYear=-99;
+    // 科舉紀錄裁決（舊存檔無 exam：默默補空紀錄，下屆依年份整除開考）
+    if(!towns.exam||typeof towns.exam!=='object'||Array.isArray(towns.exam))
+      towns.exam={lastYear:null,lastTopName:null,lastTopTown:null,
+        lastCandidates:0,lastQuality:0};
+    const ex=towns.exam;
+    ex.lastYear=Number.isFinite(ex.lastYear)?Math.min(ex.lastYear,this.year):null;
+    ex.lastTopName=typeof ex.lastTopName==='string'?ex.lastTopName:null;
+    ex.lastTopTown=typeof ex.lastTopTown==='string'?ex.lastTopTown:null;
+    ex.lastCandidates=Number.isFinite(ex.lastCandidates)
+      ?Math.max(0,Math.round(ex.lastCandidates)):0;
+    ex.lastQuality=Number.isFinite(ex.lastQuality)
+      ?Math.max(0,Math.min(120,ex.lastQuality)):0;
     // 人口加權平均民生/民怨與弟子流入倍率（封頂）
-    let popSum=0,wSum=0,uSum=0;
+    let popSum=0,wSum=0,uSum=0,aSum=0,oSum=0,cSum=0;
     for(const v of this.villages||[]){
-      popSum+=v.pop;wSum+=v.pop*v.welfare;uSum+=v.pop*v.unrest;}
+      popSum+=v.pop;wSum+=v.pop*v.welfare;uSum+=v.pop*v.unrest;
+      aSum+=this.academyLevel(v);oSum+=v.pop*this.officialsOf(v);
+      cSum+=v.pop*this.corruptionOf(v);}
     towns.avgWelfare=popSum?wSum/popSum:55;
     towns.avgUnrest=popSum?uSum/popSum:15;
+    towns.avgAcademy=(this.villages||[]).length
+      ?aSum/this.villages.length:0;
+    towns.avgOfficials=popSum?oSum/popSum:50;
+    towns.avgCorruption=popSum?cSum/popSum:25;
     towns.awakenFactor=Math.max(TOWN_AWAKEN_MIN,Math.min(TOWN_AWAKEN_MAX,
       1+(towns.avgWelfare-60)/600));
+    towns.examFactor=Math.max(EXAM_AWAKEN_MIN,Math.min(EXAM_AWAKEN_MAX,
+      1+(towns.avgAcademy-2.2)*0.004+(towns.avgOfficials-58)*0.00012));
     return towns;
   }
   /* 設施等級讀取（畸形/缺失安全回 0，供災害機率等純函數用） */
@@ -5894,6 +5942,193 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       }
     }
   }
+  /* 書院等級/官員質素/貪腐讀取（畸形/缺失安全回中性值） */
+  academyLevel(v){
+    const n=v?v.academy:0;
+    return Number.isFinite(n)?Math.max(0,Math.min(ACADEMY_MAX,Math.floor(n))):0;
+  }
+  officialsOf(v){
+    const n=v?v.officials:50;
+    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):50;
+  }
+  corruptionOf(v){
+    const n=v?v.corruption:25;
+    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):25;
+  }
+  /* 書院/官員/貪腐補齊（確定性、不耗 RNG、不寫大事記）：舊存檔
+     無欄位時依階級/民生/國力/驛路推導（大城書院較盛、官員較
+     佳；國力衰時貪腐偏高），已有值逐項夾界。 */
+  ensureAcademy(v){
+    const dyn=(this.dynasty&&Number.isFinite(this.dynasty.prosperity))
+      ?this.dynasty.prosperity:1;
+    if(!Number.isFinite(v.academy)){
+      const jitter=((((v.id||1)*2654435761^0x9e3779b9)>>>0)%100)/100;
+      v.academy=Math.max(0,Math.min(ACADEMY_MAX,Math.floor(
+        (v.tier||0)*0.55+((v.welfare||55)-52)/30+(dyn-0.9)*1.4
+        +this.infraLevel(v,'road')*0.12+jitter*0.9-0.45)));
+    }
+    v.academy=Math.max(0,Math.min(ACADEMY_MAX,Math.floor(v.academy)));
+    if(!Number.isFinite(v.officials))
+      v.officials=38+(v.tier||0)*4+v.academy*4+(dyn-0.9)*18
+        +((v.welfare||55)-55)*0.15;
+    v.officials=Math.max(0,Math.min(100,v.officials));
+    if(!Number.isFinite(v.corruption)){
+      const jitter=((((v.id||1)*40503^0x85ebca6b)>>>0)%100)/100;
+      v.corruption=46-v.officials*0.35
+        +(dyn<0.9?(0.9-dyn)*40:0)+jitter*8;
+    }
+    v.corruption=Math.max(0,Math.min(100,v.corruption));
+    if(!Number.isFinite(v.academyCooldownUntil))v.academyCooldownUntil=0;
+    if(!Number.isFinite(v.corruptionCooldownUntil))v.corruptionCooldownUntil=0;
+    if(!Number.isFinite(v.talentCooldownUntil))v.talentCooldownUntil=0;
+    return v.academy;
+  }
+  /* 書院目標等級：階級/國力/坊市/民生為底，驛路通達助士子
+     往來（人才流動），正道扶持興學、魔道轄地壓制，王都額外
+     興學，民怨沸騰時無心讀書。 */
+  academyTarget(v){
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    const mkt=(this.market&&this.market.prosperity)||100;
+    const owner=this.townOwner(v);
+    const t=(v.tier||0)*0.62+(dyn-0.9)*1.5+(mkt-100)/110
+      +((v.welfare||55)-55)/55+this.infraLevel(v,'road')*0.16
+      +(owner?(owner.evil?-0.85:0.35):0)+(v.tier===4?0.7:0)
+      +((v.unrest||0)>=65?-0.3:0);
+    return Math.max(0,Math.min(ACADEMY_MAX,t));
+  }
+  /* 書院年結算（townYear 內，科舉前）：興建/荒廢同設施節奏
+     （差距遲滯＋12 年冷卻，僅重大興學/高級荒廢入大事記）；
+     官員質素向書院/國力/貪腐決定的目標緩慢漂移，貪腐向國力/
+     轄地正邪/書院決定的目標漂移；貪腐過高可能爆發貪腐案
+     （18 年冷卻，查辦後貪腐回落、民怨短升）。另含士子遊學
+     遷徙與書院薦才（宗門發現靈根苗子，僅聲望事件）。 */
+  academyYear(){
+    const towns=this.ensureTownState();
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    for(const v of this.villages||[]){
+      this.ensureAcademy(v);
+      const owner=this.townOwner(v);
+      const level=v.academy,target=this.academyTarget(v);
+      const roll=this.climateRoll(v,211);
+      if(level<target-0.6&&this.year>=(v.academyCooldownUntil||0)
+        &&roll<0.045+(target-level)*0.03){
+        v.academy=level+1;v.academyCooldownUntil=this.year+12;
+        this.stats.academyBuilt=(this.stats.academyBuilt||0)+1;
+        if(v.academy>=ACADEMY_MAX||(v.tier===4&&v.academy>=4))
+          this.log('📚 書院興學：'+v.name+'【書院】擴至 Lv.'+v.academy
+            +'，弦歌不輟、士子雲集，鄉里文風大盛。','good');
+      }else if(level>target+1.2){
+        const decayP=0.03+((v.unrest||0)>=60?0.03:0)
+          +(dyn<0.88?0.025:0)+(owner&&owner.evil?0.02:0);
+        if(roll<decayP){
+          v.academy=level-1;
+          this.stats.academyDecayed=(this.stats.academyDecayed||0)+1;
+          if(level>=4)
+            this.log('🏚 書院荒廢：'+v.name+'【書院】年久失修、師生星散，降至 Lv.'
+              +v.academy+'。','bad');
+        }
+      }
+      // 貪腐/官員漂移（有界、負回饋：書院與清廉官員壓制貪腐）
+      const corrTarget=Math.max(2,Math.min(88,
+        36+(0.95-dyn)*55+(owner?(owner.evil?26:-6):0)
+        -v.academy*1.6-(v.officials-50)*0.12
+        +Math.max(0,(v.unrest||0)-55)*0.12));
+      v.corruption=Math.max(0,Math.min(100,v.corruption
+        +(corrTarget-v.corruption)*0.04+(this.townNoise(v,213)+0.5)*0.6));
+      const offTarget=Math.max(5,Math.min(95,
+        34+v.academy*6.5+(v.tier||0)*2.5+(dyn-0.9)*16
+        -v.corruption*0.22+(owner?(owner.evil?-8:3):0)));
+      v.officials=Math.max(0,Math.min(100,
+        v.officials+(offTarget-v.officials)*0.045));
+      // 貪腐案：貪腐過高且過冷卻才可能爆發，查辦後回落
+      if(v.corruption>=62&&this.year>=(v.corruptionCooldownUntil||0)
+        &&this.climateRoll(v,217)<0.05+(v.corruption-62)*0.004){
+        v.corruptionCooldownUntil=this.year+18;
+        v.corruption=Math.max(0,v.corruption-14);
+        v.officials=Math.max(5,v.officials-4);
+        v.unrest=Math.min(100,(v.unrest||0)+3.5);
+        v.granary=Math.max(0,(v.granary||0)-3);
+        this.stats.corruptionCases=(this.stats.corruptionCases||0)+1;
+        this.log('⚖ 貪腐案：'+v.name+'官員貪墨賑糧、鬻官賣爵，事發後'
+          +(this.dynasty?this.dynasty.name+'朝廷':'朝廷')
+          +'查辦革職，百姓拍手稱快，然民怨未平。','bad');
+      }
+      // 書院薦才：正道宗門偶於書院發現靈根苗子（聲望事件，不動弟子池）
+      if(v.academy>=4&&owner&&!owner.evil
+        &&this.year>=(v.talentCooldownUntil||0)
+        &&this.climateRoll(v,223)<0.012){
+        v.talentCooldownUntil=this.year+40;
+        owner.fame=(owner.fame||0)+2;
+        this.stats.academyDisciples=(this.stats.academyDisciples||0)+1;
+        this.log('🔭 書院薦才：【'+owner.name+'】長老遊歷'+v.name
+          +'書院，發現一名身具靈根的寒門士子，收入門牆，傳為佳話。','good');
+      }
+    }
+    // 士子遊學：書院盛、驛路通之城吸引人才（9 年至多一次、封頂 120 人）
+    if(this.year-towns.lastScholarMigrationYear>=9){
+      const dest=[...(this.villages||[])]
+        .filter(v=>v.academy>=3&&this.infraLevel(v,'road')>=2)
+        .sort((a,b)=>(b.academy*2+this.infraLevel(b,'road'))
+          -(a.academy*2+this.infraLevel(a,'road')))[0];
+      const source=dest?[...(this.villages||[])]
+        .filter(v=>v.id!==dest.id&&v.academy<=1&&v.pop>=8000)
+        .sort((a,b)=>b.pop-a.pop)[0]:null;
+      if(dest&&source){
+        const move=Math.min(Math.round(source.pop*0.0015),120);
+        if(move>=20){
+          source.pop=Math.max(80,source.pop-move);dest.pop+=move;
+          towns.lastScholarMigrationYear=this.year;
+          this.stats.scholarMigrations=(this.stats.scholarMigrations||0)+1;
+          if(move>=80)
+            this.log('🎒 士子遊學：'+move.toLocaleString()+' 名士子自'
+              +source.name+'沿驛路赴'+dest.name+'書院求學，文脈漸通天下。','');
+        }
+      }
+    }
+  }
+  /* 科舉（每 EXAM_PERIOD 年，年份整除判定，確定性不耗 RNG）：
+     應試人數隨各城書院/人口/驛路；狀元出自質素最高之城，
+     姓名由雜湊生成；各城官員質素因新科進士注入而提升
+     （封頂 +1.6/屆），貪腐微降。僅質素卓異或每十屆入大事記。 */
+  examYear(){
+    if(this.year<=0||this.year%EXAM_PERIOD!==0)return null;
+    const towns=this.ensureTownState();
+    if(towns.exam.lastYear===this.year)return null; // 同年不重考
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    let candidates=0,top=null,topScore=-Infinity;
+    for(const v of this.villages||[]){
+      this.ensureAcademy(v);
+      const cand=Math.round((v.pop/1800)*(0.35+v.academy*0.32)
+        *(0.7+this.infraLevel(v,'road')*0.09));
+      candidates+=cand;
+      const quality=v.officials*0.4+v.academy*5+dyn*8
+        +this.climateRoll(v,229)*14-v.corruption*0.18;
+      const score=quality+Math.log10(Math.max(10,v.pop))*1.5;
+      if(score>topScore){topScore=score;top=v;}
+      const gain=Math.max(0,Math.min(1.6,
+        0.25+v.academy*0.28+(dyn-0.9)*1.2-v.corruption*0.01));
+      v.officials=Math.min(95,v.officials+gain);
+      v.corruption=Math.max(0,v.corruption-(v.academy>=3?0.8:0.3));
+    }
+    if(!top)return null;
+    const surname=SURNAMES[Math.floor(
+      (this.townNoise(top,231)+1)*SURNAMES.length)%SURNAMES.length];
+    const given=GIVEN[Math.floor(
+      (this.townNoise(top,233)+1)*GIVEN.length)%GIVEN.length];
+    const topName=surname+given;
+    this.stats.examsHeld=(this.stats.examsHeld||0)+1;
+    this.stats.examCandidates=(this.stats.examCandidates||0)+candidates;
+    this.stats.examTopScholars=(this.stats.examTopScholars||0)+1;
+    towns.exam={lastYear:this.year,lastTopName:topName,
+      lastTopTown:top.name,lastCandidates:candidates,
+      lastQuality:Math.round(topScore)};
+    if(topScore>=88||this.stats.examsHeld%10===1)
+      this.log('📜 科舉放榜：'+(this.dynasty?this.dynasty.name:'王朝')
+        +'開科取士，應試 '+candidates.toLocaleString()+' 人，狀元'
+        +topName+'（出自'+top.name+'書院），新科進士分赴郡縣，吏治為之一清。',
+        topScore>=94?'major':'good');
+    return towns.exam;
+  }
   townWelfareTarget(v){
     const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
     const mkt=(this.market&&this.market.prosperity)||100;
@@ -5904,8 +6139,12 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     const infraBonus=Math.min(INFRA_WELFARE_CAP,
       this.infraLevel(v,'water')*0.085+this.infraLevel(v,'clinic')*0.11
       +this.infraLevel(v,'road')*0.12+this.infraLevel(v,'reserve')*0.06);
+    const officialsBonus=Math.min(EXAM_WELFARE_CAP,
+      Math.max(0,this.officialsOf(v)-60)*0.025)
+      -Math.min(0.7,Math.max(0,this.corruptionOf(v)-45)*0.014); // 清廉吏治助民生，貪腐傷之（封頂）
     return Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
       42+dyn*16+Math.min(14,mkt/100*9)+Math.min(3,v.tier)*2.5+infraBonus
+      +officialsBonus
     -Math.min(1,v.pop/v.capacity)*10+v.granary*0.08
       +(owner?(owner.evil?-7:6+Math.min(4,owner.arrayLevel||0)):0)
       +(v.tier===4?6:0)+calamity));
@@ -5919,6 +6158,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
   townYear(){
     const towns=this.ensureTownState();
     this.infraYear(); // 水利/義倉/醫館/驛路興建與衰敗（本年民生結算前）
+    this.academyYear(); // 書院興廢/官員貪腐漂移/貪腐案/士子遊學/書院薦才
+    this.examYear(); // 科舉（每 3 年）：新科進士注入，官員質素提升
     for(const v of this.villages){
       const owner=this.townOwner(v);
       // 階級升降（遲滯：降級門檻 72%、升降間隔至少 30 年；
@@ -5943,12 +6184,16 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         v.welfare+(this.townWelfareTarget(v)-v.welfare)*0.05+this.townNoise(v,1)*0.6));
       const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
       v.granary=Math.max(0,Math.min(100,v.granary+(v.welfare-44)*0.06
-        +(dyn-0.9)*1.2-Math.min(3,v.tier)*0.15+this.townNoise(v,2)*1.6));
+        +(dyn-0.9)*1.2-Math.min(3,v.tier)*0.15+this.townNoise(v,2)*1.6
+        +(this.officialsOf(v)-50)*0.004
+        -Math.max(0,this.corruptionOf(v)-50)*0.003)); // 官員善治糧倉，貪腐耗之（封頂約 ±0.18/年）
       let unrestDelta=v.welfare<42?(42-v.welfare)*0.07
         :v.welfare>62?-(v.welfare-62)*0.10-0.25:-0.08;
       if(owner&&owner.evil)unrestDelta+=0.12; // 魔道轄地苛政，民怨漸積
       unrestDelta-=this.infraLevel(v,'road')*0.003
         +this.infraLevel(v,'clinic')*0.002; // 驛路通商/醫館防疫，民怨緩解（封頂 -0.025）
+      unrestDelta-=Math.max(0,this.officialsOf(v)-50)*0.0008; // 清廉吏治緩民怨（封頂 -0.04）
+      unrestDelta+=Math.max(0,this.corruptionOf(v)-50)*0.0012; // 貪腐積民怨（封頂 +0.06）
       if(this.calamity&&this.calamity.phase==='active')
       unrestDelta+=0.3*(this.calamity.intensity||1);
       v.unrest=Math.max(0,Math.min(100,v.unrest+unrestDelta));
@@ -5960,8 +6205,11 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         const useReserve=!outsideRelief&&this.infraLevel(v,'reserve')>=2;
         const relieved=useReserve||outsideRelief;
         if(relieved){
-          v.granary=55;v.welfare=Math.min(TOWN_WELFARE_MAX,v.welfare+4);
-          v.unrest=Math.max(0,v.unrest-10);this.stats.townReliefs++;
+          v.granary=55;
+          v.welfare=Math.min(TOWN_WELFARE_MAX,
+            v.welfare+4+Math.min(1.5,this.officialsOf(v)/60)); // 官員質素佳，賑災更有效（封頂 +1.5）
+          v.unrest=Math.max(0,v.unrest-10-Math.min(4,this.officialsOf(v)/25));
+          this.stats.townReliefs++;
           if(useReserve){ // 義倉開倉：消耗 1 級積穀，無外援時凡人自救
             v.infra.reserve-=1;
             this.stats.infraReliefs=(this.stats.infraReliefs||0)+1;
@@ -6059,6 +6307,9 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
             reserve:this.infraLevel(v,'reserve'),
             clinic:this.infraLevel(v,'clinic'),
             road:this.infraLevel(v,'road')},
+          academy:this.academyLevel(v),
+          officials:Math.round(this.officialsOf(v)),
+          corruption:Math.round(this.corruptionOf(v)),
           ownerName:owner?owner.name:null,ownerEvil:!!(owner&&owner.evil)};};
     const capital=this.villages.find(v=>v.id===towns.capitalId)||null;
     return {
@@ -6084,6 +6335,23 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         infraDamaged:this.stats.infraDamaged||0,
         infraDecayed:this.stats.infraDecayed||0,
         infraReliefs:this.stats.infraReliefs||0,
+        academyAvg:towns.avgAcademy,officialsAvg:Math.round(towns.avgOfficials),
+        corruptionAvg:Math.round(towns.avgCorruption),
+        examFactor:towns.examFactor,
+        exam:{lastYear:towns.exam.lastYear,
+          lastTopName:towns.exam.lastTopName,
+          lastTopTown:towns.exam.lastTopTown,
+          lastCandidates:towns.exam.lastCandidates,
+          lastQuality:towns.exam.lastQuality,
+          nextYear:this.year+(EXAM_PERIOD-this.year%EXAM_PERIOD)},
+        examsHeld:this.stats.examsHeld||0,
+        examCandidates:this.stats.examCandidates||0,
+        topScholars:this.stats.examTopScholars||0,
+        corruptionCases:this.stats.corruptionCases||0,
+        scholarMigrations:this.stats.scholarMigrations||0,
+        academyDisciples:this.stats.academyDisciples||0,
+        academyBuilt:this.stats.academyBuilt||0,
+        academyDecayed:this.stats.academyDecayed||0,
     };
   }
 
@@ -6321,7 +6589,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     }
     if(relieved){
       this.stats.climateReliefs++;
-      v.granary=Math.min(100,v.granary+(kind==='plague'?6:8));
+      v.granary=Math.min(100,v.granary+(kind==='plague'?6:8)
+        +Math.min(3,this.officialsOf(v)/30)); // 官員調度得宜，賑糧多到（封頂 +3）
       v.welfare=Math.min(TOWN_WELFARE_MAX,v.welfare+1.2);
       v.unrest=Math.max(0,v.unrest-3.5);
     }
@@ -7012,7 +7281,11 @@ townPromotions:0,townDemotions:0,townFamines:0,townReliefs:0,
 townUprisings:0,townMigrations:0,capitalMoves:0,
 climateTransitions:0,climateDroughts:0,climateFloods:0,climateLocusts:0,
 climatePlagues:0,climateReliefs:0,climateLootings:0,
-climateDisasterLoss:0,climateMaxLossFrac:0},w.stats);
+climateDisasterLoss:0,climateMaxLossFrac:0,
+infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0,
+academyBuilt:0,academyDecayed:0,examsHeld:0,examCandidates:0,
+examTopScholars:0,corruptionCases:0,scholarMigrations:0,
+academyDisciples:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -7156,7 +7429,7 @@ climateDisasterLoss:0,climateMaxLossFrac:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -7849,7 +8122,8 @@ const marketEl=$('stat-market');
 if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價'+world.market.priceIndex.toFixed(2);
 const townStatEl=$('stat-town');
 if(townStatEl){const tp=world.townPanelData();
-townStatEl.textContent='民生'+tp.avgWelfare+' · '+(tp.capital?'👑'+tp.capital.name:'未定都');}
+townStatEl.textContent='民生'+tp.avgWelfare+' · 📚'+tp.academyAvg.toFixed(1)
++' · '+(tp.capital?'👑'+tp.capital.name:'未定都');}
 const climateStatEl=$('stat-climate');
 if(climateStatEl){const cp=world.climatePanelData();
 climateStatEl.textContent=cp.icon+cp.name+'·'+cp.duration+'年';}
@@ -7905,6 +8179,13 @@ townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity
 +' 🌿醫館 '+tp.infraAvg.clinic.toFixed(1)+' 🛤驛路 '+tp.infraAvg.road.toFixed(1)
 +'（歷代興建 '+tp.infraBuilt+' · 災損 '+tp.infraDamaged+' · 荒廢 '+tp.infraDecayed
 +' · 義倉開倉 '+tp.infraReliefs+'）'
++'｜📚書院平均 '+tp.academyAvg.toFixed(1)+' · 官員質素 '+tp.officialsAvg
++' · 貪腐 '+tp.corruptionAvg+' · 書院流入 ×'+tp.examFactor.toFixed(3)
++(tp.exam.lastYear?'｜📜上屆科舉 第'+tp.exam.lastYear+'年 狀元'+tp.exam.lastTopName
+  +'（'+tp.exam.lastTopTown+'）應試 '+tp.exam.lastCandidates+' 人':'｜📜科舉未開')
++' · 下屆第'+tp.exam.nextYear+'年（歷代科舉 '+tp.examsHeld+' 次 · 狀元 '
++tp.topScholars+' 人 · 貪腐案 '+tp.corruptionCases+' · 士子遊學 '
++tp.scholarMigrations+' · 書院薦才 '+tp.academyDisciples+'）'
 +'｜歷代升格 '+tp.promotions+' · 衰落 '+tp.demotions
 +' · 饑荒 '+tp.famines+' · 賑災安民 '+tp.reliefs
 +' · 民變 '+tp.uprisings+' · 流民遷徙 '+tp.migrations
@@ -7912,6 +8193,7 @@ townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity
 const townRow=t=>'<li>'+t.icon+' <b>'+t.name+'</b> <span class="meta">【'+t.tierName
 +'】人口 '+fmt(t.pop)+' · 民生 '+t.welfare+' · 民怨 '+t.unrest
 +' · 糧倉 '+t.granary+' · 💧'+t.infra.water+'🍚'+t.infra.reserve+'🌿'+t.infra.clinic+'🛤'+t.infra.road
++' 📚'+t.academy+'·官'+t.officials
 +(t.ownerName?' · '+(t.ownerEvil?'☠':'☯')+'【'+t.ownerName+'】轄地':'')
 +'</span></li>';
 $('town-list').innerHTML=tp.top.map(townRow).join('')

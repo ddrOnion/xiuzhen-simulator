@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -2222,5 +2222,185 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 荒廢' + tp.infraDecayed + ' 義倉開倉' + tp.infraReliefs + '）');
 }
 
+
+
+/* 書院科舉・人才流動：書院/官員/貪腐有界、科舉週期、貪腐案、舊存檔推導 */
+{
+  const tp = world.townPanelData();
+  for (const v of world.villages) {
+    assert(Number.isInteger(v.academy) && v.academy >= 0
+      && v.academy <= ACADEMY_MAX, '書院等級有界 ' + v.name);
+    assert(v.officials >= 0 && v.officials <= 100
+      && v.corruption >= 0 && v.corruption <= 100,
+      '官員質素/貪腐有界 ' + v.name);
+  }
+  assert(tp.academyAvg >= 0 && tp.academyAvg <= ACADEMY_MAX
+    && tp.officialsAvg >= 0 && tp.officialsAvg <= 100
+    && tp.corruptionAvg >= 0 && tp.corruptionAvg <= 100, '書院面板平均有界');
+  assert(tp.examFactor >= EXAM_AWAKEN_MIN && tp.examFactor <= EXAM_AWAKEN_MAX,
+    '書院弟子流入倍率封頂（' + tp.examFactor.toFixed(4) + '）');
+  assert(tp.top.every(t => t.academy >= 0 && t.academy <= ACADEMY_MAX
+    && t.officials >= 0 && t.officials <= 100), '面板城鎮列含書院/官員');
+  if (world.year >= 1000) {
+    assert(tp.examsHeld >= Math.floor(world.year / EXAM_PERIOD) - 1
+      && tp.examsHeld <= Math.floor(world.year / EXAM_PERIOD) + 1,
+      '科舉約每 ' + EXAM_PERIOD + ' 年一屆（歷代 ' + tp.examsHeld + '）');
+    assert(tp.topScholars === tp.examsHeld && tp.examCandidates > 0,
+      '每屆有狀元且應試人數累計');
+    assert(tp.exam.lastYear % EXAM_PERIOD === 0
+      && tp.exam.nextYear > world.year
+      && tp.exam.nextYear - world.year <= EXAM_PERIOD, '科舉年份/下屆正確');
+    assert(tp.academyBuilt > 0, '書院確有興建（歷代 ' + tp.academyBuilt + '）');
+  }
+  assert(cur[1] > cur[2] && cur[2] > cur[3] && cur[3] > cur[4],
+    '書院科舉下金字塔分布不變');
+  // ensure/panel/target 不耗 RNG
+  const rngState = world.rng.state;
+  world.ensureTownState(); world.townPanelData();
+  world.academyTarget(world.villages[0]);
+  assert(world.rng.state === rngState, 'ensureAcademy/panel/target 不耗 RNG');
+  // 官員/貪腐對民生目標效應封頂
+  const wv = { ...world.villages[0], tier: 2, pop: 20000, capacity: 60000,
+    granary: 50, welfare: 60, unrest: 10, academy: 3 };
+  const baseT = world.townWelfareTarget({ ...wv, officials: 60, corruption: 45 });
+  const goodT = world.townWelfareTarget({ ...wv, officials: 100, corruption: 0 });
+  const badT = world.townWelfareTarget({ ...wv, officials: 60, corruption: 100 });
+  assert(goodT > baseT && goodT - baseT <= EXAM_WELFARE_CAP + 1e-9,
+    '清廉官員民生加成封頂 +' + EXAM_WELFARE_CAP);
+  assert(badT < baseT && baseT - badT <= 0.7 + 1e-9, '貪腐民生扣減封頂 -0.7');
+  // 科舉週期與同年不重考、官員提升封頂
+  const exam = new World('exam-probe');
+  for (const v of exam.villages)
+    Object.assign(v, { pop: 30000, capacity: 90000, academy: 3,
+      officials: 50, corruption: 0 });
+  exam.year = 100;
+  assert(exam.examYear() === null && (exam.stats.examsHeld || 0) === 0,
+    '非科舉年不開考');
+  exam.year = 102;
+  const rec = exam.examYear();
+  assert(rec && rec.lastYear === 102 && rec.lastCandidates > 0
+    && typeof rec.lastTopName === 'string' && rec.lastTopName.length >= 2,
+    '科舉年放榜（狀元 ' + (rec && rec.lastTopName) + '）');
+  assert(exam.villages.every(v => v.officials > 50 && v.officials <= 51.6 + 1e-9),
+    '科舉官員質素提升封頂 +1.6/屆');
+  assert(exam.examYear() === null && exam.stats.examsHeld === 1, '同年不重考');
+  exam.year = 105; exam.examYear();
+  assert(exam.stats.examsHeld === 2 && exam.stats.examTopScholars === 2,
+    '三年後再開科舉');
+  // 書院興建與荒廢
+  const build = new World('academy-build');
+  const bv = build.villages[0];
+  Object.assign(bv, { tier: 4, welfare: 85, unrest: 0, academy: 0,
+    academyCooldownUntil: 0 });
+  bv.infra = { water: 3, reserve: 3, clinic: 3, road: 5 };
+  for (const v of build.villages.slice(1)) v.academyCooldownUntil = 99999;
+  build.dynasty.prosperity = 1.2; build.market.prosperity = 140;
+  let builtYear = null;
+  for (let y = 0; y < 80 && builtYear === null; y++) {
+    build.year++; build.academyYear();
+    if (build.stats.academyBuilt > 0) builtYear = build.year;
+  }
+  assert(builtYear !== null && bv.academy === 1, '高目標城鎮書院確有興建');
+  assert(bv.academyCooldownUntil === builtYear + 12, '書院興建後冷卻 12 年');
+  const decay = new World('academy-decay');
+  const dv = decay.villages[0];
+  Object.assign(dv, { tier: 0, welfare: 25, unrest: 80, academy: 5 });
+  for (const v of decay.villages.slice(1)) v.academy = 0;
+  decay.dynasty.prosperity = 0.8; decay.market.prosperity = 70;
+  for (let y = 0; y < 200; y++) { decay.year++; decay.academyYear(); }
+  assert(decay.stats.academyDecayed > 0 && dv.academy < 5,
+    '低目標城鎮書院荒廢（衰敗 ' + decay.stats.academyDecayed + '）');
+  // 貪腐案：貪腐過高爆發查辦（冷卻、回落、有界）
+  const graft = new World('corruption-probe');
+  const gv = graft.villages[0];
+  for (const v of graft.villages)
+    Object.assign(v, { corruption: 0, corruptionCooldownUntil: 99999 });
+  Object.assign(gv, { corruption: 95, corruptionCooldownUntil: 0,
+    officials: 40, unrest: 30, granary: 60, academy: 0 });
+  graft.dynasty.prosperity = 0.82;
+  let caseYear = null;
+  for (let y = 0; y < 120 && caseYear === null; y++) {
+    graft.year++;
+    Object.assign(gv, { corruption: Math.max(gv.corruption, 80) });
+    graft.academyYear();
+    if (graft.stats.corruptionCases > 0) caseYear = graft.year;
+  }
+  assert(caseYear !== null, '貪腐過高確爆發貪腐案');
+  assert(gv.corruptionCooldownUntil === caseYear + 18, '貪腐案後冷卻 18 年');
+  assert(graft.villages.every(v => v.corruption >= 0 && v.corruption <= 100
+    && v.officials >= 0 && v.officials <= 100), '貪腐案後欄位仍有界');
+  // 士子遊學：書院盛/驛路通之城吸引人才，人口守恆、封頂
+  const flow = new World('scholar-flow');
+  for (const v of flow.villages)
+    Object.assign(v, { pop: 1000, capacity: 200000, academy: 0 });
+  const dest = flow.villages[0], source = flow.villages[1];
+  Object.assign(dest, { pop: 50000, academy: 4 });
+  dest.infra = { water: 0, reserve: 0, clinic: 0, road: 3 };
+  Object.assign(source, { pop: 50000, academy: 0 });
+  const popSumBefore = flow.villages.reduce((a, v) => a + v.pop, 0);
+  flow.academyYear();
+  assert(flow.stats.scholarMigrations >= 1 && dest.pop > 50000
+    && source.pop < 50000 && dest.pop - 50000 <= 120,
+    '士子遊學遷往書院之城（+' + (dest.pop - 50000) + ' 人，封頂 120）');
+  assert(flow.villages.reduce((a, v) => a + v.pop, 0) === popSumBefore,
+    '士子遊學人口守恆');
+  // 舊存檔：刪書院/官員/貪腐/科舉欄位，載入推導不刷事件/不給功德/不選主角
+  const legacy = JSON.parse(world.toSaveString());
+  for (const v of legacy.villages) {
+    delete v.academy; delete v.officials; delete v.corruption;
+    delete v.academyCooldownUntil; delete v.corruptionCooldownUntil;
+    delete v.talentCooldownUntil;
+  }
+  if (legacy.towns) {
+    delete legacy.towns.exam; delete legacy.towns.avgAcademy;
+    delete legacy.towns.avgOfficials; delete legacy.towns.avgCorruption;
+    delete legacy.towns.examFactor; delete legacy.towns.lastScholarMigrationYear;
+  }
+  for (const k of Object.keys(legacy.stats))
+    if (/^(academy|exam|corruption|scholar)/.test(k)) delete legacy.stats[k];
+  legacy.merit = 37;
+  const basinIdBefore = legacy.basin ? legacy.basin.id : null;
+  const examLogsBefore = legacy.events
+    .filter(e => /科舉放榜|書院興學|書院荒廢|貪腐案|士子遊學|書院薦才/.test(e.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.villages.every(v => Number.isInteger(v.academy)
+    && v.academy >= 0 && v.academy <= ACADEMY_MAX
+    && v.officials >= 0 && v.officials <= 100
+    && v.corruption >= 0 && v.corruption <= 100),
+    '舊存檔書院/官員/貪腐可依階級/民生/國力推導');
+  assert(loaded.towns.exam && loaded.towns.exam.lastYear === null,
+    '舊存檔科舉紀錄默默補空');
+  assert(loaded.merit === 37, '舊存檔載入不給功德');
+  assert((loaded.basin ? loaded.basin.id : null) === basinIdBefore,
+    '舊存檔載入不選/不換主角');
+  assert(loaded.events
+    .filter(e => /科舉放榜|書院興學|書院荒廢|貪腐案|士子遊學|書院薦才/.test(e.text)).length
+    === examLogsBefore, '舊存檔載入不刷書院科舉大事記');
+  for (let y = 0; y < 30; y++) loaded.tick();
+  const lp = loaded.townPanelData();
+  assert(lp.counts[4] <= 1 && lp.examsHeld >= 9
+    && loaded.villages.every(v => v.academy >= 0 && v.academy <= ACADEMY_MAX
+      && v.officials >= 0 && v.officials <= 100
+      && v.corruption >= 0 && v.corruption <= 100
+      && v.welfare >= TOWN_WELFARE_MIN && v.welfare <= TOWN_WELFARE_MAX),
+    '舊存檔續演書院科舉不變量成立（科舉 ' + lp.examsHeld + ' 次）');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.villages.every((v, i) =>
+    v.academy === loaded.villages[i].academy
+    && Math.abs(v.officials - loaded.villages[i].officials) < 0.01
+    && Math.abs(v.corruption - loaded.villages[i].corruption) < 0.01)
+    && reloaded.towns.exam.lastYear === loaded.towns.exam.lastYear
+    && reloaded.towns.exam.lastTopName === loaded.towns.exam.lastTopName,
+    '書院科舉 round-trip 一致');
+  console.log('書院科舉通過（書院平均 ' + tp.academyAvg.toFixed(2)
+    + ' 官員質素 ' + tp.officialsAvg + ' 貪腐 ' + tp.corruptionAvg
+    + ' 流入×' + tp.examFactor.toFixed(4)
+    + ' 科舉 ' + tp.examsHeld + ' 次 狀元 ' + tp.topScholars
+    + ' 應試累計 ' + tp.examCandidates
+    + ' 貪腐案 ' + tp.corruptionCases
+    + ' 士子遊學 ' + tp.scholarMigrations
+    + ' 書院薦才 ' + tp.academyDisciples
+    + ' 興建 ' + tp.academyBuilt + ' 荒廢 ' + tp.academyDecayed + '）');
+}
 
 console.log('ALL ASSERTIONS PASSED');
