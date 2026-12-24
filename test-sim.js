@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -2401,6 +2401,198 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 士子遊學 ' + tp.scholarMigrations
     + ' 書院薦才 ' + tp.academyDisciples
     + ' 興建 ' + tp.academyBuilt + ' 荒廢 ' + tp.academyDecayed + '）');
+}
+
+
+/* 香火信仰・願力神祇：廟宇/香火/願力有界、顯靈/淫祠、舊存檔推導 */
+{
+  const tp = world.townPanelData();
+  for (const v of world.villages) {
+    assert(Number.isInteger(v.temple) && v.temple >= 0
+      && v.temple <= TEMPLE_MAX, '廟宇等級有界 ' + v.name);
+    assert(v.incense >= 0 && v.incense <= 100, '香火有界 ' + v.name);
+  }
+  for (const s of world.sects)
+    assert((s.wishPower || 0) >= 0 && (s.wishPower || 0) <= FAITH_WISH_CAP,
+      '宗門願力池有界 ' + s.name);
+  assert(tp.templeAvg >= 0 && tp.templeAvg <= TEMPLE_MAX
+    && tp.incenseAvg >= 0 && tp.incenseAvg <= 100, '香火面板平均有界');
+  assert(tp.faithFactor >= FAITH_AWAKEN_MIN && tp.faithFactor <= FAITH_AWAKEN_MAX,
+    '香火弟子流入倍率封頂（' + tp.faithFactor.toFixed(4) + '）');
+  assert(tp.top.every(x => x.temple >= 0 && x.temple <= TEMPLE_MAX
+    && x.incense >= 0 && x.incense <= 100), '面板城鎮列含廟宇/香火');
+  if (world.year >= 1000) {
+    assert(tp.templeBuilt > 0, '廟宇確有興建（歷代 ' + tp.templeBuilt + '）');
+    assert(tp.miracles > 0, '顯靈確有發生（歷代 ' + tp.miracles + '）');
+    assert(tp.templeAvg > 0.8 && tp.templeAvg < 4.2
+      && tp.incenseAvg > 25 && tp.incenseAvg < 85,
+      '廟宇/香火平均合理（廟 ' + tp.templeAvg.toFixed(2)
+      + ' 香 ' + tp.incenseAvg + '）');
+  }
+  assert(cur[1] > cur[2] && cur[2] > cur[3] && cur[3] > cur[4],
+    '香火信仰下金字塔分布不變');
+  // ensure/panel/target 不耗 RNG
+  const rngState = world.rng.state;
+  world.ensureTownState(); world.townPanelData();
+  world.templeTarget(world.villages[0]);
+  world.incenseTarget(world.villages[0]);
+  assert(world.rng.state === rngState, '香火推導/面板不耗 RNG');
+  // 減災：廟宇護城貢獻封頂、合計仍夾 55%；淫祠不護民
+  const mit = new World('faith-mitigation');
+  const mv = mit.villages[0];
+  Object.assign(mv, { temple: 5, incense: 100 });
+  mv.infra = { water: 5, reserve: 5, clinic: 5, road: 5 };
+  const mitNoOwner = mit.climateMitigation(mv, 'drought', null, {});
+  assert(mitNoOwner <= CLIMATE_MITIGATION_CAP
+    && mitNoOwner >= Math.min(INFRA_MITIGATION_CAP, 5 * 0.025 + 5 * 0.007),
+    '廟宇護城減災有貢獻且合計封頂（' + mitNoOwner.toFixed(3) + '）');
+  const evilFake = { id: 99001, name: '試魔宗', evil: true, arrayLevel: 0,
+    buildings: {}, wishPower: 0, karmaGood: 0, karmaBad: 0 };
+  const mitEvil = mit.climateMitigation(mv, 'drought', evilFake, {});
+  assert(mitEvil < mitNoOwner, '淫祠不護民（減災低於正祠）');
+  // 災後祈福：近災城鎮香火目標高於無災
+  const pray = new World('faith-prayer');
+  const pv = pray.villages[0];
+  pray.ensureClimateState();
+  const before = pray.incenseTarget(pv);
+  pray.climate.recent.push({ year: pray.year, kind: 'drought',
+    name: pv.name, region: 'central', loss: 100, lossFrac: 0.005,
+    relieved: false, looted: false, mitigation: 0, infraDamaged: null });
+  assert(pray.incenseTarget(pv) > before + 10, '災後祈福香火目標上升');
+  // 靈雨干預成本：香火鼎盛至多 -20%、下限 18
+  const costW = new World('faith-cost');
+  costW.ensureTownState();
+  costW.towns.avgIncense = 40;
+  assert(costW.interveneCost('rain') === 30, '香火平平靈雨成本不變');
+  costW.towns.avgIncense = 100;
+  const discounted = costW.interveneCost('rain');
+  assert(discounted < 30 && discounted >= 24,
+    '香火鼎盛靈雨成本折扣封頂（' + discounted + '）');
+  // 廟宇興建與荒廢
+  const build = new World('temple-build');
+  const bv = build.villages[0];
+  Object.assign(bv, { tier: 4, welfare: 85, unrest: 0, temple: 0,
+    templeCooldownUntil: 0, academy: 5 });
+  for (const v of build.villages.slice(1)) v.templeCooldownUntil = 99999;
+  build.dynasty.prosperity = 1.2; build.market.prosperity = 140;
+  let builtYear = null;
+  for (let y = 0; y < 80 && builtYear === null; y++) {
+    build.year++; build.faithYear();
+    if (build.stats.templeBuilt > 0) builtYear = build.year;
+  }
+  assert(builtYear !== null && bv.temple === 1, '高目標城鎮廟宇確有興建');
+  assert(bv.templeCooldownUntil === builtYear + 12, '廟宇興建後冷卻 12 年');
+  const decay = new World('temple-decay');
+  const dv = decay.villages[0];
+  Object.assign(dv, { tier: 0, welfare: 25, unrest: 80, temple: 5, academy: 0 });
+  for (const v of decay.villages.slice(1)) v.temple = 0;
+  decay.dynasty.prosperity = 0.8; decay.market.prosperity = 70;
+  for (let y = 0; y < 200; y++) { decay.year++; decay.faithYear(); }
+  assert(decay.stats.templeDecayed > 0 && dv.temple < 5,
+    '低目標城鎮廟宇荒廢（衰敗 ' + decay.stats.templeDecayed + '）');
+  // 顯靈：正祠香火鼎盛終有神蹟、冷卻 45 年
+  const mir = new World('faith-miracle');
+  for (const v of mir.villages)
+    Object.assign(v, { temple: 5, incense: 95, miracleCooldownUntil: 0,
+      cultCooldownUntil: 99999 });
+  let mirYear = null;
+  for (let y = 0; y < 300 && mirYear === null; y++) {
+    mir.year++;
+    for (const v of mir.villages) v.incense = Math.max(v.incense, 90);
+    mir.faithYear();
+    if (mir.stats.miracles > 0) mirYear = mir.year;
+  }
+  assert(mirYear !== null, '香火鼎盛確有顯靈');
+  assert(mir.villages.some(v => v.miracleCooldownUntil === mirYear + 45),
+    '顯靈後冷卻 45 年');
+  // 淫祠禍亂與討伐：魔道轄地香火盛終生禍亂，願力/惡業有界
+  const cult = new World('faith-cult');
+  const evilSect = { id: 99002, name: '試淫祠魔宗', evil: true,
+    prestige: 10, wishPower: 0, karmaGood: 0, karmaBad: 0, fame: 0,
+    wealth: 0, disciples: 100, territory: new Set(), arrayLevel: 0 };
+  const goodSect = { id: 99003, name: '試討伐正宗', evil: false,
+    prestige: 999, wishPower: 0, karmaGood: 0, karmaBad: 0, fame: 0,
+    wealth: 0, disciples: 100, territory: new Set(), arrayLevel: 0 };
+  cult.sects.push(evilSect, goodSect);
+  cult._sectMap = new Map(cult.sects.map(s => [s.id, s]));
+  const cv = cult.villages[0];
+  cult.tile(cv.x, cv.y).sectId = evilSect.id;
+  Object.assign(cv, { temple: 4, incense: 90, cultCooldownUntil: 0,
+    miracleCooldownUntil: 99999 });
+  for (const v of cult.villages.slice(1))
+    Object.assign(v, { temple: 0, cultCooldownUntil: 99999,
+      miracleCooldownUntil: 99999 });
+  let cultYear = null;
+  for (let y = 0; y < 400 && cultYear === null; y++) {
+    cult.year++;
+    Object.assign(cv, { temple: Math.max(cv.temple, 3),
+      incense: Math.max(cv.incense, 85) });
+    cult.faithYear();
+    if (cult.stats.cultTroubles > 0) cultYear = cult.year;
+  }
+  assert(cultYear !== null, '淫祠香火盛確生禍亂');
+  assert(cv.cultCooldownUntil === cultYear + 30, '淫祠禍亂後冷卻 30 年');
+  assert(evilSect.wishPower > 0 && evilSect.wishPower <= FAITH_WISH_CAP
+    && evilSect.karmaBad > 0, '淫祠聚願力並結惡業（有界）');
+  assert(cv.temple >= 0 && cv.incense >= 0 && cv.incense <= 100,
+    '討伐/禍亂後廟宇香火仍有界');
+  // 舊存檔：刪廟宇/香火/願力欄位，載入推導不刷事件/不給功德/不選主角
+  const legacy = JSON.parse(world.toSaveString());
+  for (const v of legacy.villages) {
+    delete v.temple; delete v.incense;
+    delete v.templeCooldownUntil; delete v.miracleCooldownUntil;
+    delete v.cultCooldownUntil;
+  }
+  for (const s of legacy.sects) delete s.wishPower;
+  if (legacy.towns) {
+    delete legacy.towns.avgTemple; delete legacy.towns.avgIncense;
+    delete legacy.towns.faithFactor;
+  }
+  for (const k of Object.keys(legacy.stats))
+    if (/^(temple|miracles|cult)/.test(k)) delete legacy.stats[k];
+  legacy.merit = 37;
+  const basinIdBefore = legacy.basin ? legacy.basin.id : null;
+  const faithLogsBefore = legacy.events
+    .filter(e => /顯靈|神蹟賜福|淫祠|廟宇興建|廟宇荒廢/.test(e.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.villages.every(v => Number.isInteger(v.temple)
+    && v.temple >= 0 && v.temple <= TEMPLE_MAX
+    && v.incense >= 0 && v.incense <= 100),
+    '舊存檔廟宇/香火可依階級/民生/書院/國力推導');
+  const lp0 = loaded.townPanelData();
+  assert(lp0.templeAvg > 0.5 && lp0.templeAvg < 4.2
+    && lp0.incenseAvg > 20 && lp0.incenseAvg < 90,
+    '舊存檔推導廟宇/香火不薄於新世界量級（廟 ' + lp0.templeAvg.toFixed(2)
+    + ' 香 ' + lp0.incenseAvg + '）');
+  assert(loaded.sects.every(s => (s.wishPower || 0) === 0),
+    '舊存檔願力池默默補 0');
+  assert(loaded.merit === 37, '舊存檔載入不給功德（香火）');
+  assert((loaded.basin ? loaded.basin.id : null) === basinIdBefore,
+    '舊存檔載入不選/不換主角（香火）');
+  assert(loaded.events
+    .filter(e => /顯靈|神蹟賜福|淫祠|廟宇興建|廟宇荒廢/.test(e.text)).length
+    === faithLogsBefore, '舊存檔載入不刷香火大事記');
+  for (let y = 0; y < 30; y++) loaded.tick();
+  const lp = loaded.townPanelData();
+  assert(loaded.villages.every(v => v.temple >= 0 && v.temple <= TEMPLE_MAX
+    && v.incense >= 0 && v.incense <= 100
+    && v.welfare >= TOWN_WELFARE_MIN && v.welfare <= TOWN_WELFARE_MAX)
+    && loaded.sects.every(s => (s.wishPower || 0) <= FAITH_WISH_CAP),
+    '舊存檔續演香火不變量成立（顯靈 ' + lp.miracles + '）');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.villages.every((v, i) =>
+    v.temple === loaded.villages[i].temple
+    && Math.abs(v.incense - loaded.villages[i].incense) < 0.01)
+    && reloaded.sects.every((s, i) =>
+      Math.abs((s.wishPower || 0) - (loaded.sects[i].wishPower || 0)) < 0.01),
+    '香火信仰 round-trip 一致');
+  console.log('香火信仰通過（廟宇平均 ' + tp.templeAvg.toFixed(2)
+    + ' 香火 ' + tp.incenseAvg + ' 流入×' + tp.faithFactor.toFixed(4)
+    + ' 興建 ' + tp.templeBuilt + ' 荒廢 ' + tp.templeDecayed
+    + ' 顯靈 ' + tp.miracles + ' 淫祠禍亂 ' + tp.cultTroubles
+    + ' 討伐 ' + tp.cultRaids
+    + (tp.wishTop ? ' 願力最盛 ' + tp.wishTop.name + tp.wishTop.wishPower : '')
+    + '）');
 }
 
 console.log('ALL ASSERTIONS PASSED');

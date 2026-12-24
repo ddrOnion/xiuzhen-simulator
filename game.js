@@ -396,6 +396,21 @@ const EXAM_PERIOD=3;               // 科舉週期（年）
 const EXAM_WELFARE_CAP=0.9;        // 官員質素對民生目標加成封頂
 const EXAM_AWAKEN_MIN=0.995,EXAM_AWAKEN_MAX=1.015; // 書院對弟子流入倍率封頂
 
+/* 香火信仰・願力神祇：每聚落廟宇 Lv.0–5 與香火 0–100（目標由
+   階級/民生/書院/國力/轄地正邪/紀元決定，災後祈福使香火上升；
+   興建/荒廢緩慢且有冷卻，確定性雜湊不耗 RNG）。正道受香火
+   供奉得聲望與善業，魔道淫祠聚願力（宗門 wishPower 0–600、
+   逐年衰減）換靈石供奉，但結惡業並招正道討伐。效應皆封頂：
+   民生目標至多 +0.6（淫祠至多 -0.5）、民怨年緩解至多 -0.028、
+   弟子流入倍率 0.995–1.012（合併仍夾 0.95–1.08）、減災貢獻
+   至多 5%（合計仍夾 55%）、靈雨干預成本至多 -20%。顯靈與
+   淫祠禍亂皆有長冷卻，不刷屏。 */
+const TEMPLE_MAX=5;
+const FAITH_WELFARE_CAP=0.6;       // 香火對民生目標加成封頂
+const FAITH_AWAKEN_MIN=0.995,FAITH_AWAKEN_MAX=1.012; // 香火對弟子流入倍率封頂
+const FAITH_WISH_CAP=600;          // 宗門願力池封頂
+const FAITH_MITIGATION_CAP=0.05;   // 廟宇護城減災貢獻封頂
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -513,7 +528,8 @@ climatePlagues:0,climateReliefs:0,climateLootings:0,
 climateDisasterLoss:0,climateMaxLossFrac:0,
 infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0,
 academyBuilt:0,academyDecayed:0,examsHeld:0,examCandidates:0,
-examTopScholars:0,corruptionCases:0,scholarMigrations:0,academyDisciples:0};
+examTopScholars:0,corruptionCases:0,scholarMigrations:0,academyDisciples:0,
+templeBuilt:0,templeDecayed:0,miracles:0,cultTroubles:0,cultRaids:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
@@ -1466,8 +1482,10 @@ const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.2
 ?Math.max(CLIMATE_AWAKEN_MIN,Math.min(CLIMATE_AWAKEN_MAX,this.climate.awakenFactor)):1; // 豐年弟子流入微增（封頂）
  const examF=(this.towns&&Number.isFinite(this.towns.examFactor))
 ?Math.max(EXAM_AWAKEN_MIN,Math.min(EXAM_AWAKEN_MAX,this.towns.examFactor)):1; // 書院興學，測靈根士子微增（封頂）
+ const faithF=(this.towns&&Number.isFinite(this.towns.faithFactor))
+?Math.max(FAITH_AWAKEN_MIN,Math.min(FAITH_AWAKEN_MAX,this.towns.faithFactor)):1; // 香火鼎盛，測靈根者微增（封頂）
  const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity
- *Math.max(0.95,Math.min(1.08,townF*climateF*examF)); // 民生×天時×書院合併再夾，避免回饋疊加失控
+ *Math.max(0.95,Math.min(1.08,townF*climateF*examF*faithF)); // 民生×天時×書院×香火合併再夾，避免回饋疊加失控
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
       // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
@@ -5610,7 +5628,10 @@ if(this.chance(a.chosen?0.22:0.10)&&a.realm<REALMS.length-1)a.progress=1.01; // 
  interveneCost(action){ // 天道因果：懲惡/賞善皆省功德
 const costs={rain:30,secret:50,chance:40,revival:80,tribulation:60};
 let cost=costs[action];if(cost===undefined)return undefined;
-if(action==='tribulation'){
+if(action==='rain'){ // 萬民祈雨，香火鼎盛時天道垂憐，成本至多 -20%
+const inc=(this.towns&&Number.isFinite(this.towns.avgIncense))?this.towns.avgIncense:0;
+if(inc>55)cost=Math.max(18,Math.round(cost*(1-Math.min(0.2,(inc-55)*0.004))));
+}else if(action==='tribulation'){
 const worst=this.livingCultivators().reduce((m,a)=>Math.max(m,a.karmaBad||0),0);
 if(worst>=80)cost=Math.max(15,Math.round(cost*(1-Math.min(0.6,(worst-80)/450))));
 }else if(action==='chance'){
@@ -5783,12 +5804,14 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       'infraBuilt','infraDamaged','infraDecayed','infraReliefs',
       'academyBuilt','academyDecayed','examsHeld','examCandidates',
       'examTopScholars','corruptionCases','scholarMigrations',
-      'academyDisciples'])
+      'academyDisciples','templeBuilt','templeDecayed','miracles',
+      'cultTroubles','cultRaids'])
     if(!Number.isFinite(this.stats[k]))this.stats[k]=0;
     if(!this.towns||typeof this.towns!=='object'||Array.isArray(this.towns))
     this.towns={capitalId:null,capitalSince:this.year,lastMigrationYear:-99,
         avgWelfare:55,avgUnrest:15,awakenFactor:1,
         avgAcademy:0,avgOfficials:50,avgCorruption:25,examFactor:1,
+        avgTemple:0,avgIncense:40,faithFactor:1,
         lastScholarMigrationYear:-99,
         exam:{lastYear:null,lastTopName:null,lastTopTown:null,
           lastCandidates:0,lastQuality:0}};
@@ -5815,6 +5838,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       if(!Number.isFinite(v.climateCooldownUntil))v.climateCooldownUntil=0; // 災害冷卻（舊存檔預設 0）
       this.ensureInfra(v); // 水利/義倉/醫館/驛路（舊存檔依階級/民生推導）
       this.ensureAcademy(v); // 書院/官員/貪腐（舊存檔依階級/民生/國力推導）
+      this.ensureFaith(v); // 廟宇/香火（舊存檔依階級/民生/書院/國力推導）
     }
     const towns=this.towns;
     let capital=(this.villages||[]).find(v=>v.id===towns.capitalId)||null;
@@ -5846,11 +5870,12 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     ex.lastQuality=Number.isFinite(ex.lastQuality)
       ?Math.max(0,Math.min(120,ex.lastQuality)):0;
     // 人口加權平均民生/民怨與弟子流入倍率（封頂）
-    let popSum=0,wSum=0,uSum=0,aSum=0,oSum=0,cSum=0;
+    let popSum=0,wSum=0,uSum=0,aSum=0,oSum=0,cSum=0,tSum=0,iSum=0;
     for(const v of this.villages||[]){
       popSum+=v.pop;wSum+=v.pop*v.welfare;uSum+=v.pop*v.unrest;
       aSum+=this.academyLevel(v);oSum+=v.pop*this.officialsOf(v);
-      cSum+=v.pop*this.corruptionOf(v);}
+      cSum+=v.pop*this.corruptionOf(v);
+      tSum+=this.templeLevel(v);iSum+=v.pop*this.incenseOf(v);}
     towns.avgWelfare=popSum?wSum/popSum:55;
     towns.avgUnrest=popSum?uSum/popSum:15;
     towns.avgAcademy=(this.villages||[]).length
@@ -5861,6 +5886,11 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       1+(towns.avgWelfare-60)/600));
     towns.examFactor=Math.max(EXAM_AWAKEN_MIN,Math.min(EXAM_AWAKEN_MAX,
       1+(towns.avgAcademy-2.2)*0.004+(towns.avgOfficials-58)*0.00012));
+    towns.avgTemple=(this.villages||[]).length
+      ?tSum/this.villages.length:0;
+    towns.avgIncense=popSum?iSum/popSum:40;
+    towns.faithFactor=Math.max(FAITH_AWAKEN_MIN,Math.min(FAITH_AWAKEN_MAX,
+      1+(towns.avgIncense-45)*0.00012+(towns.avgTemple-1.8)*0.0015));
     return towns;
   }
   /* 設施等級讀取（畸形/缺失安全回 0，供災害機率等純函數用） */
@@ -6129,6 +6159,196 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         topScore>=94?'major':'good');
     return towns.exam;
   }
+  /* 廟宇等級/香火讀取（畸形/缺失安全回中性值） */
+  templeLevel(v){
+    const n=v?v.temple:0;
+    return Number.isFinite(n)?Math.max(0,Math.min(TEMPLE_MAX,Math.floor(n))):0;
+  }
+  incenseOf(v){
+    const n=v?v.incense:40;
+    return Number.isFinite(n)?Math.max(0,Math.min(100,n)):40;
+  }
+  /* 廟宇/香火補齊（確定性、不耗 RNG、不寫大事記）：舊存檔無欄位
+     時依階級/民生/書院/國力推導（大城廟宇較盛、香火較旺），
+     已有值逐項夾界；冷卻欄位缺失補 0。 */
+  ensureFaith(v){
+    const dyn=(this.dynasty&&Number.isFinite(this.dynasty.prosperity))
+      ?this.dynasty.prosperity:1;
+    if(!Number.isFinite(v.temple)){
+      const jitter=((((v.id||1)*2654435761^0x27d4eb2f)>>>0)%100)/100;
+      v.temple=Math.max(0,Math.min(TEMPLE_MAX,Math.floor(
+        (v.tier||0)*0.55+((v.welfare||55)-52)/34+(dyn-0.9)*1.1
+        +this.academyLevel(v)*0.12+jitter*0.9-0.4)));
+    }
+    v.temple=Math.max(0,Math.min(TEMPLE_MAX,Math.floor(v.temple)));
+    if(!Number.isFinite(v.incense)){
+      const jitter=((((v.id||1)*40503^0x165667b1)>>>0)%100)/100;
+      v.incense=24+v.temple*8+((v.welfare||55)-55)*0.2
+        +(dyn-0.9)*12+jitter*10;
+    }
+    v.incense=Math.max(0,Math.min(100,v.incense));
+    if(!Number.isFinite(v.templeCooldownUntil))v.templeCooldownUntil=0;
+    if(!Number.isFinite(v.miracleCooldownUntil))v.miracleCooldownUntil=0;
+    if(!Number.isFinite(v.cultCooldownUntil))v.cultCooldownUntil=0;
+    return v.temple;
+  }
+  /* 宗門願力池補齊/夾界（舊存檔無 wishPower 補 0） */
+  ensureSectFaith(s){
+    if(!s)return 0;
+    s.wishPower=Number.isFinite(s.wishPower)
+      ?Math.max(0,Math.min(FAITH_WISH_CAP,s.wishPower)):0;
+    return s.wishPower;
+  }
+  /* 廟宇目標等級：階級/國力/坊市/民生/書院為底，正道扶持正祠、
+     魔道立淫祠聚願力，王都額外建廟，民怨高時百姓更求神拜佛。 */
+  templeTarget(v){
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    const mkt=(this.market&&this.market.prosperity)||100;
+    const owner=this.townOwner(v);
+    const t=(v.tier||0)*0.6+(dyn-0.9)*1.3+(mkt-100)/120
+      +((v.welfare||55)-55)/60+this.academyLevel(v)*0.14
+      +(owner?(owner.evil?0.25:0.35):0)+(v.tier===4?0.6:0)
+      +((v.unrest||0)>=65?0.2:0);
+    return Math.max(0,Math.min(TEMPLE_MAX,t));
+  }
+  /* 香火目標：廟宇/民生/書院/國力為底，紀元影響信仰氛圍，
+     災後祈福（近十年受災）使香火上升，淫祠惑眾、正祠感化。 */
+  incenseTarget(v){
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    const owner=this.townOwner(v);
+    const ek=this.epoch&&this.epoch.kind;
+    const epochAdj={righteous:6,mortal:5,spirit:4,winter:8,
+      evil:-4,demon:-2,heroes:2}[ek]||0;
+    let prayer=0;
+    const recent=(this.climate&&Array.isArray(this.climate.recent))
+      ?this.climate.recent:[];
+    for(const r of recent)
+      if(r&&r.name===v.name&&this.year-r.year<=10)
+        prayer=Math.max(prayer,this.year-r.year<=3?20:14);
+    const t=18+this.templeLevel(v)*9+((v.welfare||55)-55)*0.25
+      +this.academyLevel(v)*1.2+(dyn-0.9)*14+epochAdj+prayer
+      +(owner?(owner.evil?8:4):0);
+    return Math.max(5,Math.min(96,t));
+  }
+  /* 香火年結算（townYear 內）：廟宇興建/荒廢同書院節奏（差距
+     遲滯＋12 年冷卻，僅重大興建/高級荒廢入大事記）；香火向目標
+     緩慢漂移；轄地宗門按香火聚合得聲望/善業（正道）或願力/
+     惡業（魔道，願力逐年衰減並換靈石供奉，皆封頂）；偶發顯靈
+     （護城減災/賜福良才，45 年冷卻）與淫祠禍亂（30 年冷卻，
+     可能招正道討伐拆廟）。確定性雜湊，不耗 RNG。 */
+  faithYear(){
+    this.ensureTownState();
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    for(const s of this.sects||[]){
+      this.ensureSectFaith(s);
+      s.wishPower=Math.max(0,s.wishPower*0.97-0.2); // 願力逐年消散
+    }
+    const offering=new Map(); // sectId -> 香火供奉聚合
+    for(const v of this.villages||[]){
+      this.ensureFaith(v);
+      const owner=this.townOwner(v);
+      const level=v.temple,target=this.templeTarget(v);
+      const roll=this.climateRoll(v,241);
+      if(level<target-0.6&&this.year>=(v.templeCooldownUntil||0)
+        &&roll<0.045+(target-level)*0.03){
+        v.temple=level+1;v.templeCooldownUntil=this.year+12;
+        this.stats.templeBuilt=(this.stats.templeBuilt||0)+1;
+        if(v.temple>=TEMPLE_MAX||(v.tier===4&&v.temple>=4))
+          this.log('⛩ '+(owner&&owner.evil?'淫祠擴建':'廟宇興建')+'：'
+            +v.name+'【'+(owner&&owner.evil?'淫祠':'廟宇')+'】擴至 Lv.'
+            +v.temple+(owner&&owner.evil
+              ?'，【'+owner.name+'】魔修惑眾聚斂願力，香火詭盛。'
+              :'，香火鼎盛、祈福者眾，鄉里安寧。'),
+            owner&&owner.evil?'bad':'good');
+      }else if(level>target+1.2){
+        const decayP=0.03+((v.unrest||0)>=60?0.03:0)
+          +(dyn<0.88?0.025:0);
+        if(roll<decayP){
+          v.temple=level-1;
+          this.stats.templeDecayed=(this.stats.templeDecayed||0)+1;
+          if(level>=4)
+            this.log('🏚 廟宇荒廢：'+v.name+'【廟宇】香火凋零、'
+              +'廟祝星散，降至 Lv.'+v.temple+'。','bad');
+        }
+      }
+      // 香火漂移（有界、災後祈福由 incenseTarget 反映）
+      v.incense=Math.max(0,Math.min(100,v.incense
+        +(this.incenseTarget(v)-v.incense)*0.06
+        +(this.townNoise(v,243)+0.5)*1.2));
+      if(owner&&v.temple>0)
+        offering.set(owner.id,(offering.get(owner.id)||0)
+          +v.temple*v.incense/100);
+      // 顯靈：正祠香火鼎盛偶有神蹟（護城/賜福良才）
+      if(v.temple>=3&&v.incense>=65&&!(owner&&owner.evil)
+        &&this.year>=(v.miracleCooldownUntil||0)
+        &&this.climateRoll(v,247)<0.004+(v.incense-65)*0.00025){
+        v.miracleCooldownUntil=this.year+45;
+        this.stats.miracles=(this.stats.miracles||0)+1;
+        if(this.climateRoll(v,251)<0.5){
+          v.granary=Math.min(100,(v.granary||0)+8);
+          v.welfare=Math.min(TOWN_WELFARE_MAX,(v.welfare||55)+2);
+          v.unrest=Math.max(0,(v.unrest||0)-6);
+          this.log('✨ 顯靈護城：'+v.name+'廟宇夜放金光，'
+            +'神祇顯靈護佑一方，倉廩漸實、民心大安，香火更盛。','good');
+        }else{
+          if(owner){owner.fame=(owner.fame||0)+3;this.addKarma(owner,4,0);}
+          v.unrest=Math.max(0,(v.unrest||0)-4);
+          this.log('🌟 神蹟賜福：'+v.name+'廟會之日天降祥光，'
+            +'一名身具靈根的良才於神前覺醒'
+            +(owner?'，【'+owner.name+'】聞訊收入門牆':'，傳為佳話')
+            +'，百姓爭相還願。','good');
+        }
+        v.incense=Math.min(100,v.incense+5);
+      }
+      // 淫祠禍亂：魔道聚願力惑眾，偶招正道討伐
+      if(owner&&owner.evil&&v.temple>=2&&v.incense>=55
+        &&this.year>=(v.cultCooldownUntil||0)
+        &&this.climateRoll(v,257)<0.02+(v.incense-55)*0.0006){
+        v.cultCooldownUntil=this.year+30;
+        this.stats.cultTroubles=(this.stats.cultTroubles||0)+1;
+        v.unrest=Math.min(100,(v.unrest||0)+6);
+        v.welfare=Math.max(TOWN_WELFARE_MIN,(v.welfare||55)-2);
+        v.granary=Math.max(0,(v.granary||0)-4);
+        this.ensureSectFaith(owner);
+        owner.wishPower=Math.min(FAITH_WISH_CAP,owner.wishPower+12);
+        this.addKarma(owner,0,6);
+        const righteous=(this.sects||[]).filter(x=>!x.evil)
+          .sort((a,b)=>(b.prestige||0)-(a.prestige||0))[0];
+        if(righteous&&this.climateRoll(v,263)<0.5){
+          this.stats.cultRaids=(this.stats.cultRaids||0)+1;
+          v.temple=Math.max(0,v.temple-1);
+          v.incense=Math.max(0,v.incense-25);
+          v.unrest=Math.max(0,v.unrest-5);
+          righteous.fame=(righteous.fame||0)+4;
+          this.addKarma(righteous,6,0);
+          this.log('⚔ 討伐淫祠：'+v.name+'淫祠惑眾、獻祭斂財，'
+            +'【'+righteous.name+'】修士夜襲拆廟、解救百姓，'
+            +'【'+owner.name+'】願力受挫，民心稍安。','major');
+        }else{
+          this.log('🕯 淫祠禍亂：'+v.name+'淫祠大開法會，'
+            +'【'+owner.name+'】魔修以願力惑眾斂財，百姓沉迷獻祭、'
+            +'田疇荒蕪，民怨暗積。','bad');
+        }
+      }
+    }
+    // 香火供奉結算（每宗封頂，負回饋：聲望逐年淡忘、願力消散）
+    for(const [sectId,sum] of offering){
+      const s=this.sectById(sectId);
+      if(!s)continue;
+      this.ensureSectFaith(s);
+      if(s.evil){
+        s.wishPower=Math.min(FAITH_WISH_CAP,
+          s.wishPower+Math.min(6,sum*0.25));
+        s.wealth=(s.wealth||0)+Math.min(3,s.wishPower*0.004);
+        this.addKarma(s,0,Math.min(0.4,sum*0.015));
+      }else{
+        s.fame=(s.fame||0)+Math.min(0.3,sum*0.012);
+        s.wishPower=Math.min(FAITH_WISH_CAP,
+          s.wishPower+Math.min(3,sum*0.12));
+        this.addKarma(s,Math.min(0.5,sum*0.02),0);
+      }
+    }
+  }
   townWelfareTarget(v){
     const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
     const mkt=(this.market&&this.market.prosperity)||100;
@@ -6139,12 +6359,17 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     const infraBonus=Math.min(INFRA_WELFARE_CAP,
       this.infraLevel(v,'water')*0.085+this.infraLevel(v,'clinic')*0.11
       +this.infraLevel(v,'road')*0.12+this.infraLevel(v,'reserve')*0.06);
+    const faithBonus=(owner&&owner.evil)
+      ?-Math.min(0.5,this.templeLevel(v)*0.06
+        +Math.max(0,this.incenseOf(v)-55)*0.003) // 淫祠惑眾傷民生（封頂）
+      :Math.min(FAITH_WELFARE_CAP,this.templeLevel(v)*0.08
+        +Math.max(0,this.incenseOf(v)-50)*0.004); // 香火安民助民生（封頂）
     const officialsBonus=Math.min(EXAM_WELFARE_CAP,
       Math.max(0,this.officialsOf(v)-60)*0.025)
       -Math.min(0.7,Math.max(0,this.corruptionOf(v)-45)*0.014); // 清廉吏治助民生，貪腐傷之（封頂）
     return Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
       42+dyn*16+Math.min(14,mkt/100*9)+Math.min(3,v.tier)*2.5+infraBonus
-      +officialsBonus
+      +officialsBonus+faithBonus
     -Math.min(1,v.pop/v.capacity)*10+v.granary*0.08
       +(owner?(owner.evil?-7:6+Math.min(4,owner.arrayLevel||0)):0)
       +(v.tier===4?6:0)+calamity));
@@ -6160,6 +6385,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.infraYear(); // 水利/義倉/醫館/驛路興建與衰敗（本年民生結算前）
     this.academyYear(); // 書院興廢/官員貪腐漂移/貪腐案/士子遊學/書院薦才
     this.examYear(); // 科舉（每 3 年）：新科進士注入，官員質素提升
+    this.faithYear(); // 香火信仰：廟宇興廢/香火漂移/供奉願力/顯靈/淫祠禍亂
     for(const v of this.villages){
       const owner=this.townOwner(v);
       // 階級升降（遲滯：降級門檻 72%、升降間隔至少 30 年；
@@ -6194,6 +6420,11 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         +this.infraLevel(v,'clinic')*0.002; // 驛路通商/醫館防疫，民怨緩解（封頂 -0.025）
       unrestDelta-=Math.max(0,this.officialsOf(v)-50)*0.0008; // 清廉吏治緩民怨（封頂 -0.04）
       unrestDelta+=Math.max(0,this.corruptionOf(v)-50)*0.0012; // 貪腐積民怨（封頂 +0.06）
+      if(owner&&owner.evil)
+        unrestDelta+=Math.min(0.03,this.templeLevel(v)*0.004); // 淫祠惑眾積民怨（封頂 +0.03）
+      else
+        unrestDelta-=Math.min(0.028,this.templeLevel(v)*0.002
+          +Math.max(0,this.incenseOf(v)-55)*0.0004); // 香火安民緩民怨（封頂 -0.028）
       if(this.calamity&&this.calamity.phase==='active')
       unrestDelta+=0.3*(this.calamity.intensity||1);
       v.unrest=Math.max(0,Math.min(100,v.unrest+unrestDelta));
@@ -6308,6 +6539,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
             clinic:this.infraLevel(v,'clinic'),
             road:this.infraLevel(v,'road')},
           academy:this.academyLevel(v),
+          temple:this.templeLevel(v),
+          incense:Math.round(this.incenseOf(v)),
           officials:Math.round(this.officialsOf(v)),
           corruption:Math.round(this.corruptionOf(v)),
           ownerName:owner?owner.name:null,ownerEvil:!!(owner&&owner.evil)};};
@@ -6352,6 +6585,18 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         academyDisciples:this.stats.academyDisciples||0,
         academyBuilt:this.stats.academyBuilt||0,
         academyDecayed:this.stats.academyDecayed||0,
+        templeAvg:towns.avgTemple,incenseAvg:Math.round(towns.avgIncense),
+        faithFactor:towns.faithFactor,
+        templeBuilt:this.stats.templeBuilt||0,
+        templeDecayed:this.stats.templeDecayed||0,
+        miracles:this.stats.miracles||0,
+        cultTroubles:this.stats.cultTroubles||0,
+        cultRaids:this.stats.cultRaids||0,
+        wishTop:(()=>{const top=[...(this.sects||[])]
+          .sort((a,b)=>(b.wishPower||0)-(a.wishPower||0))[0];
+          return top&&(top.wishPower||0)>=1
+            ?{name:top.name,evil:!!top.evil,
+              wishPower:Math.round(top.wishPower)}:null;})(),
     };
   }
 
@@ -6492,7 +6737,10 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     else infraMit=this.infraLevel(v,'water')*0.025
       +this.infraLevel(v,'reserve')*0.007;
     infraMit=Math.min(INFRA_MITIGATION_CAP,infraMit);
-    if(!owner)return Math.min(CLIMATE_MITIGATION_CAP,infraMit);
+    // 廟宇護城：正祠香火鼎盛偶減災（封頂 5%，合計仍夾 55%）；淫祠不護民
+    const faithMit=(owner&&owner.evil)?0:Math.min(FAITH_MITIGATION_CAP,
+      this.templeLevel(v)*0.006+Math.max(0,this.incenseOf(v)-60)*0.0005);
+    if(!owner)return Math.min(CLIMATE_MITIGATION_CAP,infraMit+faithMit);
     const counts=(profCounts&&profCounts[owner.id])||{};
     const alch=Math.max(counts['煉丹師']||0,owner.alchemists||0);
     const plant=counts['靈植師']||0;
@@ -6507,7 +6755,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     else
       mit=array+Math.min(0.15,plant*0.03+(b.herbGarden||0)*0.02);
     if(owner.evil)mit*=0.4; // 宗門減災打折，凡人設施不打折
-    return Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,mit+infraMit));
+    return Math.max(0,Math.min(CLIMATE_MITIGATION_CAP,mit+infraMit+faithMit));
   }
   /* 災害年機率（每聚落）：與天時、分區暴露、糧倉、民怨、
      人口密度連動；疫病在民怨高/擁擠/糧倉低/霪雨酷暑時易生。 */
@@ -7285,7 +7533,8 @@ climateDisasterLoss:0,climateMaxLossFrac:0,
 infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0,
 academyBuilt:0,academyDecayed:0,examsHeld:0,examCandidates:0,
 examTopScholars:0,corruptionCases:0,scholarMigrations:0,
-academyDisciples:0},w.stats);
+academyDisciples:0,templeBuilt:0,templeDecayed:0,miracles:0,
+cultTroubles:0,cultRaids:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -7351,6 +7600,7 @@ academyDisciples:0},w.stats);
         if(!Number.isFinite(s.arrayLevel))
           s.arrayLevel=Math.min(6,(s.disciples||0)/900+(s.wealth||0)/15000);
         s.arrayLevel=Math.max(0,Math.min(ARRAY_MAX,s.arrayLevel));
+        w.ensureSectFaith(s); // 舊存檔無願力池補 0、畸形值夾界
         if(!Number.isFinite(s.arrayMasters))s.arrayMasters=0;
         s.rankScore=w.sectRankScore(s);
         if(!Number.isInteger(s.rank)||s.rank<0||s.rank>3){
@@ -7429,7 +7679,7 @@ academyDisciples:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -8123,6 +8373,7 @@ if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價
 const townStatEl=$('stat-town');
 if(townStatEl){const tp=world.townPanelData();
 townStatEl.textContent='民生'+tp.avgWelfare+' · 📚'+tp.academyAvg.toFixed(1)
++' · ⛩'+tp.templeAvg.toFixed(1)
 +' · '+(tp.capital?'👑'+tp.capital.name:'未定都');}
 const climateStatEl=$('stat-climate');
 if(climateStatEl){const cp=world.climatePanelData();
@@ -8186,6 +8437,13 @@ townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity
 +' · 下屆第'+tp.exam.nextYear+'年（歷代科舉 '+tp.examsHeld+' 次 · 狀元 '
 +tp.topScholars+' 人 · 貪腐案 '+tp.corruptionCases+' · 士子遊學 '
 +tp.scholarMigrations+' · 書院薦才 '+tp.academyDisciples+'）'
++'｜⛩廟宇平均 '+tp.templeAvg.toFixed(1)+' · 香火 '+tp.incenseAvg
++' · 香火流入 ×'+tp.faithFactor.toFixed(3)
++(tp.wishTop?' · 願力最盛 '+(tp.wishTop.evil?'☠':'☯')+'【'+tp.wishTop.name
+  +'】'+tp.wishTop.wishPower:'')
++'（歷代興建 '+tp.templeBuilt+' · 荒廢 '+tp.templeDecayed
++' · ✨顯靈 '+tp.miracles+' · 🕯淫祠禍亂 '+tp.cultTroubles
++' · ⚔討伐淫祠 '+tp.cultRaids+'）'
 +'｜歷代升格 '+tp.promotions+' · 衰落 '+tp.demotions
 +' · 饑荒 '+tp.famines+' · 賑災安民 '+tp.reliefs
 +' · 民變 '+tp.uprisings+' · 流民遷徙 '+tp.migrations
@@ -8193,7 +8451,7 @@ townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity
 const townRow=t=>'<li>'+t.icon+' <b>'+t.name+'</b> <span class="meta">【'+t.tierName
 +'】人口 '+fmt(t.pop)+' · 民生 '+t.welfare+' · 民怨 '+t.unrest
 +' · 糧倉 '+t.granary+' · 💧'+t.infra.water+'🍚'+t.infra.reserve+'🌿'+t.infra.clinic+'🛤'+t.infra.road
-+' 📚'+t.academy+'·官'+t.officials
++' 📚'+t.academy+'·官'+t.officials+' ⛩'+t.temple+'·香'+t.incense
 +(t.ownerName?' · '+(t.ownerEvil?'☠':'☯')+'【'+t.ownerName+'】轄地':'')
 +'</span></li>';
 $('town-list').innerHTML=tp.top.map(townRow).join('')
