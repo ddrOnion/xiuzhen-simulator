@@ -411,6 +411,26 @@ const FAITH_AWAKEN_MIN=0.995,FAITH_AWAKEN_MAX=1.012; // 香火對弟子流入倍
 const FAITH_WISH_CAP=600;          // 宗門願力池封頂
 const FAITH_MITIGATION_CAP=0.05;   // 廟宇護城減災貢獻封頂
 
+/* 商隊鏢局・天下商路：每聚落鏢局 Lv.0–5（目標由階級/驛路/坊市/
+   民生/貪腐/轄地正邪決定，正道扶持護鏢、魔道勒索劫鏢；興建/
+   荒廢緩慢且有冷卻，確定性雜湊不耗 RNG），天下商路至多 24 條
+   連結聚落（依階級/距離確定性派生，舊存檔默默補齊），每條有
+   繁榮 0–100（向階級/坊市/民生/驛路目標漂移）與安全 0–100
+   （即時派生：驛路/鏢局/民生/民怨/轄地正邪/天時災年/人妖關係/
+   坊市衝擊/距離）。商隊往來成功助兩端民生/糧倉（糧倉低時賑糧
+   價值更高）與坊市繁榮，偶攜奇貨（靈藥/法寶材料）益宗門；被劫
+   只損貨物靈石（封頂、鏢局等級降損失），不傷人口。正道護鏢剿匪
+   得聲望善業，魔道/妖族劫鏢結惡業、人妖關係受損。效應皆封頂：
+   民生目標至多 +0.5、弟子流入倍率 0.997–1.010（合併仍夾
+   0.95–1.08）、單趟貨值至多 600 靈石、被劫率夾 2%–40%。
+   大事記僅首支商隊/重大劫案/剿匪/賑糧/奇貨，皆有冷卻。 */
+const ESCORT_MAX=5;
+const TRADE_ROUTE_CAP=24;          // 天下商路上限
+const TRADE_WELFARE_CAP=0.5;       // 商路對民生目標加成封頂
+const TRADE_AWAKEN_MIN=0.997,TRADE_AWAKEN_MAX=1.010; // 商路對弟子流入倍率封頂
+const TRADE_CARGO_CAP=600;         // 單趟商隊貨值封頂（靈石）
+const TRADE_ROB_MIN=0.02,TRADE_ROB_MAX=0.40; // 被劫率夾界
+
 /* 存檔格式版本：舊版/損壞存檔一律安全忽略，不崩潰 */
 const SAVE_VERSION = 1;
 const TILE_TYPE_KEYS = Object.keys(TERRAINS);   // 地形壓縮編碼（存檔用）
@@ -529,7 +549,9 @@ climateDisasterLoss:0,climateMaxLossFrac:0,
 infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0,
 academyBuilt:0,academyDecayed:0,examsHeld:0,examCandidates:0,
 examTopScholars:0,corruptionCases:0,scholarMigrations:0,academyDisciples:0,
-templeBuilt:0,templeDecayed:0,miracles:0,cultTroubles:0,cultRaids:0};
+templeBuilt:0,templeDecayed:0,miracles:0,cultTroubles:0,cultRaids:0,
+escortBuilt:0,escortDecayed:0,caravans:0,caravanSuccess:0,caravanRobbed:0,
+caravanRepels:0,caravanReliefs:0,rareGoods:0,caravanLoss:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
@@ -1484,8 +1506,10 @@ const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.2
 ?Math.max(EXAM_AWAKEN_MIN,Math.min(EXAM_AWAKEN_MAX,this.towns.examFactor)):1; // 書院興學，測靈根士子微增（封頂）
  const faithF=(this.towns&&Number.isFinite(this.towns.faithFactor))
 ?Math.max(FAITH_AWAKEN_MIN,Math.min(FAITH_AWAKEN_MAX,this.towns.faithFactor)):1; // 香火鼎盛，測靈根者微增（封頂）
+ const tradeF=(this.towns&&Number.isFinite(this.towns.tradeFactor))
+?Math.max(TRADE_AWAKEN_MIN,Math.min(TRADE_AWAKEN_MAX,this.towns.tradeFactor)):1; // 商路通達，測靈根者微增（封頂）
  const inflow=this.population()*0.00012*this.qi*recruit*this.dynasty.prosperity
- *Math.max(0.95,Math.min(1.08,townF*climateF*examF*faithF)); // 民生×天時×書院×香火合併再夾，避免回饋疊加失控
+ *Math.max(0.95,Math.min(1.08,townF*climateF*examF*faithF*tradeF)); // 民生×天時×書院×香火×商路合併再夾，避免回饋疊加失控
     this.pool[1]+=inflow; this.cumulative[1]+=Math.round(inflow); this.totalAwakened+=Math.round(inflow);
     const flow=(from,upRate,deathRate)=>{
       // 丹藥/法寶供給充足時，無名弟子突破率小幅提升（supplyBonus 上限 0.15）
@@ -5805,13 +5829,18 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       'academyBuilt','academyDecayed','examsHeld','examCandidates',
       'examTopScholars','corruptionCases','scholarMigrations',
       'academyDisciples','templeBuilt','templeDecayed','miracles',
-      'cultTroubles','cultRaids'])
+      'cultTroubles','cultRaids','escortBuilt','escortDecayed',
+      'caravans','caravanSuccess','caravanRobbed','caravanRepels',
+      'caravanReliefs','rareGoods','caravanLoss'])
     if(!Number.isFinite(this.stats[k]))this.stats[k]=0;
     if(!this.towns||typeof this.towns!=='object'||Array.isArray(this.towns))
     this.towns={capitalId:null,capitalSince:this.year,lastMigrationYear:-99,
         avgWelfare:55,avgUnrest:15,awakenFactor:1,
         avgAcademy:0,avgOfficials:50,avgCorruption:25,examFactor:1,
         avgTemple:0,avgIncense:40,faithFactor:1,
+        avgEscort:0,avgRouteProsperity:40,avgRouteSafety:50,tradeFactor:1,
+        tradeRoutes:[],lastCaravanLogYear:-999,lastRareGoodsYear:-999,
+        lastCaravanReliefYear:-999,
         lastScholarMigrationYear:-99,
         exam:{lastYear:null,lastTopName:null,lastTopTown:null,
           lastCandidates:0,lastQuality:0}};
@@ -5839,6 +5868,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       this.ensureInfra(v); // 水利/義倉/醫館/驛路（舊存檔依階級/民生推導）
       this.ensureAcademy(v); // 書院/官員/貪腐（舊存檔依階級/民生/國力推導）
       this.ensureFaith(v); // 廟宇/香火（舊存檔依階級/民生/書院/國力推導）
+      this.ensureEscort(v); // 鏢局（舊存檔依階級/驛路/民生/國力推導）
     }
     const towns=this.towns;
     let capital=(this.villages||[]).find(v=>v.id===towns.capitalId)||null;
@@ -5870,12 +5900,13 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     ex.lastQuality=Number.isFinite(ex.lastQuality)
       ?Math.max(0,Math.min(120,ex.lastQuality)):0;
     // 人口加權平均民生/民怨與弟子流入倍率（封頂）
-    let popSum=0,wSum=0,uSum=0,aSum=0,oSum=0,cSum=0,tSum=0,iSum=0;
+    let popSum=0,wSum=0,uSum=0,aSum=0,oSum=0,cSum=0,tSum=0,iSum=0,eSum=0;
     for(const v of this.villages||[]){
       popSum+=v.pop;wSum+=v.pop*v.welfare;uSum+=v.pop*v.unrest;
       aSum+=this.academyLevel(v);oSum+=v.pop*this.officialsOf(v);
       cSum+=v.pop*this.corruptionOf(v);
-      tSum+=this.templeLevel(v);iSum+=v.pop*this.incenseOf(v);}
+      tSum+=this.templeLevel(v);iSum+=v.pop*this.incenseOf(v);
+      eSum+=this.escortLevel(v);}
     towns.avgWelfare=popSum?wSum/popSum:55;
     towns.avgUnrest=popSum?uSum/popSum:15;
     towns.avgAcademy=(this.villages||[]).length
@@ -5891,6 +5922,17 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     towns.avgIncense=popSum?iSum/popSum:40;
     towns.faithFactor=Math.max(FAITH_AWAKEN_MIN,Math.min(FAITH_AWAKEN_MAX,
       1+(towns.avgIncense-45)*0.00012+(towns.avgTemple-1.8)*0.0015));
+    towns.avgEscort=(this.villages||[]).length
+      ?eSum/this.villages.length:0;
+    this.ensureTradeRoutes(); // 商路裁決/派生（舊存檔默默補齊，不耗 RNG）
+    const routes=towns.tradeRoutes;
+    towns.avgRouteProsperity=routes.length
+      ?routes.reduce((sum,r)=>sum+r.prosperity,0)/routes.length:40;
+    towns.avgRouteSafety=routes.length
+      ?routes.reduce((sum,r)=>sum+this.routeSafety(r),0)/routes.length:50;
+    towns.tradeFactor=Math.max(TRADE_AWAKEN_MIN,Math.min(TRADE_AWAKEN_MAX,
+      1+(towns.avgRouteProsperity-45)*0.00012
+      +(towns.avgRouteSafety-55)*0.00008+(towns.avgEscort-1.8)*0.0012));
     return towns;
   }
   /* 設施等級讀取（畸形/缺失安全回 0，供災害機率等純函數用） */
@@ -6349,6 +6391,329 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
       }
     }
   }
+  /* 鏢局等級讀取（畸形/缺失安全回 0） */
+  escortLevel(v){
+    const n=v?v.escort:0;
+    return Number.isFinite(n)?Math.max(0,Math.min(ESCORT_MAX,Math.floor(n))):0;
+  }
+  /* 鏢局補齊（確定性、不耗 RNG、不寫大事記）：舊存檔無欄位時依
+     階級/驛路/民生/國力推導（大城商旅多、鏢局較盛），已有值夾界。 */
+  ensureEscort(v){
+    const dyn=(this.dynasty&&Number.isFinite(this.dynasty.prosperity))
+      ?this.dynasty.prosperity:1;
+    if(!Number.isFinite(v.escort)){
+      const jitter=((((v.id||1)*2654435761^0x51ed270b)>>>0)%100)/100;
+      v.escort=Math.max(0,Math.min(ESCORT_MAX,Math.floor(
+        (v.tier||0)*0.55+this.infraLevel(v,'road')*0.22
+        +((v.welfare||55)-52)/36+(dyn-0.9)*1.1+jitter*0.9-0.45)));
+    }
+    v.escort=Math.max(0,Math.min(ESCORT_MAX,Math.floor(v.escort)));
+    if(!Number.isFinite(v.escortCooldownUntil))v.escortCooldownUntil=0;
+    return v.escort;
+  }
+  /* 鏢局目標等級：階級/驛路/坊市/民生為底，正道扶持護鏢、魔道
+     勒索壓制（鏢局凋零、劫案頻仍），貪腐傷商旅，王都商旅輻輳。 */
+  escortTarget(v){
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    const mkt=(this.market&&this.market.prosperity)||100;
+    const owner=this.townOwner(v);
+    const t=(v.tier||0)*0.55+this.infraLevel(v,'road')*0.22
+      +(dyn-0.9)*1.2+(mkt-100)/110+((v.welfare||55)-55)/60
+      -Math.max(0,this.corruptionOf(v)-45)*0.012
+      +(owner?(owner.evil?-0.85:0.35):0)+(v.tier===4?0.6:0)
+      +((v.unrest||0)>=65?-0.3:0);
+    return Math.max(0,Math.min(ESCORT_MAX,t));
+  }
+  /* 商路兩端聚落（失效回 null） */
+  routeEnds(r){
+    const a=(this.villages||[]).find(v=>v.id===r.aId);
+    const b=(this.villages||[]).find(v=>v.id===r.bId);
+    return a&&b&&a.id!==b.id?[a,b]:null;
+  }
+  /* 商路安全 0–100（即時派生、純函數不耗 RNG）：驛路/鏢局/民生
+     助之，民怨/魔道轄地/災年天時/坊市衝擊/路程遠傷之；妖族王庭
+     關係佳則邊境商路安、交惡則妖族劫鏢頻仍（人妖互市連結）。 */
+  routeSafety(r){
+    const ends=this.routeEnds(r);if(!ends)return 50;
+    const [a,b]=ends;
+    const road=(this.infraLevel(a,'road')+this.infraLevel(b,'road'))/2;
+    const escort=(this.escortLevel(a)+this.escortLevel(b))/2;
+    const welfare=((a.welfare||55)+(b.welfare||55))/2;
+    const unrest=((a.unrest||0)+(b.unrest||0))/2;
+    let align=0;
+    for(const v of ends){const o=this.townOwner(v);
+      if(o)align+=o.evil?-7:4;}
+    const ck=this.climate&&this.climate.kind;
+    const climateAdj={fair:6,normal:0,drought:-9,rain:-12,cold:-11,heat:-8}[ck]||0;
+    const demonAdj=this.demonCourt&&Number.isFinite(this.demonCourt.relation)
+      ?Math.max(-7,Math.min(6,this.demonCourt.relation*0.08)):0;
+    const dist=Math.hypot(a.x-b.x,a.y-b.y);
+    const shock=(this.market&&Number.isFinite(this.market.shock))
+      ?this.market.shock:0;
+    return Math.max(5,Math.min(97,40+road*4.5+escort*4.2
+      +(welfare-55)*0.22-unrest*0.22+align+climateAdj+demonAdj
+      -Math.max(0,dist-18)*0.35-shock*0.15));
+  }
+  /* 商路繁榮目標 0–100：階級/坊市/民生/驛路/鏢局為底，災年與
+     魔道轄地傷商，妖族互市關係佳助邊境貿易。 */
+  routeProsperityTarget(r){
+    const ends=this.routeEnds(r);if(!ends)return 40;
+    const [a,b]=ends;
+    const mkt=(this.market&&this.market.prosperity)||100;
+    const road=(this.infraLevel(a,'road')+this.infraLevel(b,'road'))/2;
+    const escort=(this.escortLevel(a)+this.escortLevel(b))/2;
+    let align=0;
+    for(const v of ends){const o=this.townOwner(v);
+      if(o)align+=o.evil?-6:3;}
+    const ck=this.climate&&this.climate.kind;
+    const climateAdj={fair:6,normal:0,drought:-8,rain:-9,cold:-8,heat:-7}[ck]||0;
+    const demonAdj=this.demonCourt&&Number.isFinite(this.demonCourt.relation)
+      ?Math.max(-5,Math.min(5,this.demonCourt.relation*0.05)):0;
+    return Math.max(3,Math.min(100,10+(a.tier+b.tier)*5.5
+      +(mkt-100)*0.16+(((a.welfare||55)+(b.welfare||55))/2-55)*0.3
+      +road*2.6+escort*1.8+align+climateAdj+demonAdj));
+  }
+  /* 商路派生（確定性、不耗 RNG、不寫大事記）：每處階級≥1 聚落連
+     向最近的更高階/同階大城，王都另連最近數城；去重、封頂 24 條。
+     舊存檔無商路時依現況默默補齊，起始繁榮取目標值，不薄於新世界。 */
+  deriveTradeRoutes(){
+    const vs=[...(this.villages||[])];
+    const seen=new Set(),routes=[];
+    const add=(a,b)=>{
+      if(!a||!b||a.id===b.id||routes.length>=TRADE_ROUTE_CAP)return;
+      const key=Math.min(a.id,b.id)+'-'+Math.max(a.id,b.id);
+      if(seen.has(key))return;seen.add(key);
+      const r={aId:a.id,bId:b.id,prosperity:40,trips:0,success:0,robbed:0,
+        lastYear:null};
+      r.prosperity=Math.round(this.routeProsperityTarget(r));
+      routes.push(r);};
+    const hubs=[...vs].sort((x,y)=>y.tier-x.tier||y.pop-x.pop);
+    for(const v of [...vs].sort((x,y)=>y.tier-x.tier||y.pop-x.pop)){
+      if(v.tier<1&&routes.length>=10)continue;
+      const cand=hubs.filter(h=>h.id!==v.id
+        &&(h.tier>v.tier||(h.tier===v.tier&&h.pop>v.pop)))
+        .sort((x,y)=>Math.hypot(x.x-v.x,x.y-v.y)
+          -Math.hypot(y.x-v.x,y.y-v.y))[0]
+        ||hubs.filter(h=>h.id!==v.id)
+          .sort((x,y)=>Math.hypot(x.x-v.x,x.y-v.y)
+            -Math.hypot(y.x-v.x,y.y-v.y))[0];
+      add(v,cand);
+    }
+    const capital=vs.find(v=>v.id===(this.towns&&this.towns.capitalId))
+      ||hubs[0];
+    if(capital)for(const h of hubs.filter(h=>h.id!==capital.id&&h.tier>=2)
+      .sort((x,y)=>Math.hypot(x.x-capital.x,x.y-capital.y)
+        -Math.hypot(y.x-capital.x,y.y-capital.y)).slice(0,4))add(capital,h);
+    return routes;
+  }
+  /* 商路裁決：畸形/失效/重複路線清除、欄位夾界；不足 6 條時
+     確定性補派生（舊存檔/損壞存檔皆安全，不刷大事記）。 */
+  ensureTradeRoutes(){
+    const towns=this.towns;
+    if(!Array.isArray(towns.tradeRoutes))towns.tradeRoutes=[];
+    const seen=new Set(),kept=[];
+    for(const r of towns.tradeRoutes){
+      if(!r||typeof r!=='object'||!this.routeEnds(r))continue;
+      const key=Math.min(r.aId,r.bId)+'-'+Math.max(r.aId,r.bId);
+      if(seen.has(key)||kept.length>=TRADE_ROUTE_CAP)continue;
+      seen.add(key);
+      r.prosperity=Number.isFinite(r.prosperity)
+        ?Math.max(0,Math.min(100,r.prosperity))
+        :Math.round(this.routeProsperityTarget(r));
+      for(const k of ['trips','success','robbed'])
+        r[k]=Number.isFinite(r[k])?Math.max(0,Math.round(r[k])):0;
+      if(r.success+r.robbed>r.trips)r.trips=r.success+r.robbed;
+      r.lastYear=Number.isFinite(r.lastYear)
+        ?Math.min(r.lastYear,this.year):null;
+      kept.push(r);
+    }
+    towns.tradeRoutes=kept;
+    if(kept.length<6){
+      for(const r of this.deriveTradeRoutes()){
+        const key=Math.min(r.aId,r.bId)+'-'+Math.max(r.aId,r.bId);
+        if(seen.has(key)||kept.length>=TRADE_ROUTE_CAP)continue;
+        seen.add(key);kept.push(r);
+      }
+    }
+    for(const k of ['lastCaravanLogYear','lastRareGoodsYear',
+      'lastCaravanReliefYear'])
+      if(!Number.isFinite(towns[k]))towns[k]=-999;
+    return towns.tradeRoutes;
+  }
+  /* 商路確定性雜湊 0..1（不耗 RNG，鹽值區分往來/被劫/奇貨等） */
+  routeRoll(r,salt){
+    let h=(Math.imul(Math.min(r.aId,r.bId),2654435761)
+      ^Math.imul(Math.max(r.aId,r.bId),40503)
+      ^Math.imul(this.year+1,2246822519)
+      ^Math.imul(salt||1,3266489917))>>>0;
+    h^=h>>>16;h=Math.imul(h,0x21f0aaad);h^=h>>>15;
+    h=Math.imul(h,0x735a2d97);h^=h>>>15;
+    return (h>>>0)/4294967296;
+  }
+  /* 商隊鏢局年結算（townYear 內）：鏢局興建/荒廢同廟宇節奏；
+     各商路繁榮向目標漂移，商隊依繁榮/驛路機率往來（確定性
+     雜湊）：成功助兩端民生/糧倉（低糧時賑糧加倍）與坊市、偶攜
+     奇貨益轄地宗門；被劫只損貨值（鏢局降損失、不傷人口），
+     山匪/魔道/妖族依轄地與人妖關係判定，正道護鏢剿匪可擊退
+     劫匪（計成功）得聲望善業，魔道劫鏢得贓結惡業、妖族劫鏢
+     損人妖關係。災年天時經安全/繁榮目標壓低往來並提高被劫率。 */
+  tradeYear(){
+    const towns=this.ensureTownState();
+    const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
+    for(const v of this.villages||[]){
+      this.ensureEscort(v);
+      const owner=this.townOwner(v);
+      const level=v.escort,target=this.escortTarget(v);
+      const roll=this.climateRoll(v,271);
+      if(level<target-0.6&&this.year>=(v.escortCooldownUntil||0)
+        &&roll<0.045+(target-level)*0.03){
+        v.escort=level+1;v.escortCooldownUntil=this.year+12;
+        this.stats.escortBuilt=(this.stats.escortBuilt||0)+1;
+        if(v.escort>=ESCORT_MAX||(v.tier===4&&v.escort>=4))
+          this.log('🛡 鏢局興盛：'+v.name+'【鏢局】擴至 Lv.'+v.escort
+            +'，鏢師雲集、商旅爭相託鏢，往來商路為之安靖。','good');
+      }else if(level>target+1.2){
+        const decayP=0.03+((v.unrest||0)>=60?0.03:0)
+          +(dyn<0.88?0.025:0)+(owner&&owner.evil?0.02:0);
+        if(roll<decayP){
+          v.escort=level-1;
+          this.stats.escortDecayed=(this.stats.escortDecayed||0)+1;
+          if(level>=4)
+            this.log('🏚 鏢局凋零：'+v.name+'【鏢局】鏢師星散，降至 Lv.'
+              +v.escort+'，商旅聞之裹足。','bad');
+        }
+      }
+    }
+    for(const r of towns.tradeRoutes){
+      const ends=this.routeEnds(r);if(!ends)continue;
+      const [a,b]=ends;
+      r.prosperity=Math.max(0,Math.min(100,r.prosperity
+        +(this.routeProsperityTarget(r)-r.prosperity)*0.08
+        +(this.routeRoll(r,277)-0.5)*1.6));
+      const roadAvg=(this.infraLevel(a,'road')
+        +this.infraLevel(b,'road'))/2;
+      const escortAvg=(this.escortLevel(a)+this.escortLevel(b))/2;
+      const tripP=Math.max(0.03,Math.min(0.32,
+        0.05+r.prosperity/650+roadAvg*0.014+escortAvg*0.008));
+      if(this.routeRoll(r,281)>=tripP)continue;
+      const first=(this.stats.caravans||0)===0;
+      this.stats.caravans=(this.stats.caravans||0)+1;
+      r.trips++;r.lastYear=this.year;
+      const price=(this.market&&Number.isFinite(this.market.priceIndex))
+        ?this.market.priceIndex:1;
+      const cargo=Math.min(TRADE_CARGO_CAP,Math.round(
+        (45+r.prosperity*2.1+(a.tier+b.tier)*34)*price));
+      const safety=this.routeSafety(r);
+      const robP=Math.max(TRADE_ROB_MIN,Math.min(TRADE_ROB_MAX,
+        (100-safety)/100*0.42-escortAvg*0.012));
+      const robbed=this.routeRoll(r,283)<robP;
+      // 正道護鏢剿匪：轄地正道（或天下最強正道）依鏢局/安全擊退劫匪
+      let guard=null;
+      for(const v of ends){const o=this.townOwner(v);
+        if(o&&!o.evil&&(!guard||(o.prestige||0)>(guard.prestige||0)))guard=o;}
+      if(!guard)guard=(this.sects||[]).filter(x=>!x.evil)
+        .sort((x,y)=>(y.prestige||0)-(x.prestige||0))[0]||null;
+      const repelled=robbed&&guard
+        &&this.routeRoll(r,293)<Math.min(0.55,0.12+escortAvg*0.07
+          +safety*0.002);
+      if(!robbed||repelled){
+        this.stats.caravanSuccess=(this.stats.caravanSuccess||0)+1;
+        r.success++;
+        if(repelled){
+          this.stats.caravanRepels=(this.stats.caravanRepels||0)+1;
+          guard.fame=(guard.fame||0)+1;this.addKarma(guard,1.5,0);
+          if(this.year-towns.lastCaravanLogYear>=15){
+            towns.lastCaravanLogYear=this.year;
+            this.log('⚔ 護鏢剿匪：'+a.name+'⇄'+b.name
+              +'商隊途中遇劫，【'+guard.name
+              +'】修士與鏢師合力擊退劫匪、貨物無損，商旅稱頌。','good');
+          }
+        }
+        let relief=false;
+        for(const v of ends){
+          const lowGrain=(v.granary||0)<38;
+          if(lowGrain)relief=true;
+          v.granary=Math.min(100,(v.granary||0)
+            +(lowGrain?2+(38-(v.granary||0))*0.12:0.8)); // 低糧時賑糧價值更高（封頂約 +6.5）
+          v.welfare=Math.min(TOWN_WELFARE_MAX,(v.welfare||55)
+            +Math.min(0.18,0.04+r.prosperity/600));
+          v.unrest=Math.max(0,(v.unrest||0)-0.4);
+        }
+        if(this.market){
+          this.market.prosperity=Math.min(230,
+            this.market.prosperity+0.05+r.prosperity/1200);
+          this.stats.marketVolume=(this.stats.marketVolume||0)+cargo;
+        }
+        if(relief){
+          this.stats.caravanReliefs=(this.stats.caravanReliefs||0)+1;
+          const hungry=ends.find(v=>(v.granary||0)<36);
+          if(hungry&&this.year-towns.lastCaravanReliefYear>=20){
+            towns.lastCaravanReliefYear=this.year;
+            this.log('🐎 商隊賑糧：'+a.name+'⇄'+b.name
+              +'商隊滿載糧秣抵達，'+hungry.name
+              +'糧倉得補、米價回落，百姓感念商旅義舉。','good');
+          }
+        }
+        // 奇貨：偶攜靈藥/法寶材料，益目的地轄地宗門（封頂小量）
+        if(this.routeRoll(r,307)<0.03){
+          const ownerB=this.townOwner(b)||this.townOwner(a);
+          if(ownerB){
+            this.stats.rareGoods=(this.stats.rareGoods||0)+1;
+            const herb=this.routeRoll(r,311)<0.6;
+            if(herb)ownerB.pills=(ownerB.pills||0)+3;
+            else ownerB.artifacts=(ownerB.artifacts||0)+1;
+            if(this.year-towns.lastRareGoodsYear>=25){
+              towns.lastRareGoodsYear=this.year;
+              this.log('🎁 商隊奇貨：'+a.name+'⇄'+b.name+'商隊攜來'
+                +(herb?'珍稀靈藥':'法寶材料')+'，【'+ownerB.name
+                +'】重金購得，坊市傳為佳話。','good');
+            }
+          }
+        }
+        if(first)this.log('🐎 天下商路開通：首支商隊自'+a.name+'啟程、'
+          +'平安抵達'+b.name+'，貨值 '+cargo.toLocaleString()
+          +' 靈石，郡縣通商自此漸興。','major');
+      }else{
+        this.stats.caravanRobbed=(this.stats.caravanRobbed||0)+1;
+        r.robbed++;
+        const loss=Math.min(cargo,Math.round(cargo
+          *(0.35+this.routeRoll(r,313)*0.35)
+          *(1-escortAvg*0.06)));
+        this.stats.caravanLoss=(this.stats.caravanLoss||0)+loss;
+        for(const v of ends){
+          v.unrest=Math.min(100,(v.unrest||0)+0.8);
+          v.welfare=Math.max(TOWN_WELFARE_MIN,(v.welfare||55)-0.2);
+        }
+        if(this.market){
+          this.market.shock=Math.min(60,(this.market.shock||0)+1);
+          this.market.prosperity=Math.max(30,this.market.prosperity-0.3);
+        }
+        // 劫匪判定：魔道轄地多魔修劫鏢；人妖交惡時妖族劫鏢；餘為山匪
+        const evilOwner=ends.map(v=>this.townOwner(v)).find(o=>o&&o.evil);
+        const demonRob=!evilOwner&&this.demonCourt
+          &&Number.isFinite(this.demonCourt.relation)
+          &&this.demonCourt.relation<-20&&this.routeRoll(r,317)<0.4;
+        let robber='山匪';
+        if(evilOwner){
+          robber='【'+evilOwner.name+'】魔修';
+          evilOwner.wealth=(evilOwner.wealth||0)+Math.round(loss*0.5);
+          this.addKarma(evilOwner,0,4);
+        }else if(demonRob){
+          robber='妖族';
+          this.demonCourt.relation=Math.max(DEMON_RELATION_MIN,
+            this.demonCourt.relation-2);
+          const emp=this.demonEmperor?this.demonEmperor():null;
+          if(emp)this.addKarma(emp,0,4);
+        }
+        if(loss>=240&&this.year-towns.lastCaravanLogYear>=12){
+          towns.lastCaravanLogYear=this.year;
+          this.log('🏴 商隊被劫：'+a.name+'⇄'+b.name+'商隊遭'+robber
+            +'劫掠，損失貨值 '+loss.toLocaleString()
+            +' 靈石，商旅震恐、坊市受衝擊。','bad');
+        }
+      }
+    }
+  }
   townWelfareTarget(v){
     const dyn=(this.dynasty&&this.dynasty.prosperity)||1;
     const mkt=(this.market&&this.market.prosperity)||100;
@@ -6367,9 +6732,12 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     const officialsBonus=Math.min(EXAM_WELFARE_CAP,
       Math.max(0,this.officialsOf(v)-60)*0.025)
       -Math.min(0.7,Math.max(0,this.corruptionOf(v)-45)*0.014); // 清廉吏治助民生，貪腐傷之（封頂）
+    const tradeBonus=Math.max(-0.2,Math.min(TRADE_WELFARE_CAP,
+      this.escortLevel(v)*0.055
+      +(((this.towns&&this.towns.avgRouteProsperity)||45)-45)*0.004)); // 商路通商助民生（封頂）
     return Math.max(TOWN_WELFARE_MIN,Math.min(TOWN_WELFARE_MAX,
       42+dyn*16+Math.min(14,mkt/100*9)+Math.min(3,v.tier)*2.5+infraBonus
-      +officialsBonus+faithBonus
+      +officialsBonus+faithBonus+tradeBonus
     -Math.min(1,v.pop/v.capacity)*10+v.granary*0.08
       +(owner?(owner.evil?-7:6+Math.min(4,owner.arrayLevel||0)):0)
       +(v.tier===4?6:0)+calamity));
@@ -6386,6 +6754,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     this.academyYear(); // 書院興廢/官員貪腐漂移/貪腐案/士子遊學/書院薦才
     this.examYear(); // 科舉（每 3 年）：新科進士注入，官員質素提升
     this.faithYear(); // 香火信仰：廟宇興廢/香火漂移/供奉願力/顯靈/淫祠禍亂
+    this.tradeYear(); // 商隊鏢局：鏢局興廢/商路繁榮/商隊往來被劫剿匪
     for(const v of this.villages){
       const owner=this.townOwner(v);
       // 階級升降（遲滯：降級門檻 72%、升降間隔至少 30 年；
@@ -6539,7 +6908,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
             clinic:this.infraLevel(v,'clinic'),
             road:this.infraLevel(v,'road')},
           academy:this.academyLevel(v),
-          temple:this.templeLevel(v),
+          temple:this.templeLevel(v),escort:this.escortLevel(v),
           incense:Math.round(this.incenseOf(v)),
           officials:Math.round(this.officialsOf(v)),
           corruption:Math.round(this.corruptionOf(v)),
@@ -6592,6 +6961,27 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         miracles:this.stats.miracles||0,
         cultTroubles:this.stats.cultTroubles||0,
         cultRaids:this.stats.cultRaids||0,
+        escortAvg:towns.avgEscort,
+        routeProsperityAvg:Math.round(towns.avgRouteProsperity),
+        routeSafetyAvg:Math.round(towns.avgRouteSafety),
+        tradeFactor:towns.tradeFactor,
+        routeCount:towns.tradeRoutes.length,
+        topRoutes:[...towns.tradeRoutes]
+          .sort((x,y)=>y.prosperity-x.prosperity).slice(0,5)
+          .map(r=>{const ends=this.routeEnds(r);return {
+            aName:ends?ends[0].name:'?',bName:ends?ends[1].name:'?',
+            prosperity:Math.round(r.prosperity),
+            safety:Math.round(this.routeSafety(r)),
+            trips:r.trips,success:r.success,robbed:r.robbed};}),
+        escortBuilt:this.stats.escortBuilt||0,
+        escortDecayed:this.stats.escortDecayed||0,
+        caravans:this.stats.caravans||0,
+        caravanSuccess:this.stats.caravanSuccess||0,
+        caravanRobbed:this.stats.caravanRobbed||0,
+        caravanRepels:this.stats.caravanRepels||0,
+        caravanReliefs:this.stats.caravanReliefs||0,
+        rareGoods:this.stats.rareGoods||0,
+        caravanLoss:this.stats.caravanLoss||0,
         wishTop:(()=>{const top=[...(this.sects||[])]
           .sort((a,b)=>(b.wishPower||0)-(a.wishPower||0))[0];
           return top&&(top.wishPower||0)>=1
@@ -7534,7 +7924,9 @@ infraBuilt:0,infraDamaged:0,infraDecayed:0,infraReliefs:0,
 academyBuilt:0,academyDecayed:0,examsHeld:0,examCandidates:0,
 examTopScholars:0,corruptionCases:0,scholarMigrations:0,
 academyDisciples:0,templeBuilt:0,templeDecayed:0,miracles:0,
-cultTroubles:0,cultRaids:0},w.stats);
+cultTroubles:0,cultRaids:0,escortBuilt:0,escortDecayed:0,caravans:0,
+caravanSuccess:0,caravanRobbed:0,caravanRepels:0,caravanReliefs:0,
+rareGoods:0,caravanLoss:0},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -7679,7 +8071,7 @@ cultTroubles:0,cultRaids:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -8373,7 +8765,7 @@ if(marketEl)marketEl.textContent=Math.round(world.market.prosperity)+' · 物價
 const townStatEl=$('stat-town');
 if(townStatEl){const tp=world.townPanelData();
 townStatEl.textContent='民生'+tp.avgWelfare+' · 📚'+tp.academyAvg.toFixed(1)
-+' · ⛩'+tp.templeAvg.toFixed(1)
++' · ⛩'+tp.templeAvg.toFixed(1)+' · 🐎'+tp.routeProsperityAvg
 +' · '+(tp.capital?'👑'+tp.capital.name:'未定都');}
 const climateStatEl=$('stat-climate');
 if(climateStatEl){const cp=world.climatePanelData();
@@ -8444,6 +8836,16 @@ townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity
 +'（歷代興建 '+tp.templeBuilt+' · 荒廢 '+tp.templeDecayed
 +' · ✨顯靈 '+tp.miracles+' · 🕯淫祠禍亂 '+tp.cultTroubles
 +' · ⚔討伐淫祠 '+tp.cultRaids+'）'
++'｜🐎商路 '+tp.routeCount+' 條 · 繁榮 '+tp.routeProsperityAvg
++' · 安全 '+tp.routeSafetyAvg+' · 🛡鏢局平均 '+tp.escortAvg.toFixed(1)
++' · 商路流入 ×'+tp.tradeFactor.toFixed(3)
++(tp.topRoutes.length?' · 繁盛商路 '+tp.topRoutes.slice(0,3)
+  .map(r=>r.aName+'⇄'+r.bName+'（繁'+r.prosperity+'安'+r.safety+'）')
+  .join('、'):'')
++'（歷代商隊 '+tp.caravans+' · 成功 '+tp.caravanSuccess
++' · 被劫 '+tp.caravanRobbed+' · ⚔剿匪 '+tp.caravanRepels
++' · 賑糧 '+tp.caravanReliefs+' · 🎁奇貨 '+tp.rareGoods
++' · 鏢局興建 '+tp.escortBuilt+' · 荒廢 '+tp.escortDecayed+'）'
 +'｜歷代升格 '+tp.promotions+' · 衰落 '+tp.demotions
 +' · 饑荒 '+tp.famines+' · 賑災安民 '+tp.reliefs
 +' · 民變 '+tp.uprisings+' · 流民遷徙 '+tp.migrations
@@ -8451,7 +8853,7 @@ townEl.textContent=(tp.dynastyName?tp.dynastyName+'國力 '+tp.dynastyProsperity
 const townRow=t=>'<li>'+t.icon+' <b>'+t.name+'</b> <span class="meta">【'+t.tierName
 +'】人口 '+fmt(t.pop)+' · 民生 '+t.welfare+' · 民怨 '+t.unrest
 +' · 糧倉 '+t.granary+' · 💧'+t.infra.water+'🍚'+t.infra.reserve+'🌿'+t.infra.clinic+'🛤'+t.infra.road
-+' 📚'+t.academy+'·官'+t.officials+' ⛩'+t.temple+'·香'+t.incense
++' 📚'+t.academy+'·官'+t.officials+' ⛩'+t.temple+'·香'+t.incense+' 🛡'+t.escort
 +(t.ownerName?' · '+(t.ownerEvil?'☠':'☯')+'【'+t.ownerName+'】轄地':'')
 +'</span></li>';
 $('town-list').innerHTML=tp.top.map(townRow).join('')

@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -2594,5 +2594,229 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + (tp.wishTop ? ' 願力最盛 ' + tp.wishTop.name + tp.wishTop.wishPower : '')
     + '）');
 }
+
+/* 商隊鏢局・天下商路：鏢局/商路有界、往來被劫剿匪、舊存檔推導 */
+{
+  const tp = world.townPanelData();
+  for (const v of world.villages)
+    assert(Number.isInteger(v.escort) && v.escort >= 0
+      && v.escort <= ESCORT_MAX, '鏢局等級有界 ' + v.name);
+  assert(tp.routeCount >= 6 && tp.routeCount <= TRADE_ROUTE_CAP,
+    '商路條數有界（' + tp.routeCount + '）');
+  assert(tp.escortAvg >= 0 && tp.escortAvg <= ESCORT_MAX
+    && tp.routeProsperityAvg >= 0 && tp.routeProsperityAvg <= 100
+    && tp.routeSafetyAvg >= 5 && tp.routeSafetyAvg <= 97,
+    '商路面版平均有界');
+  assert(tp.tradeFactor >= TRADE_AWAKEN_MIN
+    && tp.tradeFactor <= TRADE_AWAKEN_MAX,
+    '商路弟子流入倍率封頂（' + tp.tradeFactor.toFixed(4) + '）');
+  assert(tp.top.every(x => x.escort >= 0 && x.escort <= ESCORT_MAX),
+    '面板城鎮列含鏢局');
+  assert(tp.topRoutes.length > 0 && tp.topRoutes.every(r =>
+    r.prosperity >= 0 && r.prosperity <= 100
+    && r.safety >= 5 && r.safety <= 97
+    && r.success + r.robbed === r.trips), '繁盛商路列有界且往來結算一致');
+  assert(tp.caravanSuccess + tp.caravanRobbed === tp.caravans,
+    '商隊成功+被劫=往來總數');
+  assert(tp.caravanLoss >= 0 && tp.caravanRepels <= tp.caravanSuccess,
+    '被劫損失/剿匪統計有界');
+  if (world.year >= 1000) {
+    assert(tp.caravans > 0 && tp.caravanSuccess > tp.caravanRobbed
+      && tp.caravanRobbed > 0,
+      '商隊確有往來且成功多於被劫（往來 ' + tp.caravans
+      + ' 成功 ' + tp.caravanSuccess + ' 被劫 ' + tp.caravanRobbed + '）');
+    assert(tp.escortAvg > 0.8 && tp.escortAvg < 4.4
+      && tp.routeProsperityAvg > 25 && tp.routeProsperityAvg < 96,
+      '鏢局/商路繁榮平均合理（鏢 ' + tp.escortAvg.toFixed(2)
+      + ' 繁 ' + tp.routeProsperityAvg + ' 安 ' + tp.routeSafetyAvg + '）');
+  }
+  assert(cur[1] > cur[2] && cur[2] > cur[3] && cur[3] > cur[4],
+    '商隊鏢局下金字塔分布不變');
+  // ensure/panel/派生不耗 RNG；routeRoll 分佈均勻
+  const rngState = world.rng.state;
+  world.ensureTownState(); world.townPanelData();
+  world.escortTarget(world.villages[0]);
+  world.routeSafety(world.towns.tradeRoutes[0]);
+  world.routeProsperityTarget(world.towns.tradeRoutes[0]);
+  world.deriveTradeRoutes();
+  assert(world.rng.state === rngState, '商路推導/面板不耗 RNG');
+  {
+    const probe = new World('trade-roll');
+    let sum = 0, n = 0;
+    for (let y = 0; y < 500; y++) {
+      probe.year = y;
+      for (const r of probe.towns.tradeRoutes) {
+        sum += probe.routeRoll(r, 281); n++;
+      }
+    }
+    assert(sum / n > 0.42 && sum / n < 0.58,
+      '商路雜湊分佈均勻（均值 ' + (sum / n).toFixed(3) + '）');
+  }
+  // 安全派生：鏢局/驛路助之，魔道轄地/災年天時傷之，人妖關係佳助之
+  const safe = new World('trade-safety');
+  safe.ensureClimateState(); safe.climate.kind = 'normal';
+  const sr = safe.towns.tradeRoutes[0];
+  const [sa, sb] = safe.routeEnds(sr);
+  for (const v of [sa, sb]) {
+    Object.assign(v, { welfare: 60, unrest: 10, escort: 0 });
+    v.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+    safe.tile(v.x, v.y).sectId = null;
+  }
+  safe.market.shock = 0; safe.demonCourt = null;
+  const baseSafety = safe.routeSafety(sr);
+  for (const v of [sa, sb]) { v.escort = 5; v.infra.road = 5; }
+  assert(safe.routeSafety(sr) > baseSafety + 25,
+    '鏢局/驛路提升商路安全（' + baseSafety.toFixed(0)
+    + '→' + safe.routeSafety(sr).toFixed(0) + '）');
+  const evilFake = { id: 99011, name: '試劫鏢魔宗', evil: true,
+    prestige: 10, fame: 0, wealth: 0, karmaGood: 0, karmaBad: 0,
+    disciples: 100, territory: new Set(), arrayLevel: 0, wishPower: 0 };
+  safe.sects.push(evilFake);
+  safe._sectMap = new Map(safe.sects.map(x => [x.id, x]));
+  const guardedSafety = safe.routeSafety(sr);
+  for (const v of [sa, sb]) safe.tile(v.x, v.y).sectId = evilFake.id;
+  assert(safe.routeSafety(sr) < guardedSafety - 8, '魔道轄地商路較危');
+  for (const v of [sa, sb]) safe.tile(v.x, v.y).sectId = null;
+  safe.climate.kind = 'rain';
+  assert(safe.routeSafety(sr) < guardedSafety - 8, '災年天時商路較危');
+  safe.climate.kind = 'normal';
+  safe.demonCourt = { relation: 80 };
+  const friendlySafety = safe.routeSafety(sr);
+  safe.demonCourt = { relation: -80 };
+  assert(friendlySafety > safe.routeSafety(sr) + 8,
+    '人妖關係佳商路較安、交惡較危');
+  // 鏢局興建與荒廢
+  const build = new World('escort-build');
+  const bv = build.villages[0];
+  Object.assign(bv, { tier: 4, welfare: 85, unrest: 0, escort: 0,
+    escortCooldownUntil: 0, corruption: 5 });
+  bv.infra = { water: 5, reserve: 5, clinic: 5, road: 5 };
+  for (const v of build.villages.slice(1)) v.escortCooldownUntil = 99999;
+  build.dynasty.prosperity = 1.2; build.market.prosperity = 140;
+  let builtYear = null;
+  for (let y = 0; y < 80 && builtYear === null; y++) {
+    build.year++; build.tradeYear();
+    if (build.stats.escortBuilt > 0) builtYear = build.year;
+  }
+  assert(builtYear !== null && bv.escort === 1, '高目標城鎮鏢局確有興建');
+  assert(bv.escortCooldownUntil === builtYear + 12, '鏢局興建後冷卻 12 年');
+  const decay = new World('escort-decay');
+  const dv = decay.villages[0];
+  Object.assign(dv, { tier: 0, welfare: 25, unrest: 80, escort: 5,
+    corruption: 90 });
+  dv.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+  for (const v of decay.villages.slice(1)) v.escort = 0;
+  decay.dynasty.prosperity = 0.8; decay.market.prosperity = 70;
+  for (let y = 0; y < 200; y++) { decay.year++; decay.tradeYear(); }
+  assert(decay.stats.escortDecayed > 0 && dv.escort < 5,
+    '低目標城鎮鏢局荒廢（衰敗 ' + decay.stats.escortDecayed + '）');
+  // 商隊成功與賑糧：商路安靖、糧倉低，成功往來補糧
+  const okW = new World('caravan-success');
+  okW.ensureClimateState(); okW.climate.kind = 'fair';
+  for (const v of okW.villages) {
+    Object.assign(v, { welfare: 80, unrest: 0, escort: 5, granary: 10 });
+    v.infra = { water: 5, reserve: 5, clinic: 5, road: 5 };
+    okW.tile(v.x, v.y).sectId = null;
+  }
+  okW.market.shock = 0; okW.demonCourt = null;
+  for (let y = 0; y < 60 && okW.stats.caravanReliefs === 0; y++) {
+    okW.year++;
+    for (const v of okW.villages) v.granary = Math.min(v.granary, 20);
+    okW.tradeYear();
+  }
+  assert(okW.stats.caravans > 0 && okW.stats.caravanSuccess > 0,
+    '安靖商路商隊確有成功往來');
+  assert(okW.stats.caravanReliefs > 0, '低糧城鎮商隊賑糧');
+  assert(okW.villages.every(v => v.welfare <= TOWN_WELFARE_MAX
+    && v.granary <= 100), '商隊成功效應有界');
+  // 商隊被劫：魔道轄地、災年、無鏢局，只損貨值不傷人口，魔道得贓結惡業
+  const robW = new World('caravan-robbed');
+  robW.ensureClimateState(); robW.climate.kind = 'rain';
+  const robEvil = { id: 99012, name: '試劫鏢魔宗二', evil: true,
+    prestige: 10, fame: 0, wealth: 0, karmaGood: 0, karmaBad: 0,
+    disciples: 100, territory: new Set(), arrayLevel: 0, wishPower: 0,
+    pills: 0, artifacts: 0 };
+  robW.sects = [robEvil];
+  robW._sectMap = new Map([[robEvil.id, robEvil]]);
+  for (const v of robW.villages) {
+    Object.assign(v, { welfare: 25, unrest: 90, escort: 0 });
+    v.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+    robW.tile(v.x, v.y).sectId = robEvil.id;
+  }
+  robW.market.shock = 60; robW.demonCourt = null;
+  const popBefore = robW.population();
+  for (let y = 0; y < 200 && robW.stats.caravanRobbed === 0; y++) {
+    robW.year++; robW.tradeYear();
+  }
+  assert(robW.stats.caravanRobbed > 0 && robW.stats.caravanLoss > 0,
+    '危險商路商隊確有被劫（損失 ' + robW.stats.caravanLoss + '）');
+  assert(robW.population() === popBefore, '商隊被劫不傷人口');
+  assert(robEvil.wealth > 0 && robEvil.karmaBad > 0,
+    '魔道劫鏢得贓並結惡業');
+  // 舊存檔：刪鏢局/商路欄位，載入推導不刷事件/不給功德/不選主角
+  const legacy = JSON.parse(world.toSaveString());
+  for (const v of legacy.villages) {
+    delete v.escort; delete v.escortCooldownUntil;
+  }
+  if (legacy.towns) {
+    delete legacy.towns.tradeRoutes; delete legacy.towns.avgEscort;
+    delete legacy.towns.avgRouteProsperity;
+    delete legacy.towns.avgRouteSafety; delete legacy.towns.tradeFactor;
+    delete legacy.towns.lastCaravanLogYear;
+    delete legacy.towns.lastRareGoodsYear;
+    delete legacy.towns.lastCaravanReliefYear;
+  }
+  for (const k of Object.keys(legacy.stats))
+    if (/^(escort|caravan|rareGoods)/.test(k)) delete legacy.stats[k];
+  legacy.merit = 41;
+  const basinIdBefore = legacy.basin ? legacy.basin.id : null;
+  const tradeLogsBefore = legacy.events
+    .filter(e => /商隊|商路開通|鏢局|護鏢剿匪/.test(e.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.villages.every(v => Number.isInteger(v.escort)
+    && v.escort >= 0 && v.escort <= ESCORT_MAX),
+    '舊存檔鏢局可依階級/驛路/民生/國力推導');
+  const lp0 = loaded.townPanelData();
+  assert(lp0.routeCount >= 6 && lp0.routeCount <= TRADE_ROUTE_CAP
+    && lp0.escortAvg > 0.5 && lp0.escortAvg < 4.4
+    && lp0.routeProsperityAvg > 15 && lp0.routeProsperityAvg < 96,
+    '舊存檔推導商路/鏢局不薄於新世界量級（路 ' + lp0.routeCount
+    + ' 鏢 ' + lp0.escortAvg.toFixed(2)
+    + ' 繁 ' + lp0.routeProsperityAvg + '）');
+  assert(loaded.merit === 41, '舊存檔載入不給功德（商路）');
+  assert((loaded.basin ? loaded.basin.id : null) === basinIdBefore,
+    '舊存檔載入不選/不換主角（商路）');
+  assert(loaded.events
+    .filter(e => /商隊|商路開通|鏢局|護鏢剿匪/.test(e.text)).length
+    === tradeLogsBefore, '舊存檔載入不刷商路大事記');
+  for (let y = 0; y < 30; y++) loaded.tick();
+  const lp = loaded.townPanelData();
+  assert(loaded.villages.every(v => v.escort >= 0
+    && v.escort <= ESCORT_MAX
+    && v.welfare >= TOWN_WELFARE_MIN && v.welfare <= TOWN_WELFARE_MAX)
+    && lp.caravanSuccess + lp.caravanRobbed === lp.caravans,
+    '舊存檔續演商路不變量成立（商隊 ' + lp.caravans + '）');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.villages.every((v, i) =>
+    v.escort === loaded.villages[i].escort)
+    && reloaded.towns.tradeRoutes.length
+      === loaded.towns.tradeRoutes.length
+    && reloaded.towns.tradeRoutes.every((r, i) =>
+      r.aId === loaded.towns.tradeRoutes[i].aId
+      && r.bId === loaded.towns.tradeRoutes[i].bId
+      && Math.abs(r.prosperity
+        - loaded.towns.tradeRoutes[i].prosperity) < 0.01
+      && r.trips === loaded.towns.tradeRoutes[i].trips),
+    '商隊鏢局 round-trip 一致');
+  console.log('商隊鏢局通過（鏢局平均 ' + tp.escortAvg.toFixed(2)
+    + ' 商路 ' + tp.routeCount + ' 條 繁榮 ' + tp.routeProsperityAvg
+    + ' 安全 ' + tp.routeSafetyAvg
+    + ' 流入×' + tp.tradeFactor.toFixed(4)
+    + ' 商隊 ' + tp.caravans + ' 成功 ' + tp.caravanSuccess
+    + ' 被劫 ' + tp.caravanRobbed + ' 剿匪 ' + tp.caravanRepels
+    + ' 賑糧 ' + tp.caravanReliefs + ' 奇貨 ' + tp.rareGoods
+    + ' 損失 ' + tp.caravanLoss + '）');
+}
+
 
 console.log('ALL ASSERTIONS PASSED');
