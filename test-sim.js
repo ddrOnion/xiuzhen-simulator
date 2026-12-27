@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -2818,5 +2818,259 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 損失 ' + tp.caravanLoss + '）');
 }
 
+
+/* 百工工坊・礦冶農桑：工坊/產出有界、農具名匠礦難強徵、舊存檔推導 */
+{
+  const tp = world.townPanelData();
+  for (const v of world.villages)
+    assert(Number.isInteger(v.workshop) && v.workshop >= 0
+      && v.workshop <= WORKSHOP_MAX, '工坊等級有界 ' + v.name);
+  assert(tp.workshopAvg >= 0 && tp.workshopAvg <= WORKSHOP_MAX
+    && tp.craftOutputAvg >= 0 && tp.craftOutputAvg <= 100,
+    '百工面板平均有界');
+  assert(tp.craftFactor >= CRAFT_AWAKEN_MIN
+    && tp.craftFactor <= CRAFT_AWAKEN_MAX,
+    '百工弟子流入倍率封頂（' + tp.craftFactor.toFixed(4) + '）');
+  assert(tp.top.every(x => x.workshop >= 0 && x.workshop <= WORKSHOP_MAX
+    && x.craftOutput >= 0 && x.craftOutput <= 100),
+    '面板城鎮列含工坊/產出');
+  for (const k of ['workshopBuilt', 'workshopDecayed', 'farmTools',
+    'masterCraftsmen', 'workshopAccidents', 'weaponLevies'])
+    assert(Number.isInteger(tp[k]) && tp[k] >= 0, '百工統計非負 ' + k);
+  if (world.year >= 1000) {
+    assert(tp.workshopAvg > 0.8 && tp.workshopAvg < 4.4
+      && tp.craftOutputAvg > 25 && tp.craftOutputAvg < 96,
+      '工坊/產出平均合理（工 ' + tp.workshopAvg.toFixed(2)
+      + ' 產 ' + tp.craftOutputAvg + '）');
+    assert(tp.workshopBuilt > 0 && tp.farmTools > 0
+      && tp.masterCraftsmen > 0 && tp.workshopAccidents > 0,
+      '百工事件確有發生（興建 ' + tp.workshopBuilt
+      + ' 農具 ' + tp.farmTools + ' 名匠 ' + tp.masterCraftsmen
+      + ' 礦難 ' + tp.workshopAccidents
+      + ' 強徵 ' + tp.weaponLevies + '）');
+  }
+  assert(cur[1] > cur[2] && cur[2] > cur[3] && cur[3] > cur[4],
+    '百工工坊下金字塔分布不變');
+  // ensure/panel/派生不耗 RNG
+  const rngState = world.rng.state;
+  world.ensureTownState(); world.townPanelData();
+  world.workshopTarget(world.villages[0]);
+  world.craftOutput(world.villages[0]);
+  assert(world.rng.state === rngState, '百工推導/面板不耗 RNG');
+  // 產出派生：工坊/驛路/商路繁榮助之，災年天時傷之
+  const out = new World('craft-output');
+  out.ensureClimateState(); out.climate.kind = 'normal';
+  const ov = out.villages[0];
+  Object.assign(ov, { tier: 2, welfare: 60, workshop: 0, corruption: 10 });
+  ov.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+  out.towns.avgRouteProsperity = 45;
+  const baseOutput = out.craftOutput(ov);
+  ov.workshop = 5; ov.infra.road = 5;
+  assert(out.craftOutput(ov) > baseOutput + 50,
+    '工坊/驛路提升百工產出（' + baseOutput.toFixed(0)
+    + '→' + out.craftOutput(ov).toFixed(0) + '）');
+  const goodOutput = out.craftOutput(ov);
+  out.towns.avgRouteProsperity = 90;
+  assert(out.craftOutput(ov) > goodOutput, '商路繁榮助百工產出');
+  out.towns.avgRouteProsperity = 45;
+  out.climate.kind = 'drought';
+  assert(out.craftOutput(ov) < goodOutput - 4, '災年天時傷百工產出');
+  out.climate.kind = 'normal'; ov.corruption = 95;
+  assert(out.craftOutput(ov) === goodOutput,
+    '貪腐不直接扣百工產出（經工坊目標間接傷之）');
+  // 目標等級：正道扶持、魔道壓制、貪腐傷之、王都加成
+  const tgt = new World('craft-target');
+  const tv = tgt.villages[0];
+  Object.assign(tv, { tier: 3, welfare: 65, unrest: 10, corruption: 10 });
+  tv.infra = { water: 3, reserve: 3, clinic: 3, road: 3 };
+  tgt.tile(tv.x, tv.y).sectId = null;
+  const noOwnerTarget = tgt.workshopTarget(tv);
+  const fakeSect = (id, evil) => ({ id, name: evil ? '試強徵魔宗' : '試護匠正宗',
+    evil, prestige: 10, fame: 0, wealth: 0, karmaGood: 0, karmaBad: 0,
+    disciples: 100, territory: new Set(), arrayLevel: 0, wishPower: 0,
+    pills: 0, artifacts: 0 });
+  const rightFake = fakeSect(99021, false), evilFake = fakeSect(99022, true);
+  tgt.sects.push(rightFake, evilFake);
+  tgt._sectMap = new Map(tgt.sects.map(x => [x.id, x]));
+  tgt.tile(tv.x, tv.y).sectId = rightFake.id;
+  assert(tgt.workshopTarget(tv) > noOwnerTarget, '正道扶持工坊目標較高');
+  tgt.tile(tv.x, tv.y).sectId = evilFake.id;
+  assert(tgt.workshopTarget(tv) < noOwnerTarget - 0.5,
+    '魔道壓制工坊目標較低');
+  tgt.tile(tv.x, tv.y).sectId = null; tv.corruption = 95;
+  assert(tgt.workshopTarget(tv) < noOwnerTarget - 0.3, '貪腐傷工坊目標');
+  tv.corruption = 10; tv.tier = 4;
+  assert(tgt.workshopTarget(tv) > noOwnerTarget + 0.8, '王都工坊目標加成');
+  // 工坊興建與荒廢
+  const build = new World('workshop-build');
+  const bv = build.villages[0];
+  Object.assign(bv, { tier: 4, welfare: 85, unrest: 0, workshop: 0,
+    workshopCooldownUntil: 0, craftCooldownUntil: 99999,
+    levyCooldownUntil: 99999, corruption: 5 });
+  bv.infra = { water: 5, reserve: 5, clinic: 5, road: 5 };
+  build.tile(bv.x, bv.y).sectId = null;
+  for (const v of build.villages.slice(1)) v.workshopCooldownUntil = 99999;
+  build.dynasty.prosperity = 1.2; build.market.prosperity = 140;
+  let builtYear = null;
+  for (let y = 0; y < 80 && builtYear === null; y++) {
+    build.year++; build.craftYear();
+    if (build.stats.workshopBuilt > 0) builtYear = build.year;
+  }
+  assert(builtYear !== null && bv.workshop === 1, '高目標城鎮工坊確有興建');
+  assert(bv.workshopCooldownUntil === builtYear + 12, '工坊興建後冷卻 12 年');
+  const decay = new World('workshop-decay');
+  const dv = decay.villages[0];
+  Object.assign(dv, { tier: 0, welfare: 25, unrest: 80, workshop: 5,
+    craftCooldownUntil: 99999, levyCooldownUntil: 99999, corruption: 90 });
+  dv.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+  decay.tile(dv.x, dv.y).sectId = null;
+  for (const v of decay.villages.slice(1)) {
+    v.workshop = 0; v.craftCooldownUntil = 99999;
+    v.levyCooldownUntil = 99999;
+  }
+  decay.dynasty.prosperity = 0.8; decay.market.prosperity = 70;
+  for (let y = 0; y < 200; y++) { decay.year++; decay.craftYear(); }
+  assert(decay.stats.workshopDecayed > 0 && dv.workshop < 5,
+    '低目標城鎮工坊荒廢（衰敗 ' + decay.stats.workshopDecayed + '）');
+  // 農具推廣與名匠：工坊興盛、正道轄地，助糧倉且名匠益宗門
+  const okW = new World('craft-farm-master');
+  const okRight = fakeSect(99023, false);
+  okW.sects = [okRight];
+  okW._sectMap = new Map([[okRight.id, okRight]]);
+  for (const v of okW.villages) {
+    Object.assign(v, { welfare: 80, unrest: 0, workshop: 5, granary: 30,
+      corruption: 5, craftCooldownUntil: 0, levyCooldownUntil: 99999 });
+    v.infra = { water: 5, reserve: 5, clinic: 5, road: 5 };
+    okW.tile(v.x, v.y).sectId = okRight.id;
+  }
+  const okPop = okW.population();
+  for (let y = 0; y < 400
+    && (okW.stats.farmTools === 0 || okW.stats.masterCraftsmen === 0); y++) {
+    okW.year++; okW.craftYear();
+  }
+  assert(okW.stats.farmTools > 0, '工坊興盛之城農具推廣');
+  assert(okW.stats.masterCraftsmen > 0
+    && (okRight.artifacts > 0 || okRight.wealth > 0) && okRight.fame > 0,
+    '名匠誕生益轄地正道宗門');
+  assert(okW.population() === okPop, '農具/名匠不傷人口');
+  assert(okW.villages.every(v => v.welfare <= TOWN_WELFARE_MAX
+    && v.granary <= 100 && v.workshop <= WORKSHOP_MAX),
+    '農具/名匠效應有界');
+  // 礦難/走水：高貪腐、無醫館鏢局、酷暑，正道賑濟得聲望善業，不傷人口
+  const accW = new World('craft-accident');
+  accW.ensureClimateState(); accW.climate.kind = 'heat';
+  const accRight = fakeSect(99024, false);
+  accW.sects = [accRight];
+  accW._sectMap = new Map([[accRight.id, accRight]]);
+  for (const v of accW.villages) {
+    Object.assign(v, { welfare: 60, unrest: 10, workshop: 3, escort: 0,
+      granary: 60, corruption: 95, craftCooldownUntil: 0,
+      levyCooldownUntil: 99999 });
+    v.infra = { water: 0, reserve: 0, clinic: 0, road: 0 };
+    accW.tile(v.x, v.y).sectId = accRight.id;
+  }
+  const accPop = accW.population();
+  for (let y = 0; y < 300 && accW.stats.workshopAccidents === 0; y++) {
+    accW.year++; accW.craftYear();
+  }
+  assert(accW.stats.workshopAccidents > 0, '礦難/工坊走水確有發生');
+  assert(accW.population() === accPop, '礦難/走水不傷人口');
+  assert(accRight.fame > 0 && accRight.karmaGood > 0,
+    '正道賑濟礦難得聲望善業');
+  assert(accW.villages.every(v => v.workshop >= 0
+    && v.granary >= 0 && v.welfare >= TOWN_WELFARE_MIN),
+    '礦難/走水效應有界');
+  // 強徵兵器：魔道轄地得小利、積民怨、結惡業，不傷人口
+  const levyW = new World('craft-levy');
+  const levyEvil = fakeSect(99025, true);
+  levyW.sects = [levyEvil];
+  levyW._sectMap = new Map([[levyEvil.id, levyEvil]]);
+  for (const v of levyW.villages) {
+    Object.assign(v, { welfare: 60, unrest: 10, workshop: 4,
+      corruption: 50, craftCooldownUntil: 99999, levyCooldownUntil: 0 });
+    levyW.tile(v.x, v.y).sectId = levyEvil.id;
+  }
+  const levyPop = levyW.population();
+  for (let y = 0; y < 200 && levyW.stats.weaponLevies === 0; y++) {
+    levyW.year++; levyW.craftYear();
+  }
+  assert(levyW.stats.weaponLevies > 0 && levyEvil.wealth > 0
+    && levyEvil.karmaBad > 0, '魔道強徵兵器得利並結惡業');
+  assert(levyW.population() === levyPop, '強徵兵器不傷人口');
+  // 畸形欄位夾界
+  const malformed = new World('craft-malformed');
+  malformed.villages[0].workshop = 99;
+  malformed.villages[1].workshop = -3;
+  malformed.villages[2].workshop = 'x';
+  malformed.ensureTownState();
+  assert(malformed.villages[0].workshop === WORKSHOP_MAX
+    && malformed.villages[1].workshop === 0
+    && Number.isInteger(malformed.villages[2].workshop),
+    '工坊畸形欄位夾界/推導');
+  // 舊存檔：刪工坊欄位，載入推導不刷事件/不給功德/不選主角
+  const legacy = JSON.parse(world.toSaveString());
+  for (const v of legacy.villages) {
+    delete v.workshop; delete v.workshopCooldownUntil;
+    delete v.craftCooldownUntil; delete v.levyCooldownUntil;
+  }
+  if (legacy.towns) {
+    delete legacy.towns.avgWorkshop; delete legacy.towns.avgCraftOutput;
+    delete legacy.towns.craftFactor; delete legacy.towns.lastCraftLogYear;
+    delete legacy.towns.lastWeaponLevyLogYear;
+  }
+  for (const k of Object.keys(legacy.stats))
+    if (/^(workshop|farmTools|masterCraftsmen|weaponLevies)/.test(k))
+      delete legacy.stats[k];
+  legacy.merit = 41;
+  const basinIdBefore = legacy.basin ? legacy.basin.id : null;
+  const craftLogsBefore = legacy.events
+    .filter(e => /工坊興盛|工坊凋零|農具推廣|名匠誕生|礦難|工坊走水|強徵兵器/
+      .test(e.text)).length;
+  const loaded = World.deserialize(JSON.stringify(legacy));
+  assert(loaded && loaded.villages.every(v => Number.isInteger(v.workshop)
+    && v.workshop >= 0 && v.workshop <= WORKSHOP_MAX),
+    '舊存檔工坊可依階級/驛路/民生/國力推導');
+  assert(loaded.villages.filter(v => v.tier >= 3)
+    .every(v => v.workshop > 0), '舊存檔大城工坊推導大於 0');
+  const lp0 = loaded.townPanelData();
+  assert(lp0.workshopAvg > 0.5 && lp0.workshopAvg < 4.4
+    && lp0.craftOutputAvg > 15 && lp0.craftOutputAvg < 96
+    && lp0.craftFactor >= CRAFT_AWAKEN_MIN
+    && lp0.craftFactor <= CRAFT_AWAKEN_MAX,
+    '舊存檔推導工坊/產出不薄於新世界量級（工 '
+    + lp0.workshopAvg.toFixed(2) + ' 產 ' + lp0.craftOutputAvg + '）');
+  assert(loaded.merit === 41, '舊存檔載入不給功德（百工）');
+  assert((loaded.basin ? loaded.basin.id : null) === basinIdBefore,
+    '舊存檔載入不選/不換主角（百工）');
+  assert(loaded.events
+    .filter(e => /工坊興盛|工坊凋零|農具推廣|名匠誕生|礦難|工坊走水|強徵兵器/
+      .test(e.text)).length === craftLogsBefore,
+    '舊存檔載入不刷百工大事記');
+  for (let y = 0; y < 30; y++) loaded.tick();
+  const lp = loaded.townPanelData();
+  assert(loaded.villages.every(v => v.workshop >= 0
+    && v.workshop <= WORKSHOP_MAX
+    && v.welfare >= TOWN_WELFARE_MIN && v.welfare <= TOWN_WELFARE_MAX)
+    && lp.craftFactor >= CRAFT_AWAKEN_MIN
+    && lp.craftFactor <= CRAFT_AWAKEN_MAX,
+    '舊存檔續演百工不變量成立（產出 ' + lp.craftOutputAvg + '）');
+  const reloaded = World.deserialize(loaded.toSaveString());
+  assert(reloaded && reloaded.villages.every((v, i) =>
+    v.workshop === loaded.villages[i].workshop)
+    && reloaded.stats.workshopBuilt === loaded.stats.workshopBuilt
+    && reloaded.stats.farmTools === loaded.stats.farmTools
+    && reloaded.stats.masterCraftsmen === loaded.stats.masterCraftsmen
+    && reloaded.stats.workshopAccidents
+      === loaded.stats.workshopAccidents
+    && reloaded.stats.weaponLevies === loaded.stats.weaponLevies,
+    '百工工坊 round-trip 一致');
+  console.log('百工工坊通過（工坊平均 ' + tp.workshopAvg.toFixed(2)
+    + ' 百工產出 ' + tp.craftOutputAvg
+    + ' 流入×' + tp.craftFactor.toFixed(4)
+    + ' 興建 ' + tp.workshopBuilt + ' 荒廢 ' + tp.workshopDecayed
+    + ' 農具 ' + tp.farmTools + ' 名匠 ' + tp.masterCraftsmen
+    + ' 礦難 ' + tp.workshopAccidents + ' 強徵 ' + tp.weaponLevies
+    + '）');
+}
 
 console.log('ALL ASSERTIONS PASSED');
