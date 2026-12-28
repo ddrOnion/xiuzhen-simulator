@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -3071,6 +3071,37 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     + ' 農具 ' + tp.farmTools + ' 名匠 ' + tp.masterCraftsmen
     + ' 礦難 ' + tp.workshopAccidents + ' 強徵 ' + tp.weaponLevies
     + '）');
+}
+
+/* Steam 工程批次 1：地圖視角換算＋重大事件判定（純函式） */
+{
+  const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
+  const CW = 768, CH = 512, WW = 96 * 8, WH = 64 * 8;
+  check(VIEW_SCALE_MIN === 1 && VIEW_SCALE_MAX === 4, 'view scale 範圍 1–4');
+  const v0 = clampView({ scale: 1, ox: 0, oy: 0 }, CW, CH, WW, WH);
+  check(v0.scale === 1 && v0.ox === 0 && v0.oy === 0, 'clampView 基準視角不變');
+  check(clampView({ scale: 99, ox: 0, oy: 0 }, CW, CH, WW, WH).scale === 4, 'clampView scale 上限');
+  check(clampView({ scale: 0.1, ox: 0, oy: 0 }, CW, CH, WW, WH).scale === 1, 'clampView scale 下限');
+  const vPan = clampView({ scale: 2, ox: 500, oy: -9999 }, CW, CH, WW, WH);
+  check(vPan.ox === 0 && vPan.oy === CH - WH * 2, 'clampView 平移不露白邊');
+  const wPt = screenToWorld({ scale: 2, ox: -100, oy: -50 }, 300, 200);
+  check(wPt.x === 200 && wPt.y === 125, 'screenToWorld 反算');
+  const vZoom = zoomViewAt({ scale: 1, ox: 0, oy: 0 }, 384, 256, 2, CW, CH, WW, WH);
+  const back = screenToWorld(vZoom, 384, 256);
+  check(vZoom.scale === 2 && Math.abs(back.x - 384) < 1e-9 && Math.abs(back.y - 256) < 1e-9,
+    'zoomViewAt 游標下世界點不動');
+  const vMax = zoomViewAt({ scale: 4, ox: -1000, oy: -700 }, 384, 256, 2, CW, CH, WW, WH);
+  check(vMax.scale === 4, 'zoomViewAt 不超過上限');
+  check(isMajorBannerEvent({ kind: 'major', text: '🌌 某人飛升上界' }), '橫幅判定：飛升');
+  check(isMajorBannerEvent({ kind: 'major', text: '混元聖人誕生' }), '橫幅判定：混元聖人');
+  check(isMajorBannerEvent({ kind: 'major', text: '【某宗】滅門' }), '橫幅判定：滅門');
+  check(isMajorBannerEvent({ kind: 'major', text: '天地量劫降臨' }), '橫幅判定：量劫');
+  check(isMajorBannerEvent({ kind: 'major', text: '妖族立庭' }), '橫幅判定：立庭');
+  check(isMajorBannerEvent({ kind: 'major', text: '史官改元，紀元更替' }), '橫幅判定：改元/紀元');
+  check(!isMajorBannerEvent({ kind: 'good', text: '某人飛升' }), '橫幅判定：非 major 不彈');
+  check(!isMajorBannerEvent({ kind: 'major', text: '王朝更迭，天下初定' }), '橫幅判定：major 無關鍵詞不彈');
+  check(!isMajorBannerEvent(null) && !isMajorBannerEvent({}), '橫幅判定：空值安全');
+  console.log('Steam 批次 1 純函式通過（view 換算/縮放錨點/橫幅判定）');
 }
 
 console.log('ALL ASSERTIONS PASSED');

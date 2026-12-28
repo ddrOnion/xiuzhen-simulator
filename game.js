@@ -207,6 +207,33 @@ function demonCourtTerritoryMask(cx,cy,width,height,radius){
   return mask;
 }
 
+/* ============ Steam 改版工程批次 1：地圖視角＋重大事件通知（純 UI） ============
+   以下皆為純函式：不讀寫世界狀態、不進存檔。view={scale,ox,oy}，
+   螢幕像素 = 世界像素*scale + (ox,oy)；世界像素範圍為 W*TILE × H*TILE。 */
+const VIEW_SCALE_MIN=1,VIEW_SCALE_MAX=4;
+function clampView(view,canvasW,canvasH,worldW,worldH){
+  const scale=Math.max(VIEW_SCALE_MIN,Math.min(VIEW_SCALE_MAX,view.scale||1));
+  const clampAxis=(o,canvas,world)=>{
+    const span=world*scale;
+    return span>=canvas?Math.max(canvas-span,Math.min(0,o)):(canvas-span)/2;
+  };
+  return {scale,ox:clampAxis(view.ox||0,canvasW,worldW),oy:clampAxis(view.oy||0,canvasH,worldH)};
+}
+function screenToWorld(view,px,py){
+  return {x:(px-view.ox)/view.scale,y:(py-view.oy)/view.scale};
+}
+function zoomViewAt(view,px,py,factor,canvasW,canvasH,worldW,worldH){
+  const scale=Math.max(VIEW_SCALE_MIN,Math.min(VIEW_SCALE_MAX,view.scale*factor));
+  const w=screenToWorld(view,px,py); // 游標下的世界點縮放後仍在游標下
+  return clampView({scale,ox:px-w.x*scale,oy:py-w.y*scale},canvasW,canvasH,worldW,worldH);
+}
+/* 重大事件橫幅判定：kind==='major' 且文字含關鍵詞才彈出，避免洗版。 */
+const MAJOR_BANNER_KEYWORDS=['飛升','混元聖人','滅門','覆滅','量劫','立庭','改元','紀元','聖人'];
+function isMajorBannerEvent(e){
+  return !!e&&e.kind==='major'
+    &&MAJOR_BANNER_KEYWORDS.some(k=>String(e.text||'').includes(k));
+}
+
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
    道統（魔道至尊）同陣營至多一席，挑戰者須實力明顯超越現任者方能易主。 */
@@ -8303,13 +8330,70 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent};
 }
 
 /* ============ 瀏覽器 UI ============ */
 if(typeof document!=='undefined'){
   const $=id=>document.getElementById(id);
   const canvas=$('map'),ctx=canvas.getContext('2d');
+  ctx.imageSmoothingEnabled=false; // 像素風：縮放不平滑
+  /* 地圖視角（Steam 批次 1）：純 UI 狀態，不進世界存檔。 */
+  let view={scale:1,ox:0,oy:0};
+  const WORLD_PX_W=W*TILE,WORLD_PX_H=H*TILE;
+  function updateZoomLabel(){
+    const el=$('zoom-label');
+    if(el)el.textContent=Math.round(view.scale*100)+'%';
+  }
+  function setView(next){view=clampView(next,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H);updateZoomLabel();}
+  function resetView(){setView({scale:1,ox:0,oy:0});draw();}
+  /* 重大事件通知偏好：獨立 localStorage key，不進世界存檔。 */
+  const UI_PREFS_KEY='xiuzhen-simulator-ui-prefs-v1';
+  let uiPrefs={banner:true,bannerPause:false};
+  try{
+    const raw=localStorage.getItem(UI_PREFS_KEY);
+    if(raw){const parsed=JSON.parse(raw);
+      uiPrefs={banner:parsed.banner!==false,bannerPause:parsed.bannerPause===true};}
+  }catch(e){/* 偏好讀取失敗用預設 */}
+  function saveUiPrefs(){try{localStorage.setItem(UI_PREFS_KEY,JSON.stringify(uiPrefs));}catch(e){}}
+  let lastSeenEvent=null; // 橫幅基準：此事件（含）之前皆視為舊事件
+  const bannerQueue=[];let bannerTimer=null,bannerShowing=false;
+  function resetBannerBaseline(){
+    lastSeenEvent=world.events.length?world.events[world.events.length-1]:null;
+    bannerQueue.length=0;bannerShowing=false;
+    if(bannerTimer){clearTimeout(bannerTimer);bannerTimer=null;}
+    const el=$('major-banner');if(el){el.hidden=true;el.classList.remove('fade-out');}
+  }
+  function showNextBanner(){
+    const el=$('major-banner'),textEl=$('major-banner-text');
+    if(!el||!textEl){bannerQueue.length=0;bannerShowing=false;return;}
+    const ev=bannerQueue.shift();
+    if(!ev){bannerShowing=false;el.hidden=true;return;}
+    bannerShowing=true;
+    textEl.textContent='第'+ev.year+'年 · '+ev.text;
+    el.hidden=false;el.classList.remove('fade-out');
+    if(bannerTimer)clearTimeout(bannerTimer);
+    bannerTimer=setTimeout(()=>{ // 顯示 6 秒後淡出，再播下一條
+      el.classList.add('fade-out');
+      bannerTimer=setTimeout(()=>{el.hidden=true;el.classList.remove('fade-out');showNextBanner();},650);
+    },6000);
+  }
+  function enqueueBanner(ev){
+    if(bannerQueue.length>=5)bannerQueue.shift(); // 佇列上限，避免洗版
+    bannerQueue.push(ev);
+    if(!bannerShowing)showNextBanner();
+  }
+  function checkMajorBanners(prevYear){
+    const idx=lastSeenEvent?world.events.indexOf(lastSeenEvent):-1;
+    const fresh=idx>=0?world.events.slice(idx+1):[];
+    lastSeenEvent=world.events.length?world.events[world.events.length-1]:lastSeenEvent;
+    const majors=fresh.filter(e=>e.year>prevYear&&isMajorBannerEvent(e));
+    if(!majors.length)return;
+    if(uiPrefs.banner)for(const ev of majors)enqueueBanner(ev);
+    if(uiPrefs.bannerPause&&!paused){
+      paused=true;$('btn-pause').textContent='▶ 繼續';schedule();
+    }
+  }
   /* 存檔/續玩/種子分享：localStorage 自動存檔（每 25 年、干預後、離開頁面前），
      ?seed=xxx 開啟即用該種子；分享種子與存檔種子相同時續玩存檔，
      不同時以分享種子開新局且暫停自動存檔，以免覆蓋訪客自己的存檔。 */
@@ -8680,14 +8764,20 @@ if(typeof document!=='undefined'){
   }
   function drawFactionFlags(){
     if(!factionLayerOn)return;
+    // 標籤 clamp 以目前可見世界範圍計算（縮放/平移後不爆版）
+    const vx0=-view.ox/view.scale,vy0=-view.oy/view.scale;
+    const vx1=(canvas.width-view.ox)/view.scale,vy1=(canvas.height-view.oy)/view.scale;
+    const clampLabel=(cx,cy,w,h,dy)=>{
+      return {x:Math.max(vx0+2,Math.min(vx1-w-2,cx-w/2)),
+        y:Math.max(vy0+2,Math.min(vy1-h-2,cy-dy<vy0+2?cy+14:cy-dy))};
+    };
     const items=[];
     for(const s of world.sects){
       const cx=s.x*TILE+4,cy=s.y*TILE+4;
       const label=`${SECT_RANKS[s.rank||0].icon} ${s.name}`;
       ctx.font='bold 11px "Noto Serif TC",serif';
       const w=Math.ceil(ctx.measureText(label).width)+16,h=17;
-      const lx=Math.max(2,Math.min(canvas.width-w-2,cx-w/2));
-      const ly=cy-38<2?cy+14:cy-38;
+      const pos=clampLabel(cx,cy,w,h,38),lx=pos.x,ly=pos.y;
       const boosted=(s.id===hoverSectId||s.id===pinnedSectId)?1000000:0;
       items.push({id:'sect-'+s.id,sect:s,cx,cy,label,color:s.color,x:lx,y:ly,w,h,
         priority:boosted+(s.rank||0)*10000+s.territory.size*4+(s.prestige||0)});
@@ -8698,7 +8788,7 @@ if(typeof document!=='undefined'){
       ctx.font='bold 11px "Noto Serif TC",serif';
       const w=Math.ceil(ctx.measureText(label).width)+16,h=17;
       items.push({id:'demon-court',demon:true,cx,cy,label,color:'#ff5d8f',
-        x:Math.max(2,Math.min(canvas.width-w-2,cx-w/2)),y:cy-42<2?cy+16:cy-42,w,h,
+        ...clampLabel(cx,cy,w,h,42),w,h,
         priority:(hoverDemonCourt||pinnedDemonCourt?1000000:0)+50000});
     }
     const owner=world.basinOwner();
@@ -8707,7 +8797,7 @@ if(typeof document!=='undefined'){
       ctx.font='bold 11px "Noto Serif TC",serif';
       const w=Math.ceil(ctx.measureText(label).width)+16,h=17;
       items.push({id:'protagonist',protagonist:owner,cx,cy,label,color:'#ffd60a',
-        x:Math.max(2,Math.min(canvas.width-w-2,cx-w/2)),y:cy-38<2?cy+14:cy-38,w,h,
+        ...clampLabel(cx,cy,w,h,38),w,h,
         priority:900000});
     }
     const labeled=new Set(factionLabelLayout(items,9,2));
@@ -8734,6 +8824,11 @@ if(typeof document!=='undefined'){
 
 
   function draw(){
+    ctx.save();
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.fillStyle='#0a2e3f';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.imageSmoothingEnabled=false;
+    ctx.setTransform(view.scale,0,0,view.scale,view.ox,view.oy);
     ctx.drawImage(ensureTerrainLayer(),0,0);
     if(factionLayerOn){
       ctx.drawImage(ensureTerritoryLayer(),0,0);
@@ -8858,6 +8953,7 @@ ctx.fillText('庭',x,y+0.5);}
       ctx.fillText('閉',x,y);ctx.shadowBlur=0;marks++;
     }}
     drawFactionFlags(); // 勢力旗幟與名稱標籤繪於最上層
+    ctx.restore();
   }
 
   function fmt(n){return n.toLocaleString('zh-TW')}
@@ -9449,6 +9545,7 @@ const daoEl=$('dao-stats');
     const prevYear=world.year;
     for(let i=0;i<n;i++)world.tick();
     refresh();
+    checkMajorBanners(prevYear);
     if(!autosavePaused&&Math.floor(world.year/25)>Math.floor(prevYear/25))saveWorld(false);
   }
   function schedule(){
@@ -9497,7 +9594,7 @@ const daoEl=$('dao-stats');
     world=new World(seed);
     $('seed-input').value=world.seed;
     updateUrlSeed(); // 重塑天地同步更新 URL 種子
-    buildSpeckle();invalidateMapCaches();renderLegend();refresh();
+    buildSpeckle();invalidateMapCaches();resetBannerBaseline();renderLegend();refresh();
     saveWorld(false); // 新世界立即存檔，重新整理續玩此世界（同時解除自動存檔暫停）
     setSaveStatus('🌍 已重塑天地（種子：'+world.seed+'）並自動存檔');
   }
@@ -9513,7 +9610,7 @@ const daoEl=$('dao-stats');
     updateUrlSeed();
     world.log('📂 已讀取第 '+world.year+' 年存檔，時光倒流，天地重演。','major');
     autosavePaused=false;
-    buildSpeckle();invalidateMapCaches();renderLegend();refresh();
+    buildSpeckle();invalidateMapCaches();resetBannerBaseline();renderLegend();refresh();
     setSaveStatus('📂 已讀檔：第 '+world.year+' 年（種子：'+world.seed+'）');
   };
   $('btn-clear-save').onclick=()=>{
@@ -9530,12 +9627,66 @@ const daoEl=$('dao-stats');
     }};
   });
 
-  // 地圖懸停資訊
+  // 地圖懸停資訊＋視角操作（滾輪縮放/拖曳平移/雙擊/鍵盤）
   const tooltip=$('tile-tooltip');
-  canvas.addEventListener('mousemove',ev=>{
+  function eventCanvasPx(ev){
     const rect=canvas.getBoundingClientRect();
-    const x=Math.floor((ev.clientX-rect.left)/rect.width*W);
-    const y=Math.floor((ev.clientY-rect.top)/rect.height*H);
+    return {px:(ev.clientX-rect.left)/rect.width*canvas.width,
+      py:(ev.clientY-rect.top)/rect.height*canvas.height};
+  }
+  function tileAtEvent(ev){
+    const {px,py}=eventCanvasPx(ev);
+    const w=screenToWorld(view,px,py);
+    return {x:Math.floor(w.x/TILE),y:Math.floor(w.y/TILE)};
+  }
+  let dragStart=null,dragging=false,suppressClick=false;
+  canvas.addEventListener('mousedown',ev=>{
+    const {px,py}=eventCanvasPx(ev);
+    dragStart={px,py,ox:view.ox,oy:view.oy};dragging=false;
+  });
+  window.addEventListener('mouseup',()=>{
+    if(dragging)suppressClick=true; // 拖曳結束不觸發 click 釘選
+    dragStart=null;dragging=false;canvas.style.cursor='';
+  });
+  canvas.addEventListener('wheel',ev=>{
+    ev.preventDefault();
+    const {px,py}=eventCanvasPx(ev);
+    setView(zoomViewAt(view,px,py,ev.deltaY<0?1.2:1/1.2,
+      canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
+    tooltip.hidden=true;draw();
+  },{passive:false});
+  canvas.addEventListener('dblclick',ev=>{
+    if(ev.shiftKey){resetView();return;}
+    const {px,py}=eventCanvasPx(ev);
+    setView(zoomViewAt(view,px,py,1.6,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
+    tooltip.hidden=true;draw();
+  });
+  window.addEventListener('keydown',ev=>{
+    const tag=ev.target&&ev.target.tagName;
+    if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||(ev.target&&ev.target.isContentEditable))return;
+    const cx=canvas.width/2,cy=canvas.height/2,pan=48;
+    if(ev.key==='+'||ev.key==='=')setView(zoomViewAt(view,cx,cy,1.25,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
+    else if(ev.key==='-'||ev.key==='_')setView(zoomViewAt(view,cx,cy,1/1.25,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
+    else if(ev.key==='0'){resetView();return;}
+    else if(ev.key==='ArrowLeft')setView({...view,ox:view.ox+pan});
+    else if(ev.key==='ArrowRight')setView({...view,ox:view.ox-pan});
+    else if(ev.key==='ArrowUp')setView({...view,oy:view.oy+pan});
+    else if(ev.key==='ArrowDown')setView({...view,oy:view.oy-pan});
+    else return;
+    ev.preventDefault();tooltip.hidden=true;draw();
+  });
+  canvas.addEventListener('mousemove',ev=>{
+    if(dragStart){
+      const {px,py}=eventCanvasPx(ev);
+      if(!dragging&&Math.hypot(px-dragStart.px,py-dragStart.py)>=4){
+        dragging=true;canvas.style.cursor='grabbing';tooltip.hidden=true;
+      }
+      if(dragging){
+        setView({...view,ox:dragStart.ox+(px-dragStart.px),oy:dragStart.oy+(py-dragStart.py)});
+        draw();return;
+      }
+    }
+    const {x,y}=tileAtEvent(ev);
     const t=world.tile(x,y);
     if(!t){tooltip.hidden=true;return}
     const nextHoverSect=(t.sectId&&world.sectById(t.sectId))?t.sectId:null;
@@ -9569,9 +9720,8 @@ const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
     if(hoverSectId!==null||hoverDemonCourt){hoverSectId=null;hoverDemonCourt=false;draw();}
   });
   canvas.addEventListener('click',ev=>{
-    const rect=canvas.getBoundingClientRect();
-    const x=Math.floor((ev.clientX-rect.left)/rect.width*W);
-    const y=Math.floor((ev.clientY-rect.top)/rect.height*H);
+    if(suppressClick){suppressClick=false;return;}
+    const {x,y}=tileAtEvent(ev);
     const t=world.tile(x,y);if(!t)return;
     if(t.sectId&&world.sectById(t.sectId)){
       pinnedSectId=pinnedSectId===t.sectId?null:t.sectId;
@@ -9585,5 +9735,35 @@ const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
     draw();renderPanels();
   });
 
+  const viewResetBtn=$('btn-view-reset');
+  if(viewResetBtn)viewResetBtn.onclick=resetView;
+  const bannerToggle=$('btn-banner-toggle'),bannerPauseToggle=$('btn-banner-pause-toggle');
+  function syncBannerButtons(){
+    if(bannerToggle){
+      bannerToggle.textContent='🔔 重大事件通知：'+(uiPrefs.banner?'開':'關');
+      bannerToggle.classList.toggle('active',uiPrefs.banner);
+      bannerToggle.setAttribute('aria-pressed',String(uiPrefs.banner));
+    }
+    if(bannerPauseToggle){
+      bannerPauseToggle.textContent='⏸ 重大事件自動暫停：'+(uiPrefs.bannerPause?'開':'關');
+      bannerPauseToggle.classList.toggle('active',uiPrefs.bannerPause);
+      bannerPauseToggle.setAttribute('aria-pressed',String(uiPrefs.bannerPause));
+    }
+  }
+  if(bannerToggle)bannerToggle.onclick=()=>{
+    uiPrefs.banner=!uiPrefs.banner;saveUiPrefs();syncBannerButtons();
+    if(!uiPrefs.banner)resetBannerBaseline();
+  };
+  if(bannerPauseToggle)bannerPauseToggle.onclick=()=>{
+    uiPrefs.bannerPause=!uiPrefs.bannerPause;saveUiPrefs();syncBannerButtons();
+  };
+  const bannerClose=$('major-banner-close');
+  if(bannerClose)bannerClose.onclick=()=>{
+    if(bannerTimer){clearTimeout(bannerTimer);bannerTimer=null;}
+    const el=$('major-banner');if(el){el.hidden=true;el.classList.remove('fade-out');}
+    bannerShowing=false;showNextBanner();
+  };
+  syncBannerButtons();updateZoomLabel();
+  resetBannerBaseline(); // 續玩/新局：舊事件不彈橫幅
   renderLegend();refresh();schedule();
 }

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261227-craft1">
+<link rel="stylesheet" href="style.css?v=20261228-steam1">
 </head>
 <body>
 <header>
@@ -40,6 +40,9 @@
         <button class="btn speed-btn" data-speed="20">20×</button>
         <button id="btn-step" class="btn">▶ 推進一年</button>
         <button id="btn-faction-layer" class="btn active" aria-pressed="true" title="切換勢力邊緣、斜紋與旗幟標籤">🗺 勢力圖層：開</button>
+        <button id="btn-view-reset" class="btn" title="重置地圖縮放與平移（滾輪縮放、拖曳平移、雙擊放大、Shift+雙擊重置）">🔍 重置視角 <span id="zoom-label">100%</span></button>
+        <button id="btn-banner-toggle" class="btn active" aria-pressed="true" title="飛升、滅門、量劫等重大事件在地圖上方彈出橫幅">🔔 重大事件通知：開</button>
+        <button id="btn-banner-pause-toggle" class="btn" aria-pressed="false" title="重大事件發生時自動暫停模擬">⏸ 重大事件自動暫停：關</button>
       </div>
       <div class="control-group seed-group">
         <label>世界種子 <input id="seed-input" type="text" size="10"></label>
@@ -56,6 +59,7 @@
     </div>
     <div class="canvas-wrap">
       <canvas id="map" width="768" height="512"></canvas>
+      <div id="major-banner" class="major-banner" hidden><span id="major-banner-text"></span><button id="major-banner-close" aria-label="關閉通知">✕</button></div>
       <div id="tile-tooltip" class="tooltip" hidden></div>
     </div>
     <div class="legend" id="legend"></div>
@@ -256,6 +260,6 @@
   <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
   <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
 </footer>
-<script src="game.js?v=20261227-craft1"></script>
+<script src="game.js?v=20261228-steam1"></script>
 </body>
 </html>
