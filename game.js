@@ -314,6 +314,38 @@ function settlePrehistory(world,years){
   return true;
 }
 
+/* ============ Steam 改版工程批次 4：UX 外殼一級/二級分層（純函式部分） ============
+   一級常駐：核心統計、地圖、底部操作、主角卡、事件 ticker。
+   二級抽屜：統計表藏於右側圖示欄分頁。以下為可測純函式。 */
+const DRAWER_PAGES=[
+  {key:'overview',icon:'📊',label:'總覽'},
+  {key:'sect',icon:'🏯',label:'宗門'},
+  {key:'people',icon:'👥',label:'人物'},
+  {key:'folk',icon:'🏙',label:'凡人'},
+  {key:'hero',icon:'⭐',label:'主角'},
+  {key:'log',icon:'📜',label:'大事記'},
+  {key:'settings',icon:'⚙',label:'設定'},
+];
+function normalizeDrawerPage(v){
+  return DRAWER_PAGES.some(p=>p.key===v)?v:null;
+}
+/* 事件 ticker 文字截斷：超過上限以省略號收尾（依字元數，中文安全）。 */
+function truncateEventText(text,max){
+  const t=String(text||'');
+  const limit=(typeof max==='number'&&max>0)?Math.floor(max):48;
+  return t.length>limit?t.slice(0,limit-1)+'…':t;
+}
+/* ticker 取最近 n 條事件（新→舊），欄位正規化供渲染。 */
+function tickerEvents(events,n){
+  const list=Array.isArray(events)?events:[];
+  const count=(typeof n==='number'&&n>0)?Math.floor(n):3;
+  return list.slice(-count).reverse().map(e=>({
+    year:e&&typeof e.year==='number'?e.year:0,
+    kind:e&&['major','good','bad'].includes(e.kind)?e.kind:'normal',
+    text:truncateEventText(e&&e.text,52),
+  }));
+}
+
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
    道統（魔道至尊）同陣營至多一席，挑戰者須實力明顯超越現任者方能易主。 */
@@ -8410,7 +8442,7 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -8430,14 +8462,15 @@ if(typeof document!=='undefined'){
   /* 重大事件通知偏好：獨立 localStorage key，不進世界存檔。 */
   const UI_PREFS_KEY='xiuzhen-simulator-ui-prefs-v1';
   let uiPrefs={banner:true,bannerPause:false,audioMuted:false,bgm:true,sfx:true,volume:0.7,
-    prehistory:PREHISTORY_DEFAULT};
+    prehistory:PREHISTORY_DEFAULT,drawer:null};
   try{
     const raw=localStorage.getItem(UI_PREFS_KEY);
     if(raw){const parsed=JSON.parse(raw);
       uiPrefs={banner:parsed.banner!==false,bannerPause:parsed.bannerPause===true,
         audioMuted:parsed.audioMuted===true,bgm:parsed.bgm!==false,sfx:parsed.sfx!==false,
         volume:(typeof parsed.volume==='number'&&parsed.volume>=0&&parsed.volume<=1)?parsed.volume:0.7,
-        prehistory:normalizePrehistoryYears(parsed.prehistory)};}
+        prehistory:normalizePrehistoryYears(parsed.prehistory),
+        drawer:normalizeDrawerPage(parsed.drawer)};}
   }catch(e){/* 偏好讀取失敗用預設 */}
   function saveUiPrefs(){try{localStorage.setItem(UI_PREFS_KEY,JSON.stringify(uiPrefs));}catch(e){}}
   /* ============ 音效與 BGM（Steam 批次 2）：WebAudio 程序合成 ============
@@ -9872,7 +9905,90 @@ const daoEl=$('dao-stats');
     $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 斜紋填色＋發光邊緣＝宗門勢力範圍（紋愈密品階愈高，旗幟為山門） · <span style="color:#ff5d8f">紫紅虛線鋸齒邊</span>＝妖族王庭勢力 · 紅色交叉紋＝最近易主的爭奪地 · 懸停或點宗門榜可高亮勢力 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#ffd60a">庭</span>＝妖族王庭 · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈</span>';
   }
 
-  function refresh(){draw();renderPanels()}
+  /* ============ Steam 批次 4：UX 外殼（一級常駐＋二級抽屜） ============ */
+  let drawerPage=null; // 目前開啟的二級分頁（null=關閉）
+  function setDrawer(page){
+    drawerPage=normalizeDrawerPage(page);
+    const drawer=$('drawer');
+    if(drawer){
+      drawer.classList.toggle('open',!!drawerPage);
+      drawer.setAttribute('aria-hidden',String(!drawerPage));
+    }
+    document.querySelectorAll('.drawer-page').forEach(el=>{
+      el.hidden=el.dataset.page!==drawerPage;
+    });
+    document.querySelectorAll('.rail-btn').forEach(el=>{
+      const on=el.dataset.drawer===drawerPage;
+      el.classList.toggle('active',on);
+      el.setAttribute('aria-pressed',String(on));
+    });
+    if(drawerPage){
+      const def=DRAWER_PAGES.find(p=>p.key===drawerPage);
+      const title=$('drawer-title');
+      if(title&&def)title.textContent=def.icon+' '+def.label;
+    }
+    uiPrefs.drawer=drawerPage;saveUiPrefs();
+  }
+  function toggleDrawer(page){
+    setDrawer(drawerPage===page?null:page);
+  }
+  document.querySelectorAll('.rail-btn').forEach(el=>{
+    el.onclick=()=>toggleDrawer(el.dataset.drawer);
+  });
+  const drawerClose=$('drawer-close');
+  if(drawerClose)drawerClose.onclick=()=>setDrawer(null);
+  /* 全螢幕切換：整個 app shell 進全螢幕，fullscreenchange 同步標示。 */
+  const fsBtn=$('btn-fullscreen');
+  function syncFullscreenBtn(){
+    if(!fsBtn)return;
+    const on=!!document.fullscreenElement;
+    fsBtn.textContent=on?'⛶ 退出全螢幕':'⛶ 全螢幕';
+    fsBtn.classList.toggle('active',on);
+    fsBtn.setAttribute('aria-pressed',String(on));
+  }
+  if(fsBtn)fsBtn.onclick=()=>{
+    try{
+      if(document.fullscreenElement)document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    }catch(e){/* 不支援全螢幕的環境忽略 */}
+  };
+  document.addEventListener('fullscreenchange',syncFullscreenBtn);
+  syncFullscreenBtn();
+  /* 一級浮動層：主角快速卡＋最近大事記 ticker，隨 refresh 更新。 */
+  function renderShell(){
+    const card=$('hero-card');
+    if(card){
+      const owner=world.basinOwner();
+      if(owner){
+        const sect=world.sectById(owner.sectId);
+        card.innerHTML='⭐ '+owner.name+' · '+REALMS[owner.realm].name
+          +' · 修為 '+Math.floor(owner.progress*100)+'%'
+          +'<span class="hero-sub">'+owner.age+'歲 · '+(sect?sect.name:'散修')
+          +' · 靈石 '+(world.basin?world.basin.stones:0)+'/100（點開主角頁）</span>';
+      }else{
+        card.innerHTML='⭐ 指定主角'
+          +'<span class="hero-sub">選一位凡人認主聚寶仙盆，親自護道（40 功德）</span>';
+      }
+    }
+    const ticker=$('event-ticker');
+    if(ticker){
+      ticker.replaceChildren(...tickerEvents(world.events,3).map(e=>{
+        const div=document.createElement('div');
+        div.className='tick'+(e.kind!=='normal'?' '+e.kind:'');
+        const yr=document.createElement('span');
+        yr.className='yr';yr.textContent='第'+e.year+'年';
+        div.append(yr,e.text);
+        return div;
+      }));
+    }
+  }
+  const heroCard=$('hero-card');
+  if(heroCard)heroCard.onclick=()=>setDrawer('hero');
+  const tickerEl=$('event-ticker');
+  if(tickerEl)tickerEl.onclick=()=>setDrawer('log');
+  setDrawer(uiPrefs.drawer); // 還原上次抽屜狀態（預設關閉）
+
+  function refresh(){draw();renderPanels();renderShell()}
   function step(n){
     if(prehistoryRunning)return;
     const prevYear=world.year;
@@ -10053,6 +10169,8 @@ const daoEl=$('dao-stats');
     const tag=ev.target&&ev.target.tagName;
     if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||(ev.target&&ev.target.isContentEditable))return;
     const cx=canvas.width/2,cy=canvas.height/2,pan=48;
+    if(ev.key==='Escape'){if(drawerPage){setDrawer(null);ev.preventDefault();}return;}
+    if(/^[1-7]$/.test(ev.key)){toggleDrawer(DRAWER_PAGES[Number(ev.key)-1].key);ev.preventDefault();return;}
     if(ev.key==='+'||ev.key==='=')setView(zoomViewAt(view,cx,cy,1.25,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
     else if(ev.key==='-'||ev.key==='_')setView(zoomViewAt(view,cx,cy,1/1.25,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
     else if(ev.key==='0'){resetView();return;}

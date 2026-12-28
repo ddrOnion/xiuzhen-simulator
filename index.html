@@ -4,69 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261228-steam3">
+<link rel="stylesheet" href="style.css?v=20261228-steam4">
 </head>
-<body>
-<header>
+<body class="app-shell">
+<header class="topbar">
   <div class="title-block">
     <h1>修真大陸模擬器</h1>
     <p class="subtitle">天道視角 · 觀凡人覺醒靈根，看修士登臨混元</p>
   </div>
-  <div class="world-stats">
-    <div class="stat"><span class="stat-label">世界紀年</span><span class="stat-value" id="stat-year">元年</span></div>
-    <div class="stat"><span class="stat-label">凡人人口</span><span class="stat-value" id="stat-pop">0</span></div>
-    <div class="stat"><span class="stat-label">修士總數</span><span class="stat-value" id="stat-cult">0</span></div>
-    <div class="stat"><span class="stat-label">天地靈氣</span><span class="stat-value" id="stat-qi">—</span></div>
-    <div class="stat"><span class="stat-label">💊 丹藥庫存</span><span class="stat-value" id="stat-pills">0</span></div>
-    <div class="stat"><span class="stat-label">⚔ 法寶庫存</span><span class="stat-value" id="stat-artifacts">0</span></div>
-<div class="stat"><span class="stat-label">🏮 坊市繁榮</span><span class="stat-value" id="stat-market">—</span></div>
-    <div class="stat"><span class="stat-label">🌌 上界仙人</span><span class="stat-value" id="stat-ascended">0</span></div>
-    <div class="stat"><span class="stat-label">☄ 天地量劫</span><span class="stat-value" id="stat-calamity">平靜</span></div>
-    <div class="stat"><span class="stat-label">🐉 靈脈洞天</span><span class="stat-value" id="stat-vein">—</span></div>
-    <div class="stat"><span class="stat-label">🐺 妖族王庭</span><span class="stat-value" id="stat-demon-court">未立庭</span></div>
-    <div class="stat"><span class="stat-label">🏙 郡縣民生</span><span class="stat-value" id="stat-town">—</span></div>
-    <div class="stat"><span class="stat-label">🌦 天時四季</span><span class="stat-value" id="stat-climate">—</span></div>
-    <div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div><div class="stat"><span class="stat-label">天道平衡（善-惡業）</span><span class="stat-value" id="stat-karma">0</span></div>
+  <div class="world-stats primary-stats">
+    <div class="stat"><span class="stat-label">世界紀年</span><span class="stat-value" id="stat-year">元年</span></div><div class="stat"><span class="stat-label">凡人人口</span><span class="stat-value" id="stat-pop">0</span></div><div class="stat"><span class="stat-label">修士總數</span><span class="stat-value" id="stat-cult">0</span></div><div class="stat"><span class="stat-label">天地靈氣</span><span class="stat-value" id="stat-qi">—</span></div><div class="stat"><span class="stat-label">☄ 天地量劫</span><span class="stat-value" id="stat-calamity">平靜</span></div><div class="stat merit"><span class="stat-label">天道功德</span><span class="stat-value" id="stat-merit">0</span></div>
   </div>
 </header>
 
-<main>
-  <section class="map-panel panel">
-    <div class="controls">
-      <div class="control-group">
-        <button id="btn-pause" class="btn primary">⏸ 暫停</button>
-        <button class="btn speed-btn" data-speed="1">1×</button>
-        <button class="btn speed-btn" data-speed="5">5×</button>
-        <button class="btn speed-btn" data-speed="20">20×</button>
-        <button id="btn-step" class="btn">▶ 推進一年</button>
-        <button id="btn-faction-layer" class="btn active" aria-pressed="true" title="切換勢力邊緣、斜紋與旗幟標籤">🗺 勢力圖層：開</button>
-        <button id="btn-view-reset" class="btn" title="重置地圖縮放與平移（滾輪縮放、拖曳平移、雙擊放大、Shift+雙擊重置）">🔍 重置視角 <span id="zoom-label">100%</span></button>
-        <button id="btn-banner-toggle" class="btn active" aria-pressed="true" title="飛升、滅門、量劫等重大事件在地圖上方彈出橫幅">🔔 重大事件通知：開</button>
-        <button id="btn-banner-pause-toggle" class="btn" aria-pressed="false" title="重大事件發生時自動暫停模擬">⏸ 重大事件自動暫停：關</button>
-        <button id="btn-audio-toggle" class="btn active" aria-pressed="true" title="總開關：BGM 與音效。瀏覽器政策需首次點擊/按鍵後才啟動音訊">🔊 聲音：開（點擊任意處啟動）</button>
-        <button id="btn-bgm-toggle" class="btn active" aria-pressed="true" title="生成式古琴風背景音樂（程序合成，無外部音檔）">🎵 BGM：開</button>
-        <button id="btn-sfx-toggle" class="btn active" aria-pressed="true" title="事件與操作音效（程序合成）">🔔 音效：開</button>
-        <label class="audio-volume-label" title="主音量">音量 <input id="audio-volume" type="range" min="0" max="100" step="1" value="70" aria-label="主音量"></label>
-      </div>
-      <div class="control-group seed-group">
-        <label>世界種子 <input id="seed-input" type="text" size="10"></label>
-        <button id="btn-regen" class="btn">🌍 重塑天地</button>
-        <button id="btn-random-seed" class="btn">🎲 隨機</button>
-        <label title="新世界開局前先快跑的年數，讓世界有歷史（宗門興衰、仇怨、編年史）">📜 史前史 <select id="prehistory-years" aria-label="史前史預演年數">
-          <option value="0">0 年（從元年）</option>
-          <option value="300" selected>300 年</option>
-          <option value="600">600 年</option>
-          <option value="1000">1000 年</option>
-        </select></label>
-        <button id="btn-share" class="btn">🔗 複製分享連結</button>
-      </div>
-      <div class="control-group save-group">
-        <button id="btn-save" class="btn">💾 存檔</button>
-        <button id="btn-load" class="btn">📂 讀檔</button>
-        <button id="btn-clear-save" class="btn danger">🗑 清除存檔</button>
-        <span id="save-status" class="save-status">每 25 年自動存檔，重新整理自動續玩</span>
-      </div>
-    </div>
+<main class="stage-wrap">
+  <section class="stage">
     <div class="canvas-wrap">
       <canvas id="map" width="768" height="512"></canvas>
       <div id="major-banner" class="major-banner" hidden><span id="major-banner-text"></span><button id="major-banner-close" aria-label="關閉通知">✕</button></div>
@@ -78,9 +30,152 @@
           <div id="prehistory-stage">凡人聚落星羅棋布…</div>
         </div>
       </div>
+          <div id="event-ticker" class="event-ticker" title="開啟大事記"></div>
+      <button id="hero-card" class="hero-card" title="開啟主角頁"></button>
     </div>
-    <div class="legend" id="legend"></div>
-    <section class="interventions basin">
+  </section>
+  <aside id="drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <span id="drawer-title">總覽</span>
+      <button id="drawer-close" class="btn" aria-label="關閉抽屜">✕</button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-page" data-page="overview" hidden>
+        <section class="panel"><h2>天下總覽 <small>次要統計</small></h2><div class="world-stats secondary-stats"><div class="stat"><span class="stat-label">💊 丹藥庫存</span><span class="stat-value" id="stat-pills">0</span></div><div class="stat"><span class="stat-label">⚔ 法寶庫存</span><span class="stat-value" id="stat-artifacts">0</span></div><div class="stat"><span class="stat-label">🏮 坊市繁榮</span><span class="stat-value" id="stat-market">—</span></div><div class="stat"><span class="stat-label">🌌 上界仙人</span><span class="stat-value" id="stat-ascended">0</span></div><div class="stat"><span class="stat-label">🐉 靈脈洞天</span><span class="stat-value" id="stat-vein">—</span></div><div class="stat"><span class="stat-label">🐺 妖族王庭</span><span class="stat-value" id="stat-demon-court">未立庭</span></div><div class="stat"><span class="stat-label">🏙 郡縣民生</span><span class="stat-value" id="stat-town">—</span></div><div class="stat"><span class="stat-label">🌦 天時四季</span><span class="stat-value" id="stat-climate">—</span></div><div class="stat"><span class="stat-label">天道平衡（善-惡業）</span><span class="stat-value" id="stat-karma">0</span></div></div><div class="realm-chain"><p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
+  <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p></div></section>
+<section class="panel">
+      <h2>境界天梯 <small>現存 / 歷代累計登臨</small></h2>
+      <div id="realm-chart"></div>
+    </section>
+<section class="panel">
+      <h2>天下紀元・史官編年 <small>時代更替 · 天下第一次</small></h2>
+      <p class="meta-line" id="epoch-current">史官未立紀。</p>
+      <h3 class="subhead">📜 紀元歷史</h3>
+      <ul id="epoch-history" class="sect-list"></ul>
+      <h3 class="subhead">🏆 最近里程碑</h3>
+      <ul id="epoch-milestones" class="sect-list"></ul>
+    </section>
+<section class="panel">
+<h2>飛升上界 <small>飛升榜 · 上界仙人 · 仙緣傳訊</small></h2>
+<p class="meta-line" id="ascended-stats">尚無強者飛升，渡劫期以上方有資格引動飛升天劫。</p>
+<ol id="ascended-list" class="leaderboard"></ol>
+</section>
+<section class="panel">
+<h2>天地量劫 <small>預兆 · 進行中 · 已渡過次數</small></h2>
+<p class="meta-line" id="calamity-status">天地平靜，量劫未至。</p>
+<p class="meta-line">預兆期應對：🌧 降下靈雨延緩爆發 · 🌿 靈氣復甦削弱強度乃至化解；量劫進行中行靈氣復甦可提前平息。</p>
+</section>
+        <section class="panel"><h2>地圖圖例</h2><div class="legend" id="legend"></div></section>
+      </section>
+      <section class="drawer-page" data-page="sect" hidden>
+<section class="panel">
+      <h2>宗門勢力 <small>品階 · 護宗大陣 · 靈脈洞天 · 領地 · 弟子</small></h2>
+      <p class="meta-line" id="sect-rank-stats">宗門品階未分，護宗大陣未建。</p>
+      <ul id="sect-list" class="sect-list"></ul>
+    </section>
+<section class="panel">
+      <h2>洞天福地・靈脈經營 <small>靈脈品階 · 洞天建築 · 資源戰</small></h2>
+      <p class="meta-line" id="vein-stats">靈脈未明，洞天未興。</p>
+      <ul id="vein-list" class="sect-list"></ul>
+    </section>
+<section class="panel">
+      <h2>風雲際會 <small>氣運之子 · 宗門大比 · 秘境</small></h2>
+      <h3 class="subhead">⭐ 氣運之子</h3>
+      <ul id="chosen-list" class="sect-list"></ul>
+      <h3 class="subhead">🏆 宗門大比 <small id="tournament-meta">每 50 年一屆</small></h3>
+      <ol id="tournament-list" class="leaderboard"></ol>
+      <p class="meta-line" id="secret-stats">秘境尚未開啟。</p>
+    </section>
+<section class="panel">
+      <h2>恩怨錄 <small>結仇 · 同盟 · 追殺令</small></h2>
+      <h3 class="subhead">🗡 深仇大恨</h3>
+      <ul id="grudge-list" class="sect-list"></ul>
+      <h3 class="subhead">🤝 宗門同盟</h3>
+      <ul id="alliance-list" class="sect-list"></ul>
+      <h3 class="subhead">🎯 追殺令</h3>
+      <ul id="bounty-list" class="sect-list"></ul>
+    </section>
+<section class="panel">
+<h2>功法傳承 <small>品階 · 藏經閣底蘊 · 鎮宗功法</small></h2>
+<p class="meta-line" id="technique-stats">功法傳承未興。</p>
+<ul id="technique-list" class="sect-list"></ul>
+</section>
+<section class="panel">
+<h2>妖族王庭・人妖勢力 <small>妖皇 · 諸侯 · 化形妖修 · 人妖關係</small></h2>
+<p class="meta-line" id="demon-court-stats">妖族散亂，王庭未立。</p>
+<h3 class="subhead">👑 王庭諸侯</h3>
+<ul id="demon-court-list" class="sect-list"></ul>
+<h3 class="subhead">🧑 化形妖修 · 護宗靈獸</h3>
+<ul id="demon-human-list" class="sect-list"></ul>
+<h3 class="subhead">🐺 天下妖王</h3>
+<ul id="demon-list" class="sect-list"></ul>
+<p class="meta-line" id="demon-stats">妖獸巢穴尚在孕育。</p>
+</section>
+<section class="panel">
+<h2>坊市經濟 <small>繁榮度 · 靈石物價 · 富宗榜</small></h2>
+<p class="meta-line" id="market-stats">坊市未興。</p>
+<ol id="rich-list" class="leaderboard"></ol>
+</section>
+      </section>
+      <section class="drawer-page" data-page="people" hidden>
+<section class="panel">
+      <h2>天下強者榜</h2>
+      <ol id="leaderboard" class="leaderboard"></ol>
+    </section>
+<section class="panel">
+      <h2>天驕榜 <small>年輕一代的絕世天才</small></h2>
+      <ol id="prodigy-list" class="leaderboard"></ol>
+    </section>
+<section class="panel">
+<h2>家族世家 <small>道侶 · 兒女 · 修真世家</small></h2>
+<p class="meta-line" id="family-stats">道侶未結，世家未興。</p>
+<h3 class="subhead">🏮 世家榜</h3>
+<ul id="clan-list" class="sect-list"></ul>
+<h3 class="subhead">💞 著名道侶</h3>
+<ul id="couple-list" class="sect-list"></ul>
+<h3 class="subhead">👶 天才子嗣</h3>
+<ul id="genius-child-list" class="sect-list"></ul>
+</section>
+<section class="panel">
+<h2>師徒傳承與宗門內政 <small>掌門 · 長老會 · 名師榜 · 凝聚力</small></h2>
+<p class="meta-line" id="governance-stats">師徒未結，宗門內政未興。</p>
+<h3 class="subhead">👑 掌門與長老會</h3>
+<ul id="leader-list" class="sect-list"></ul>
+<h3 class="subhead">🎓 名師榜 <small>親傳弟子</small></h3>
+<ul id="master-list" class="sect-list"></ul>
+</section>
+<section class="panel">
+<h2>閉關悟道 <small>道心 · 心魔 · 瓶頸突破</small></h2>
+<p class="meta-line" id="dao-stats">修士未閉關，道心未明。</p>
+<h3 class="subhead">🧘 閉關中</h3>
+<ul id="seclusion-list" class="sect-list"></ul>
+<h3 class="subhead">☯ 道心榜</h3>
+<ol id="dao-list" class="leaderboard"></ol>
+</section>
+<section class="panel"><h2>業力榜 <small>因果報應 · 善惡有報</small></h2><p class="meta-line" id="karma-stats"></p><h3 class="subhead">功德榜 <small>善業</small></h3><ol class="leaderboard" id="karma-good"></ol><h3 class="subhead">惡業榜 <small>業障</small></h3><ol class="leaderboard" id="karma-bad"></ol><p class="meta-line" id="karma-sects"></p></section>
+<section class="panel">
+      <h2>隕落榜 <small>強者殞落 · 死因紀錄</small></h2>
+      <p class="meta-line" id="death-cause-stats">尚無強者隕落。</p>
+      <ol id="fallen-list" class="leaderboard fallen-list"></ol>
+    </section>
+      </section>
+      <section class="drawer-page" data-page="folk" hidden>
+<section class="panel">
+      <h2>凡人城鎮・郡縣民生 <small>王都郡縣 · 民生民怨 · 書院科舉 · 香火信仰</small></h2>
+      <p class="meta-line" id="town-stats">郡縣未分，民生未明。</p>
+      <h3 class="subhead">🌦 天時四季・旱澇蝗疫</h3>
+      <p class="meta-line" id="climate-stats">天時未明，四季未分。</p>
+      <ul id="climate-regions" class="sect-list"></ul>
+      <h3 class="subhead">⚠ 近十年災害</h3>
+      <ul id="climate-disasters" class="sect-list"></ul>
+      <h3 class="subhead">🏙 天下大城</h3>
+      <ul id="town-list" class="sect-list"></ul>
+      <h3 class="subhead">🔥 民怨沸騰之地</h3>
+      <ul id="town-troubled" class="sect-list"></ul>
+    </section>
+      </section>
+      <section class="drawer-page" data-page="hero" hidden>
+        <section class="panel"><section class="interventions basin">
       <h3>聚寶仙盆 · 天道指定主角</h3>
       <div id="basin-choice">
         <p class="meta-line">點選名單會暫停時間。選定後，凡人將覺醒五行雜靈根，直到隕落或飛升才能另選傳人。</p>
@@ -118,143 +213,9 @@
       <p class="meta-line">金圈標示主角，修煉速度 ×4。每年增加 1 枚靈石，另每存 10 枚多生 1 枚。達 60 枚後，每年有 8% 機會引來強者奪走 30 枚。</p>
       <p class="meta-line">主角預設自行選機緣（依性情、氣運、業力、道心與你設定的傾向），可關閉改為手動抉擇。每次煉化增加本境 25% 修為，瓶頸降低 10。修為滿時立即衝關，仍有隕落風險。</p>
       <details><summary>歷代傳人紀事 · 最近 40 筆</summary><div id="basin-notes"></div></details>
-    </section>
-    <div class="interventions">
-      <h3>天道干預 <small>（消耗功德，功德隨歲月與修士晉升回復）</small></h3>
-      <div class="intervention-btns">
-        <button class="btn intervention" data-action="rain">🌧 降下靈雨 <span class="cost">30</span></button>
-        <button class="btn intervention" data-action="secret">🌀 開啟秘境 <span class="cost">50</span></button>
-        <button class="btn intervention" data-action="chance">✨ 賜下機緣 <span class="cost">40</span></button>
-        <button class="btn intervention" data-action="revival">🌿 靈氣復甦 <span class="cost">80</span></button>
-        <button class="btn intervention danger" data-action="tribulation">⚡ 降下天劫 <span class="cost">60</span></button>
-      </div>
-    </div>
-  </section>
-
-  <aside class="side">
-    <section class="panel">
-      <h2>境界天梯 <small>現存 / 歷代累計登臨</small></h2>
-      <div id="realm-chart"></div>
-    </section>
-    <section class="panel">
-      <h2>天下紀元・史官編年 <small>時代更替 · 天下第一次</small></h2>
-      <p class="meta-line" id="epoch-current">史官未立紀。</p>
-      <h3 class="subhead">📜 紀元歷史</h3>
-      <ul id="epoch-history" class="sect-list"></ul>
-      <h3 class="subhead">🏆 最近里程碑</h3>
-      <ul id="epoch-milestones" class="sect-list"></ul>
-    </section>
-    <section class="panel">
-      <h2>凡人城鎮・郡縣民生 <small>王都郡縣 · 民生民怨 · 書院科舉 · 香火信仰</small></h2>
-      <p class="meta-line" id="town-stats">郡縣未分，民生未明。</p>
-      <h3 class="subhead">🌦 天時四季・旱澇蝗疫</h3>
-      <p class="meta-line" id="climate-stats">天時未明，四季未分。</p>
-      <ul id="climate-regions" class="sect-list"></ul>
-      <h3 class="subhead">⚠ 近十年災害</h3>
-      <ul id="climate-disasters" class="sect-list"></ul>
-      <h3 class="subhead">🏙 天下大城</h3>
-      <ul id="town-list" class="sect-list"></ul>
-      <h3 class="subhead">🔥 民怨沸騰之地</h3>
-      <ul id="town-troubled" class="sect-list"></ul>
-    </section>
-    <section class="panel">
-      <h2>天下強者榜</h2>
-      <ol id="leaderboard" class="leaderboard"></ol>
-    </section>
-    <section class="panel">
-      <h2>天驕榜 <small>年輕一代的絕世天才</small></h2>
-      <ol id="prodigy-list" class="leaderboard"></ol>
-    </section>
-    <section class="panel">
-      <h2>宗門勢力 <small>品階 · 護宗大陣 · 靈脈洞天 · 領地 · 弟子</small></h2>
-      <p class="meta-line" id="sect-rank-stats">宗門品階未分，護宗大陣未建。</p>
-      <ul id="sect-list" class="sect-list"></ul>
-    </section>
-    <section class="panel">
-      <h2>洞天福地・靈脈經營 <small>靈脈品階 · 洞天建築 · 資源戰</small></h2>
-      <p class="meta-line" id="vein-stats">靈脈未明，洞天未興。</p>
-      <ul id="vein-list" class="sect-list"></ul>
-    </section>
-    <section class="panel">
-      <h2>風雲際會 <small>氣運之子 · 宗門大比 · 秘境</small></h2>
-      <h3 class="subhead">⭐ 氣運之子</h3>
-      <ul id="chosen-list" class="sect-list"></ul>
-      <h3 class="subhead">🏆 宗門大比 <small id="tournament-meta">每 50 年一屆</small></h3>
-      <ol id="tournament-list" class="leaderboard"></ol>
-      <p class="meta-line" id="secret-stats">秘境尚未開啟。</p>
-    </section>
-    <section class="panel">
-<h2>家族世家 <small>道侶 · 兒女 · 修真世家</small></h2>
-<p class="meta-line" id="family-stats">道侶未結，世家未興。</p>
-<h3 class="subhead">🏮 世家榜</h3>
-<ul id="clan-list" class="sect-list"></ul>
-<h3 class="subhead">💞 著名道侶</h3>
-<ul id="couple-list" class="sect-list"></ul>
-<h3 class="subhead">👶 天才子嗣</h3>
-<ul id="genius-child-list" class="sect-list"></ul>
-</section>
-<section class="panel">
-<h2>師徒傳承與宗門內政 <small>掌門 · 長老會 · 名師榜 · 凝聚力</small></h2>
-<p class="meta-line" id="governance-stats">師徒未結，宗門內政未興。</p>
-<h3 class="subhead">👑 掌門與長老會</h3>
-<ul id="leader-list" class="sect-list"></ul>
-<h3 class="subhead">🎓 名師榜 <small>親傳弟子</small></h3>
-<ul id="master-list" class="sect-list"></ul>
-</section>
-<section class="panel">
-<h2>閉關悟道 <small>道心 · 心魔 · 瓶頸突破</small></h2>
-<p class="meta-line" id="dao-stats">修士未閉關，道心未明。</p>
-<h3 class="subhead">🧘 閉關中</h3>
-<ul id="seclusion-list" class="sect-list"></ul>
-<h3 class="subhead">☯ 道心榜</h3>
-<ol id="dao-list" class="leaderboard"></ol>
-</section>
-<section class="panel"><h2>業力榜 <small>因果報應 · 善惡有報</small></h2><p class="meta-line" id="karma-stats"></p><h3 class="subhead">功德榜 <small>善業</small></h3><ol class="leaderboard" id="karma-good"></ol><h3 class="subhead">惡業榜 <small>業障</small></h3><ol class="leaderboard" id="karma-bad"></ol><p class="meta-line" id="karma-sects"></p></section>
-<section class="panel">
-      <h2>隕落榜 <small>強者殞落 · 死因紀錄</small></h2>
-      <p class="meta-line" id="death-cause-stats">尚無強者隕落。</p>
-      <ol id="fallen-list" class="leaderboard fallen-list"></ol>
-    </section>
-    <section class="panel">
-      <h2>恩怨錄 <small>結仇 · 同盟 · 追殺令</small></h2>
-      <h3 class="subhead">🗡 深仇大恨</h3>
-      <ul id="grudge-list" class="sect-list"></ul>
-      <h3 class="subhead">🤝 宗門同盟</h3>
-      <ul id="alliance-list" class="sect-list"></ul>
-      <h3 class="subhead">🎯 追殺令</h3>
-      <ul id="bounty-list" class="sect-list"></ul>
-    </section>
-    <section class="panel">
-<h2>功法傳承 <small>品階 · 藏經閣底蘊 · 鎮宗功法</small></h2>
-<p class="meta-line" id="technique-stats">功法傳承未興。</p>
-<ul id="technique-list" class="sect-list"></ul>
-</section>
-<section class="panel">
-<h2>妖族王庭・人妖勢力 <small>妖皇 · 諸侯 · 化形妖修 · 人妖關係</small></h2>
-<p class="meta-line" id="demon-court-stats">妖族散亂，王庭未立。</p>
-<h3 class="subhead">👑 王庭諸侯</h3>
-<ul id="demon-court-list" class="sect-list"></ul>
-<h3 class="subhead">🧑 化形妖修 · 護宗靈獸</h3>
-<ul id="demon-human-list" class="sect-list"></ul>
-<h3 class="subhead">🐺 天下妖王</h3>
-<ul id="demon-list" class="sect-list"></ul>
-<p class="meta-line" id="demon-stats">妖獸巢穴尚在孕育。</p>
-</section>
-<section class="panel">
-<h2>坊市經濟 <small>繁榮度 · 靈石物價 · 富宗榜</small></h2>
-<p class="meta-line" id="market-stats">坊市未興。</p>
-<ol id="rich-list" class="leaderboard"></ol>
-</section>
-<section class="panel">
-<h2>飛升上界 <small>飛升榜 · 上界仙人 · 仙緣傳訊</small></h2>
-<p class="meta-line" id="ascended-stats">尚無強者飛升，渡劫期以上方有資格引動飛升天劫。</p>
-<ol id="ascended-list" class="leaderboard"></ol>
-</section>
-<section class="panel">
-<h2>天地量劫 <small>預兆 · 進行中 · 已渡過次數</small></h2>
-<p class="meta-line" id="calamity-status">天地平靜，量劫未至。</p>
-<p class="meta-line">預兆期應對：🌧 降下靈雨延緩爆發 · 🌿 靈氣復甦削弱強度乃至化解；量劫進行中行靈氣復甦可提前平息。</p>
-</section>
+    </section></section>
+      </section>
+      <section class="drawer-page" data-page="log" hidden>
 <section class="panel log-panel">
       <h2>天地大事記</h2>
       <div class="log-tools">
@@ -270,13 +231,55 @@
       <ul id="event-log" class="event-log"></ul>
       <button class="btn" id="log-more" hidden>查看更多</button>
     </section>
+      </section>
+      <section class="drawer-page" data-page="settings" hidden>
+        <section class="panel"><h2>世界與存檔</h2><div class="control-group seed-group">
+        <label>世界種子 <input id="seed-input" type="text" size="10"></label>
+        <button id="btn-regen" class="btn">🌍 重塑天地</button>
+        <button id="btn-random-seed" class="btn">🎲 隨機</button>
+        <label title="新世界開局前先快跑的年數，讓世界有歷史（宗門興衰、仇怨、編年史）">📜 史前史 <select id="prehistory-years" aria-label="史前史預演年數">
+          <option value="0">0 年（從元年）</option>
+          <option value="300" selected>300 年</option>
+          <option value="600">600 年</option>
+          <option value="1000">1000 年</option>
+        </select></label>
+        <button id="btn-share" class="btn">🔗 複製分享連結</button>
+      </div><div class="control-group save-group">
+        <button id="btn-save" class="btn">💾 存檔</button>
+        <button id="btn-load" class="btn">📂 讀檔</button>
+        <button id="btn-clear-save" class="btn danger">🗑 清除存檔</button>
+        <span id="save-status" class="save-status">每 25 年自動存檔，重新整理自動續玩</span>
+      </div></section>
+        <section class="panel"><h2>通知與音訊</h2><div class="control-group settings-group"><button id="btn-banner-toggle" class="btn active" aria-pressed="true" title="飛升、滅門、量劫等重大事件在地圖上方彈出橫幅">🔔 重大事件通知：開</button><button id="btn-banner-pause-toggle" class="btn" aria-pressed="false" title="重大事件發生時自動暫停模擬">⏸ 重大事件自動暫停：關</button><button id="btn-audio-toggle" class="btn active" aria-pressed="true" title="總開關：BGM 與音效。瀏覽器政策需首次點擊/按鍵後才啟動音訊">🔊 聲音：開（點擊任意處啟動）</button><button id="btn-bgm-toggle" class="btn active" aria-pressed="true" title="生成式古琴風背景音樂（程序合成，無外部音檔）">🎵 BGM：開</button><button id="btn-sfx-toggle" class="btn active" aria-pressed="true" title="事件與操作音效（程序合成）">🔔 音效：開</button><label class="audio-volume-label" title="主音量">音量 <input id="audio-volume" type="range" min="0" max="100" step="1" value="70" aria-label="主音量"></label></div></section>
+      </section>
+    </div>
   </aside>
+  <nav class="rail" aria-label="二級介面">
+      <button class="rail-btn" data-drawer="overview" aria-pressed="false" title="總覽（快捷鍵 1）"><span class="rail-icon">📊</span><span class="rail-label">總覽</span></button>
+      <button class="rail-btn" data-drawer="sect" aria-pressed="false" title="宗門（快捷鍵 2）"><span class="rail-icon">🏯</span><span class="rail-label">宗門</span></button>
+      <button class="rail-btn" data-drawer="people" aria-pressed="false" title="人物（快捷鍵 3）"><span class="rail-icon">👥</span><span class="rail-label">人物</span></button>
+      <button class="rail-btn" data-drawer="folk" aria-pressed="false" title="凡人（快捷鍵 4）"><span class="rail-icon">🏙</span><span class="rail-label">凡人</span></button>
+      <button class="rail-btn" data-drawer="hero" aria-pressed="false" title="主角（快捷鍵 5）"><span class="rail-icon">⭐</span><span class="rail-label">主角</span></button>
+      <button class="rail-btn" data-drawer="log" aria-pressed="false" title="大事記（快捷鍵 6）"><span class="rail-icon">📜</span><span class="rail-label">大事記</span></button>
+      <button class="rail-btn" data-drawer="settings" aria-pressed="false" title="設定（快捷鍵 7）"><span class="rail-icon">⚙</span><span class="rail-label">設定</span></button>
+  </nav>
 </main>
 
-<footer>
-  <p>凡人 → 煉氣 → 築基 → 金丹 → 元嬰 → 化神 → 煉虛 → 合體 → 大乘 → 渡劫 → 真仙 → 金仙 → 太乙金仙 → 大羅金仙 → 準聖 → 聖人 → <strong>混元聖人</strong></p>
-  <p class="hint">滑鼠移到地圖上查看地形與資源 · 亮點為修士，境界越高光芒越盛</p>
+<footer class="bottom-bar">
+  <div class="bar-group bar-left">
+    <button id="btn-pause" class="btn primary">⏸ 暫停</button>
+    <button class="btn speed-btn" data-speed="1">1×</button><button class="btn speed-btn" data-speed="5">5×</button><button class="btn speed-btn" data-speed="20">20×</button>
+    <button id="btn-step" class="btn">▶ 推進一年</button>
+  </div>
+  <div class="bar-group bar-center" title="天道干預（消耗功德，功德隨歲月與修士晉升回復）">
+    <button class="btn intervention" data-action="rain">🌧 降下靈雨 <span class="cost">30</span></button><button class="btn intervention" data-action="secret">🌀 開啟秘境 <span class="cost">50</span></button><button class="btn intervention" data-action="chance">✨ 賜下機緣 <span class="cost">40</span></button><button class="btn intervention" data-action="revival">🌿 靈氣復甦 <span class="cost">80</span></button><button class="btn intervention danger" data-action="tribulation">⚡ 降下天劫 <span class="cost">60</span></button>
+  </div>
+  <div class="bar-group bar-right">
+    <button id="btn-faction-layer" class="btn active" aria-pressed="true" title="切換勢力邊緣、斜紋與旗幟標籤">🗺 勢力圖層：開</button>
+    <button id="btn-view-reset" class="btn" title="重置地圖縮放與平移（滾輪縮放、拖曳平移、雙擊放大、Shift+雙擊重置）">🔍 重置視角 <span id="zoom-label">100%</span></button>
+    <button id="btn-fullscreen" class="btn" aria-pressed="false" title="切換全螢幕">⛶ 全螢幕</button>
+  </div>
 </footer>
-<script src="game.js?v=20261228-steam3"></script>
+<script src="game.js?v=20261228-steam4"></script>
 </body>
 </html>

@@ -138,3 +138,86 @@ footer strong{color:var(--gold2)}
 .prehistory-track{height:10px;background:#0d151d;border:1px solid var(--line);border-radius:6px;overflow:hidden}
 #prehistory-bar{height:100%;width:0;background:linear-gradient(90deg,var(--teal),var(--gold));transition:width .15s}
 #prehistory-stage{margin-top:10px;font-size:13px;color:var(--muted)}
+
+/* ============ Steam 批次 4：視窗化/全螢幕 UX 外殼（一級/二級分層） ============
+   一級：頂欄核心統計、地圖主體、底部操作列、主角卡、事件 ticker。
+   二級：右側圖示欄 + 滑入抽屜（統計表藏於此）。 */
+html,body{height:100%}
+body.app-shell{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+body.app-shell:fullscreen{background:radial-gradient(1200px 600px at 50% -10%,#1a2b33,var(--bg))}
+.topbar{flex:none;display:flex;align-items:center;gap:16px;justify-content:space-between;
+  padding:8px 16px;border-bottom:1px solid var(--line)}
+.topbar h1{font-size:22px}
+.topbar .subtitle{margin:2px 0 0;font-size:11.5px}
+.primary-stats{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}
+.primary-stats .stat{min-width:86px;padding:4px 12px;flex:none}
+.primary-stats .stat-value{font-size:17px}
+.stage-wrap{flex:1;min-height:0;display:flex;position:relative}
+.stage{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;padding:10px}
+.stage .canvas-wrap{position:relative;line-height:0}
+.stage canvas#map{width:min(calc(100vw - 96px),calc((100dvh - 178px)*1.5));
+  max-width:100%;height:auto;border-radius:10px}
+.bottom-bar{flex:none;display:flex;align-items:center;gap:12px;justify-content:space-between;
+  padding:8px 14px;border-top:1px solid var(--line);text-align:left;overflow-x:auto;scrollbar-width:thin}
+.bar-group{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;flex:none}
+.bar-center .btn.intervention{padding:9px 14px;font-size:15px}
+.rail{flex:none;width:58px;display:flex;flex-direction:column;gap:4px;padding:10px 5px;
+  border-left:1px solid var(--line);background:rgba(10,16,22,.6)}
+.rail-btn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;
+  background:none;border:1px solid transparent;border-radius:10px;color:var(--muted);
+  cursor:pointer;font-family:inherit;transition:.15s}
+.rail-btn:hover{color:var(--gold2);border-color:var(--line)}
+.rail-btn.active{background:rgba(212,175,55,.14);border-color:var(--gold);color:var(--gold2)}
+.rail-icon{font-size:19px;line-height:1}
+.rail-label{font-size:11px;letter-spacing:.08em}
+.drawer{position:absolute;top:0;bottom:0;right:58px;width:min(410px,calc(100vw - 58px));z-index:20;
+  display:flex;flex-direction:column;background:rgba(13,20,27,.97);
+  border-left:1px solid var(--gold);box-shadow:-14px 0 40px rgba(0,0,0,.55);
+  transform:translateX(105%);visibility:hidden;transition:transform .28s ease,visibility .28s}
+.drawer.open{transform:none;visibility:visible}
+.drawer-head{flex:none;display:flex;align-items:center;justify-content:space-between;
+  padding:10px 14px;border-bottom:1px solid var(--line)}
+#drawer-title{font-size:16px;letter-spacing:.18em;color:var(--gold2)}
+.drawer-body{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.drawer-page{display:flex;flex-direction:column;gap:12px}
+.drawer-page[hidden]{display:none}
+.drawer .panel{flex:none}
+.drawer .event-log{max-height:none}
+.secondary-stats{display:flex;flex-wrap:wrap;gap:8px}
+.secondary-stats .stat{min-width:calc(33% - 6px);flex:1}
+.realm-chain{margin-top:10px;color:var(--muted);font-size:12.5px;line-height:1.7;text-align:center}
+.realm-chain strong{color:var(--gold2)}
+.settings-group{flex-wrap:wrap}
+.settings-group .btn{flex:1 1 45%}
+.hero-card{position:absolute;left:10px;bottom:10px;z-index:6;max-width:62%;
+  background:rgba(20,14,4,.92);border:1px solid var(--gold);border-radius:10px;
+  padding:8px 13px;color:#ffe9b0;font-family:inherit;font-size:13.5px;text-align:left;
+  cursor:pointer;line-height:1.45;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+.hero-card:hover{border-color:var(--gold2)}
+.hero-card .hero-sub{display:block;font-size:11.5px;color:var(--muted)}
+.event-ticker{position:absolute;left:10px;bottom:74px;z-index:5;max-width:min(430px,72%);
+  display:flex;flex-direction:column;gap:3px;cursor:pointer}
+.event-ticker .tick{background:rgba(8,14,18,.78);border-left:3px solid var(--line);
+  border-radius:0 7px 7px 0;padding:3px 9px;font-size:12px;line-height:1.45;color:var(--text);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.event-ticker .tick.major{border-left-color:var(--gold)}
+.event-ticker .tick.good{border-left-color:var(--teal)}
+.event-ticker .tick.bad{border-left-color:var(--danger)}
+.event-ticker .tick .yr{color:var(--muted);font-size:11px;margin-right:5px}
+@media(max-width:900px){
+  .topbar{padding:6px 10px;gap:8px}
+  .topbar h1{font-size:17px;letter-spacing:.1em}
+  .topbar .subtitle{display:none}
+  .primary-stats .stat{min-width:70px;padding:3px 8px}
+  .primary-stats .stat-value{font-size:15px}
+  .stage{padding:6px}
+  .stage canvas#map{width:min(calc(100vw - 70px),calc((100dvh - 215px)*1.5))}
+  .drawer{right:0;width:100vw;z-index:30}
+  .rail{width:50px;padding:8px 3px}
+  .rail-label{font-size:10px}
+  .bottom-bar{flex-wrap:wrap;justify-content:flex-start;padding:6px 8px}
+  .bar-center{order:3;flex-basis:100%;overflow-x:auto;padding-bottom:2px}
+  .event-ticker{max-width:92%;bottom:66px}
+  .event-ticker .tick{font-size:11px}
+  .hero-card{max-width:80%;font-size:12.5px}
+}
