@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -3130,6 +3130,38 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     && SFX_PRIORITY.doom > SFX_PRIORITY.banner, '音效優先序');
   check(INTERVENTION_PITCH.tribulation > INTERVENTION_PITCH.rain, '干預音高：天劫高於靈雨');
   console.log('Steam 批次 2 純函式通過（五聲音階/BGM 情緒/事件音效對應）');
+}
+
+/* Steam 工程批次 3：世界預演・史前史（純函式＋300 年預演不變量） */
+{
+  const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
+  check(JSON.stringify(PREHISTORY_OPTIONS) === '[0,300,600,1000]', '史前史選項');
+  check(PREHISTORY_DEFAULT === 300, '史前史預設 300 年');
+  check(normalizePrehistoryYears(600) === 600 && normalizePrehistoryYears('1000') === 1000, '史前史年數正規化');
+  check(normalizePrehistoryYears(123) === 300 && normalizePrehistoryYears(undefined) === 300, '史前史非法值回預設');
+  check(prehistoryStageLabel(0).includes('天地初開'), '階段文案：開頭');
+  check(prehistoryStageLabel(0.5).includes('宗門林立'), '階段文案：中段');
+  check(prehistoryStageLabel(1).includes('史官開卷'), '階段文案：結尾');
+  check(prehistorySummary(null, 300).includes('史官開卷'), '摘要空值安全');
+  // 300 年預演：同種子確定性＋不變量＋接手整理
+  const run = () => { const w = new World('prehistory-test'); for (let i = 0; i < 300; i++) w.tick(); return w; };
+  const a = run(), b = run();
+  check(a.year === 300 && b.year === 300, '預演年數');
+  check(a.sects.length > 0, '預演後宗門已成立');
+  check(a.cultivatorTotal() > 0, '預演後修士已成群');
+  check(a.events.length <= 900, '預演事件有界（截斷上限）');
+  const counts = a.realmCounts();
+  check(counts[1] >= counts[3] && counts[3] >= counts[6], '預演後境界金字塔（煉氣≥金丹≥煉虛）');
+  check(a.sects.length === b.sects.length && a.population() === b.population()
+    && a.cultivatorTotal() === b.cultivatorTotal(), '同種子同年數預演確定性');
+  check(a.basinOwner() === null, '預演不指定主角');
+  a.merit = 37;
+  check(settlePrehistory(a, 300) === true && a.merit === 200, '接手功德重置 200');
+  const last = a.events[a.events.length - 1];
+  check(last && last.kind === 'major' && last.text.includes('史官開卷')
+    && last.text.includes('300 年') && last.text.includes('宗門'), '史官開卷大事記寫入');
+  check(settlePrehistory(null, 300) === false, '接手整理空值安全');
+  console.log('Steam 批次 3 通過（史前史純函式/300 年預演不變量/確定性/接手整理）');
 }
 
 console.log('ALL ASSERTIONS PASSED');

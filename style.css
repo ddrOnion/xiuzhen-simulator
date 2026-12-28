@@ -130,3 +130,11 @@ footer strong{color:var(--gold2)}
 /* 音訊控制列（Steam 批次 2） */
 .audio-volume-label{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
 .audio-volume-label input[type=range]{width:90px;accent-color:var(--gold);cursor:pointer}
+/* 世界預演 overlay（Steam 批次 3） */
+.prehistory-overlay{position:absolute;inset:0;z-index:7;display:flex;align-items:center;justify-content:center;background:rgba(4,8,12,.45);border-radius:10px}
+.prehistory-overlay[hidden]{display:none}
+.prehistory-box{background:rgba(20,14,4,.94);border:1px solid var(--gold);border-radius:12px;padding:18px 26px;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.55);min-width:min(420px,86%)}
+#prehistory-label{font-size:17px;letter-spacing:.08em;color:#ffe9b0;margin-bottom:10px}
+.prehistory-track{height:10px;background:#0d151d;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+#prehistory-bar{height:100%;width:0;background:linear-gradient(90deg,var(--teal),var(--gold));transition:width .15s}
+#prehistory-stage{margin-top:10px;font-size:13px;color:var(--muted)}

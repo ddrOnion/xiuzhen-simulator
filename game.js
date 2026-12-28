@@ -265,6 +265,55 @@ const SFX_PRIORITY={thunder:5,bell:4,doom:3,secret:2,banner:1};
 /* 天道干預施放音高（Hz）：靈雨低潤、天劫高亢，其餘居中。 */
 const INTERVENTION_PITCH={rain:392,secret:587.33,chance:523.25,revival:440,tribulation:783.99};
 
+/* ============ Steam 改版工程批次 3：世界預演・史前史（純函式部分） ============
+   新局先快跑 N 年讓世界有過去（宗門興衰、仇怨、編年史），玩家再接手。
+   以下純函式不讀寫世界狀態（prehistorySummary 只讀），供 UI 與測試共用。 */
+const PREHISTORY_OPTIONS=[0,300,600,1000];
+const PREHISTORY_DEFAULT=300;
+function normalizePrehistoryYears(v){
+  const n=Number(v);
+  return PREHISTORY_OPTIONS.includes(n)?n:PREHISTORY_DEFAULT;
+}
+/* 預演進度階段文案：依完成比例換句。 */
+function prehistoryStageLabel(frac){
+  if(frac<0.15)return '天地初開，凡人聚落星羅棋布…';
+  if(frac<0.4)return '靈根覺醒，第一批修士踏上仙途…';
+  if(frac<0.7)return '宗門林立，正魔兩道劃分勢力…';
+  if(frac<0.95)return '王朝更替，世家與妖族各據一方…';
+  return '天下格局初定，史官開卷…';
+}
+/* 史官開卷摘要：預演結束（或任何時點）彙整世界現況成一條大事記文字。
+   只讀 world，不改狀態；欄位缺失時安全降級（舊存檔/測試替身皆可）。 */
+function prehistorySummary(world,years){
+  const sects=(world&&world.sects)||[];
+  const agents=((world&&world.agents)||[]).filter(a=>a&&a.alive);
+  const top=agents.slice().sort((a,b)=>(b.realm||0)-(a.realm||0)
+    ||(b.progress||0)-(a.progress||0))[0]||null;
+  const ascended=(world&&world.stats&&Number.isFinite(world.stats.ascensions))
+    ?world.stats.ascensions:((world&&world.ascended)||[]).length;
+  const epochName=(world&&world.epoch&&world.epoch.name)||null;
+  const capitalId=world&&world.towns?world.towns.capitalId:null;
+  const capital=capitalId!=null
+    ?((world.villages||[]).find(v=>v.id===capitalId)||null):null;
+  const parts=['📜 史官開卷：天地已運轉 '+years+' 年，'
+    +'現存宗門 '+sects.length+' 座'];
+  if(top)parts.push('天下最強者為'+top.name+'（'
+    +(REALMS[top.realm]?REALMS[top.realm].name:'境界不明')+'）');
+  parts.push('歷代飛升 '+ascended+' 人');
+  if(epochName)parts.push('今屬'+epochName);
+  if(capital)parts.push('王都'+capital.name);
+  if(world&&world.dynasty&&world.dynasty.name)parts.push(world.dynasty.name+'當國');
+  return parts.join('，')+'。天道接手此界，後事如何，且看干預。';
+}
+/* 預演接手整理：功德重置為滿值 200，讓玩家起點一致（不繼承預演期累積/耗損）。
+   主角維持未選（預演不指定，basin 本就無主）。回傳是否為有效世界。 */
+function settlePrehistory(world,years){
+  if(!world)return false;
+  world.merit=200;
+  if(typeof world.log==='function')world.log(prehistorySummary(world,years),'major');
+  return true;
+}
+
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
    道統（魔道至尊）同陣營至多一席，挑戰者須實力明顯超越現任者方能易主。 */
@@ -8361,7 +8410,7 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -8380,13 +8429,15 @@ if(typeof document!=='undefined'){
   function resetView(){setView({scale:1,ox:0,oy:0});draw();}
   /* 重大事件通知偏好：獨立 localStorage key，不進世界存檔。 */
   const UI_PREFS_KEY='xiuzhen-simulator-ui-prefs-v1';
-  let uiPrefs={banner:true,bannerPause:false,audioMuted:false,bgm:true,sfx:true,volume:0.7};
+  let uiPrefs={banner:true,bannerPause:false,audioMuted:false,bgm:true,sfx:true,volume:0.7,
+    prehistory:PREHISTORY_DEFAULT};
   try{
     const raw=localStorage.getItem(UI_PREFS_KEY);
     if(raw){const parsed=JSON.parse(raw);
       uiPrefs={banner:parsed.banner!==false,bannerPause:parsed.bannerPause===true,
         audioMuted:parsed.audioMuted===true,bgm:parsed.bgm!==false,sfx:parsed.sfx!==false,
-        volume:(typeof parsed.volume==='number'&&parsed.volume>=0&&parsed.volume<=1)?parsed.volume:0.7};}
+        volume:(typeof parsed.volume==='number'&&parsed.volume>=0&&parsed.volume<=1)?parsed.volume:0.7,
+        prehistory:normalizePrehistoryYears(parsed.prehistory)};}
   }catch(e){/* 偏好讀取失敗用預設 */}
   function saveUiPrefs(){try{localStorage.setItem(UI_PREFS_KEY,JSON.stringify(uiPrefs));}catch(e){}}
   /* ============ 音效與 BGM（Steam 批次 2）：WebAudio 程序合成 ============
@@ -8679,6 +8730,7 @@ if(typeof document!=='undefined'){
   let autosavePaused=false;
   function setSaveStatus(t){const el=$('save-status');if(el)el.textContent=t;}
   function saveWorld(manual){
+    if(prehistoryRunning)return false; // 預演中不存檔，避免存到半成品世界
     try{
       const str=world.toSaveString();
       localStorage.setItem(SAVE_KEY,str);
@@ -8728,13 +8780,14 @@ if(typeof document!=='undefined'){
   let urlSeed=null;
   try{urlSeed=new URLSearchParams(location.search).get('seed');}catch(e){}
   const savedWorld=readSavedWorld();
-  let world;
+  let world,needsPrehistory=false,prehistoryRunning=false; // 新世界（首次造訪/分享種子）才預演；續玩不預演
   if(savedWorld&&(!urlSeed||urlSeed===savedWorld.seed)){
     world=savedWorld;
     world.log('💾 已續玩第 '+world.year+' 年存檔（種子：'+world.seed+'），天地運轉如初。','major');
     setSaveStatus('📂 已續玩第 '+world.year+' 年存檔（種子：'+world.seed+'）');
   }else{
     world=new World(urlSeed||new Date().toISOString().slice(0,10));
+    needsPrehistory=uiPrefs.prehistory>0;
     if(urlSeed&&savedWorld){
       autosavePaused=true;
       setSaveStatus('🌍 已以分享種子「'+urlSeed+'」開局（自動存檔暫停，以免覆蓋你第 '
@@ -9821,6 +9874,7 @@ const daoEl=$('dao-stats');
 
   function refresh(){draw();renderPanels()}
   function step(n){
+    if(prehistoryRunning)return;
     const prevYear=world.year;
     for(let i=0;i<n;i++)world.tick();
     refresh();
@@ -9830,8 +9884,54 @@ const daoEl=$('dao-stats');
   }
   function schedule(){
     clearInterval(timer);
-    if(paused)return;
+    if(paused||prehistoryRunning)return;
     timer=setInterval(()=>step(speed===20?4:1),speed===1?650:speed===5?180:60);
+  }
+
+  /* ============ 世界預演・史前史（Steam 批次 3） ============
+     新世界先分片快跑 N 年（每片 ~30ms 時間預算，讓出主執行緒不凍結頁面），
+     overlay 顯示進度與階段文案；預演中停用控制、不播音效/橫幅、不存檔。
+     結束後功德重置 200、寫史官開卷、重置橫幅基準，再正常運行。 */
+  function setControlsEnabled(enabled){
+    document.querySelectorAll('button,select,input').forEach(el=>{
+      if(enabled){if(el.dataset.prehistDisabled){el.disabled=false;delete el.dataset.prehistDisabled;}}
+      else if(!el.disabled){el.disabled=true;el.dataset.prehistDisabled='1';}
+    });
+  }
+  function runPrehistory(years,done){
+    years=normalizePrehistoryYears(years);
+    if(!years||prehistoryRunning){if(done)done();return;}
+    prehistoryRunning=true;
+    clearInterval(timer);
+    setControlsEnabled(false);
+    const overlay=$('prehistory-overlay'),bar=$('prehistory-bar'),
+      label=$('prehistory-label'),stage=$('prehistory-stage');
+    if(overlay)overlay.hidden=false;
+    const targetYear=world.year+years,startYear=world.year;
+    const finish=()=>{
+      settlePrehistory(world,years); // 功德重置 200＋史官開卷大事記
+      prehistoryRunning=false;
+      if(overlay)overlay.hidden=true;
+      setControlsEnabled(true);
+      buildSpeckle();invalidateMapCaches();
+      resetBannerBaseline(); // 預演期事件不彈橫幅/不播音效
+      lastWarYear=-10000;updateBgmMood();
+      renderLegend();refresh();
+      if(done)done();
+      schedule();
+    };
+    const slice=()=>{
+      const deadline=performance.now()+30; // 每片 ~30ms，避免凍結頁面
+      while(world.year<targetYear&&performance.now()<deadline)world.tick();
+      const frac=years?(world.year-startYear)/years:1;
+      if(bar)bar.style.width=Math.round(frac*100)+'%';
+      if(label)label.textContent='天地初開…第 '+world.year+' 年（史前史 '+years+' 年）';
+      if(stage)stage.textContent=prehistoryStageLabel(frac);
+      draw(); // 地圖隨預演演化（面板結束後才刷新，省效能）
+      if(world.year<targetYear)setTimeout(slice,0);
+      else finish();
+    };
+    slice();
   }
 
   $('btn-pause').onclick=()=>{
@@ -9871,12 +9971,18 @@ const daoEl=$('dao-stats');
   });
 
   function regen(seed){
+    if(prehistoryRunning)return;
     world=new World(seed);
     $('seed-input').value=world.seed;
     updateUrlSeed(); // 重塑天地同步更新 URL 種子
     buildSpeckle();invalidateMapCaches();resetBannerBaseline();renderLegend();refresh();
-    saveWorld(false); // 新世界立即存檔，重新整理續玩此世界（同時解除自動存檔暫停）
-    setSaveStatus('🌍 已重塑天地（種子：'+world.seed+'）並自動存檔');
+    const years=uiPrefs.prehistory;
+    const after=()=>{
+      saveWorld(false); // 預演完成才存檔，重新整理續玩此世界（同時解除自動存檔暫停）
+      setSaveStatus('🌍 已重塑天地（種子：'+world.seed
+        +(years?'，史前史 '+years+' 年':'')+'）並自動存檔');
+    };
+    if(years>0)runPrehistory(years,after);else after();
   }
   $('btn-regen').onclick=()=>regen($('seed-input').value.trim()||'天道');
   $('btn-random-seed').onclick=()=>regen(Math.random().toString(36).slice(2,9));
@@ -10046,6 +10152,27 @@ const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
     bannerShowing=false;showNextBanner();
   };
   syncBannerButtons();updateZoomLabel();
+  const prehistSelect=$('prehistory-years');
+  if(prehistSelect){
+    prehistSelect.value=String(uiPrefs.prehistory);
+    prehistSelect.onchange=()=>{
+      uiPrefs.prehistory=normalizePrehistoryYears(prehistSelect.value);
+      prehistSelect.value=String(uiPrefs.prehistory);
+      saveUiPrefs();
+      setSaveStatus('📜 史前史設定：'+(uiPrefs.prehistory
+        ?'新世界預演 '+uiPrefs.prehistory+' 年':'從元年開始')
+        +'（下次重塑天地/隨機開局時生效）');
+    };
+  }
   resetBannerBaseline(); // 續玩/新局：舊事件不彈橫幅
-  renderLegend();refresh();schedule();
+  renderLegend();refresh();
+  if(needsPrehistory){
+    runPrehistory(uiPrefs.prehistory,()=>{
+      if(!autosavePaused)saveWorld(false); // 首次造訪存下預演後世界；分享種子不覆蓋原存檔
+      setSaveStatus(autosavePaused
+        ?'🌍 已以分享種子「'+world.seed+'」預演 '+uiPrefs.prehistory
+          +' 年開局（自動存檔暫停，以免覆蓋你原有存檔；按💾存檔即覆蓋）'
+        :'📜 史前史 '+uiPrefs.prehistory+' 年預演完成，天道接手第 '+world.year+' 年');
+    });
+  }else schedule();
 }
