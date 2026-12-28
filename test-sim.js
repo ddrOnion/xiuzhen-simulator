@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -3102,6 +3102,34 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   check(!isMajorBannerEvent({ kind: 'major', text: '王朝更迭，天下初定' }), '橫幅判定：major 無關鍵詞不彈');
   check(!isMajorBannerEvent(null) && !isMajorBannerEvent({}), '橫幅判定：空值安全');
   console.log('Steam 批次 1 純函式通過（view 換算/縮放錨點/橫幅判定）');
+}
+
+/* Steam 工程批次 2：音訊純函式（音階/情緒/事件音效對應） */
+{
+  const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
+  check(JSON.stringify(PENTATONIC_MAJOR) === '[0,2,4,7,9]', '五聲音階（大調）');
+  check(JSON.stringify(PENTATONIC_MINOR) === '[0,3,5,7,10]', '五聲音階（小調色彩）');
+  check(Math.abs(pentatonicFreq(BGM_ROOT_HZ, PENTATONIC_MAJOR, 0) - BGM_ROOT_HZ) < 1e-9, 'pentatonicFreq 根音');
+  check(Math.abs(pentatonicFreq(BGM_ROOT_HZ, PENTATONIC_MAJOR, 5) - BGM_ROOT_HZ * 2) < 1e-9, 'pentatonicFreq 高八度');
+  check(Math.abs(pentatonicFreq(440, PENTATONIC_MAJOR, 1) - 440 * Math.pow(2, 2 / 12)) < 1e-9, 'pentatonicFreq 商音');
+  check(Math.abs(pentatonicFreq(440, PENTATONIC_MINOR, 1) - 440 * Math.pow(2, 3 / 12)) < 1e-9, 'pentatonicFreq 小調色彩半音');
+  check(bgmMoodFor({ calamityPhase: 'active', yearsSinceWar: 999 }) === 'tense', '情緒：量劫進行中緊張');
+  check(bgmMoodFor({ calamityPhase: 'omen', yearsSinceWar: 999 }) === 'tense', '情緒：量劫預兆緊張');
+  check(bgmMoodFor({ calamityPhase: 'calm', yearsSinceWar: 10 }) === 'tense', '情緒：近期戰爭緊張');
+  check(bgmMoodFor({ calamityPhase: 'calm', yearsSinceWar: 31 }) === 'calm', '情緒：戰爭遠去平靜');
+  check(bgmMoodFor(null) === 'calm' && bgmMoodFor({}) === 'calm', '情緒：空值安全');
+  check(sfxForEventText('天地量劫降臨') === 'thunder', '音效對應：量劫雷聲');
+  check(sfxForEventText('某人渡劫失敗') === 'thunder', '音效對應：渡劫雷聲');
+  check(sfxForEventText('🌌 某人飛升上界') === 'bell', '音效對應：飛升鐘聲');
+  check(sfxForEventText('混元聖人誕生') === 'bell', '音效對應：聖人鐘聲');
+  check(sfxForEventText('【某宗】滅門') === 'doom', '音效對應：滅門低鳴');
+  check(sfxForEventText('秘境開啟') === 'secret', '音效對應：秘境琶音');
+  check(sfxForEventText('妖族立庭') === 'banner', '音效對應：其餘提示音');
+  check(sfxForEventText('') === 'banner' && sfxForEventText(null) === 'banner', '音效對應：空值安全');
+  check(SFX_PRIORITY.thunder > SFX_PRIORITY.bell && SFX_PRIORITY.bell > SFX_PRIORITY.doom
+    && SFX_PRIORITY.doom > SFX_PRIORITY.banner, '音效優先序');
+  check(INTERVENTION_PITCH.tribulation > INTERVENTION_PITCH.rain, '干預音高：天劫高於靈雨');
+  console.log('Steam 批次 2 純函式通過（五聲音階/BGM 情緒/事件音效對應）');
 }
 
 console.log('ALL ASSERTIONS PASSED');

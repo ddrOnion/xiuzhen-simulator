@@ -234,6 +234,37 @@ function isMajorBannerEvent(e){
     &&MAJOR_BANNER_KEYWORDS.some(k=>String(e.text||'').includes(k));
 }
 
+/* ============ Steam 改版工程批次 2：音效與 BGM（純函式部分） ============
+   全部 WebAudio 程序合成，無外部音檔。以下為可測的純函式：
+   五聲音階頻率、BGM 情緒判定、事件→音效對應、干預音高。 */
+const PENTATONIC_MAJOR=[0,2,4,7,9];  // 宮商角徵羽
+const PENTATONIC_MINOR=[0,3,5,7,10]; // 小調色彩（緊張情緒）
+const BGM_ROOT_HZ=196; // G3
+function pentatonicFreq(rootHz,scale,degree){
+  const oct=Math.floor(degree/scale.length);
+  const semi=scale[((degree%scale.length)+scale.length)%scale.length]+12*oct;
+  return rootHz*Math.pow(2,semi/12);
+}
+/* BGM 情緒：量劫預兆/進行中，或近 30 年有重大戰爭事件 → 緊張。 */
+function bgmMoodFor(state){
+  if(!state)return 'calm';
+  if(state.calamityPhase==='active'||state.calamityPhase==='omen')return 'tense';
+  if(typeof state.yearsSinceWar==='number'&&state.yearsSinceWar<=30)return 'tense';
+  return 'calm';
+}
+/* 重大事件文字 → 音效種類（優先序：雷聲 > 鐘聲 > 低鳴 > 琶音 > 提示）。 */
+function sfxForEventText(text){
+  const t=String(text||'');
+  if(/量劫|天劫|渡劫|雷劫/.test(t))return 'thunder';
+  if(/飛升|聖人/.test(t))return 'bell';
+  if(/滅門|覆滅/.test(t))return 'doom';
+  if(/秘境/.test(t))return 'secret';
+  return 'banner';
+}
+const SFX_PRIORITY={thunder:5,bell:4,doom:3,secret:2,banner:1};
+/* 天道干預施放音高（Hz）：靈雨低潤、天劫高亢，其餘居中。 */
+const INTERVENTION_PITCH={rain:392,secret:587.33,chance:523.25,revival:440,tribulation:783.99};
+
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
    道統（魔道至尊）同陣營至多一席，挑戰者須實力明顯超越現任者方能易主。 */
@@ -8330,7 +8361,7 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -8349,13 +8380,252 @@ if(typeof document!=='undefined'){
   function resetView(){setView({scale:1,ox:0,oy:0});draw();}
   /* 重大事件通知偏好：獨立 localStorage key，不進世界存檔。 */
   const UI_PREFS_KEY='xiuzhen-simulator-ui-prefs-v1';
-  let uiPrefs={banner:true,bannerPause:false};
+  let uiPrefs={banner:true,bannerPause:false,audioMuted:false,bgm:true,sfx:true,volume:0.7};
   try{
     const raw=localStorage.getItem(UI_PREFS_KEY);
     if(raw){const parsed=JSON.parse(raw);
-      uiPrefs={banner:parsed.banner!==false,bannerPause:parsed.bannerPause===true};}
+      uiPrefs={banner:parsed.banner!==false,bannerPause:parsed.bannerPause===true,
+        audioMuted:parsed.audioMuted===true,bgm:parsed.bgm!==false,sfx:parsed.sfx!==false,
+        volume:(typeof parsed.volume==='number'&&parsed.volume>=0&&parsed.volume<=1)?parsed.volume:0.7};}
   }catch(e){/* 偏好讀取失敗用預設 */}
   function saveUiPrefs(){try{localStorage.setItem(UI_PREFS_KEY,JSON.stringify(uiPrefs));}catch(e){}}
+  /* ============ 音效與 BGM（Steam 批次 2）：WebAudio 程序合成 ============
+     無外部音檔。AudioContext 懶建立，首次使用者手勢後才啟動（autoplay 政策）。
+     三軌：master（主音量/靜音）← bgmGain / sfxGain；BGM 另有 feedback delay 殘響。 */
+  let actx=null,masterGain=null,bgmGain=null,sfxGain=null,bgmDelaySend=null;
+  let audioStarted=false,bgmTimer=null,nextNoteTime=0,melodyDegree=4,noteCount=0;
+  let bgmMood='calm',lastWarYear=-10000;
+  const lastSfxAt={};let lastEventSfxAt=0;
+  function ensureAudio(){
+    if(actx)return true;
+    const AC=typeof window!=='undefined'&&(window.AudioContext||window.webkitAudioContext);
+    if(!AC)return false;
+    try{
+      actx=new AC();
+      masterGain=actx.createGain();masterGain.connect(actx.destination);
+      bgmGain=actx.createGain();bgmGain.gain.value=0.5;bgmGain.connect(masterGain);
+      sfxGain=actx.createGain();sfxGain.gain.value=0.9;sfxGain.connect(masterGain);
+      // 簡易殘響：feedback delay + 低通，送入 bgmGain
+      const delay=actx.createDelay(1);delay.delayTime.value=0.38;
+      const fb=actx.createGain();fb.gain.value=0.34;
+      const damp=actx.createBiquadFilter();damp.type='lowpass';damp.frequency.value=1700;
+      bgmDelaySend=actx.createGain();bgmDelaySend.gain.value=0.32;
+      bgmDelaySend.connect(delay);delay.connect(damp);damp.connect(fb);fb.connect(delay);
+      damp.connect(bgmGain);
+      applyAudioPrefs(true);
+      return true;
+    }catch(e){actx=null;return false;}
+  }
+  function applyAudioPrefs(immediate){
+    if(!actx||!masterGain)return;
+    const target=uiPrefs.audioMuted?0:uiPrefs.volume;
+    if(immediate)masterGain.gain.value=target;
+    else masterGain.gain.setTargetAtTime(target,actx.currentTime,0.05);
+  }
+  function syncAudioButtons(){
+    const set=(id,label,on,title)=>{
+      const el=$(id);if(!el)return;
+      el.textContent=label;el.classList.toggle('active',!!on);
+      el.setAttribute('aria-pressed',String(!!on));if(title)el.title=title;
+    };
+    set('btn-audio-toggle',(uiPrefs.audioMuted?'🔇 聲音：關':'🔊 聲音：開')
+      +(audioStarted?'':'（點擊任意處啟動）'),!uiPrefs.audioMuted,
+      '總開關：BGM 與音效。瀏覽器政策需首次點擊/按鍵後才啟動音訊');
+    set('btn-bgm-toggle','🎵 BGM：'+(uiPrefs.bgm?'開':'關'),uiPrefs.bgm,'生成式古琴風背景音樂');
+    set('btn-sfx-toggle','🔔 音效：'+(uiPrefs.sfx?'開':'關'),uiPrefs.sfx,'事件與操作音效');
+    const vol=$('audio-volume');
+    if(vol&&document.activeElement!==vol)vol.value=String(Math.round(uiPrefs.volume*100));
+  }
+  function startAudio(){
+    if(!ensureAudio())return;
+    if(actx.state==='suspended')actx.resume();
+    if(!audioStarted){audioStarted=true;syncAudioButtons();}
+    startBgmScheduler();
+  }
+  document.addEventListener('pointerdown',startAudio);
+  document.addEventListener('keydown',startAudio);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)stopBgmScheduler();
+    else if(audioStarted)startBgmScheduler();
+  });
+  /* 古琴撥弦合成：三角波基音＋正弦八度泛音，指數衰減＋低通掃頻。 */
+  function pluck(freq,when,vel,dest){
+    if(!actx)return;
+    const out=actx.createGain();out.gain.value=0;
+    const filt=actx.createBiquadFilter();filt.type='lowpass';filt.Q.value=0.6;
+    filt.frequency.setValueAtTime(Math.min(4200,freq*7),when);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(420,freq*1.6),when+1.6);
+    out.connect(filt);filt.connect(dest||bgmGain);
+    if(bgmDelaySend&&(!dest||dest===bgmGain))filt.connect(bgmDelaySend);
+    const peak=vel||0.16;
+    out.gain.setValueAtTime(0,when);
+    out.gain.linearRampToValueAtTime(peak,when+0.006);
+    out.gain.exponentialRampToValueAtTime(0.0001,when+2.9);
+    const o1=actx.createOscillator();o1.type='triangle';o1.frequency.value=freq;
+    const o2=actx.createOscillator();o2.type='sine';o2.frequency.value=freq*2;
+    const g2=actx.createGain();g2.gain.value=0.32;
+    o1.connect(out);o2.connect(g2);g2.connect(out);
+    o1.start(when);o2.start(when);o1.stop(when+3);o2.stop(when+3);
+  }
+  function scheduleBgmNote(when){
+    const tense=bgmMood==='tense';
+    const scale=tense?PENTATONIC_MINOR:PENTATONIC_MAJOR;
+    noteCount++;
+    if(noteCount%4===1) // 低音根音（緊張時更重、更頻繁）
+      pluck(BGM_ROOT_HZ/2,when,tense?0.22:0.15);
+    const restP=tense?0.12:0.3;
+    if(Math.random()>=restP){
+      // 旋律隨機漫步，範圍約兩個八度，傾向回歸中段
+      const step=[-2,-1,-1,0,1,1,2][Math.floor(Math.random()*7)];
+      melodyDegree=Math.max(0,Math.min(9,melodyDegree+step));
+      if(melodyDegree<=0||melodyDegree>=9)melodyDegree+=melodyDegree<=0?1:-1;
+      pluck(pentatonicFreq(BGM_ROOT_HZ,scale,melodyDegree),when,tense?0.17:0.15);
+      if(tense&&Math.random()<0.3) // 緊張時偶有低八度應和
+        pluck(pentatonicFreq(BGM_ROOT_HZ/2,scale,melodyDegree),when+0.02,0.1);
+    }
+    const gap=tense?1.1+Math.random()*1.4:1.8+Math.random()*1.4; // 1.8–3.2 秒一音
+    return gap;
+  }
+  function startBgmScheduler(){
+    if(!actx||bgmTimer||!uiPrefs.bgm||uiPrefs.audioMuted)return;
+    nextNoteTime=Math.max(nextNoteTime,actx.currentTime+0.15);
+    bgmTimer=setInterval(()=>{ // lookahead：每 250ms 排未來 0.7 秒的音符
+      if(!actx||document.hidden)return;
+      while(nextNoteTime<actx.currentTime+0.7)
+        nextNoteTime+=scheduleBgmNote(nextNoteTime);
+    },250);
+  }
+  function stopBgmScheduler(){
+    if(bgmTimer){clearInterval(bgmTimer);bgmTimer=null;}
+    nextNoteTime=0;
+  }
+  function updateBgmMood(){
+    const phase=world&&world.calamity?world.calamity.phase:null;
+    const mood=bgmMoodFor({calamityPhase:phase,
+      yearsSinceWar:world?world.year-lastWarYear:9999});
+    bgmMood=mood; // 只改參數，不重啟排程，無斷音
+  }
+  /* ---- 事件音效合成 ---- */
+  function noiseBuffer(dur){
+    const len=Math.max(1,Math.floor(actx.sampleRate*dur));
+    const buf=actx.createBuffer(1,len,actx.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+    return buf;
+  }
+  function sfxThunder(when){
+    const src=actx.createBufferSource();src.buffer=noiseBuffer(1.8);
+    const filt=actx.createBiquadFilter();filt.type='lowpass';filt.Q.value=0.4;
+    filt.frequency.setValueAtTime(4200,when);
+    filt.frequency.exponentialRampToValueAtTime(110,when+1.5);
+    const g=actx.createGain();
+    g.gain.setValueAtTime(0,when);
+    g.gain.linearRampToValueAtTime(0.55,when+0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001,when+1.8);
+    src.connect(filt);filt.connect(g);g.connect(sfxGain);
+    src.start(when);src.stop(when+1.9);
+    const sub=actx.createOscillator();sub.type='sine';
+    sub.frequency.setValueAtTime(58,when);
+    sub.frequency.exponentialRampToValueAtTime(34,when+1.4);
+    const sg=actx.createGain();
+    sg.gain.setValueAtTime(0.3,when);
+    sg.gain.exponentialRampToValueAtTime(0.0001,when+1.6);
+    sub.connect(sg);sg.connect(sfxGain);sub.start(when);sub.stop(when+1.7);
+  }
+  function sfxBell(when){
+    const base=392,partials=[[1,0.3,3.4],[2.02,0.18,2.4],[2.74,0.12,1.7],[3.76,0.07,1.1],[5.4,0.04,0.6]];
+    for(const [ratio,amp,dur] of partials){
+      const o=actx.createOscillator();o.type='sine';o.frequency.value=base*ratio;
+      const g=actx.createGain();
+      g.gain.setValueAtTime(amp,when);
+      g.gain.exponentialRampToValueAtTime(0.0001,when+dur);
+      o.connect(g);g.connect(sfxGain);if(bgmDelaySend)g.connect(bgmDelaySend);
+      o.start(when);o.stop(when+dur+0.05);
+    }
+  }
+  function sfxDoom(when){
+    const o=actx.createOscillator();o.type='sawtooth';
+    o.frequency.setValueAtTime(98,when);
+    o.frequency.exponentialRampToValueAtTime(46,when+1.8);
+    const filt=actx.createBiquadFilter();filt.type='lowpass';filt.frequency.value=320;
+    const g=actx.createGain();
+    g.gain.setValueAtTime(0,when);
+    g.gain.linearRampToValueAtTime(0.26,when+0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001,when+2.1);
+    o.connect(filt);filt.connect(g);g.connect(sfxGain);
+    o.start(when);o.stop(when+2.2);
+  }
+  function sfxSecret(when){
+    [0,1,2,4].forEach((deg,i)=>
+      pluck(pentatonicFreq(523.25,PENTATONIC_MAJOR,deg),when+i*0.13,0.13,sfxGain));
+  }
+  function sfxCast(when,action){
+    const base=INTERVENTION_PITCH[action]||523.25;
+    const o=actx.createOscillator();o.type='sine';
+    o.frequency.setValueAtTime(base*0.75,when);
+    o.frequency.exponentialRampToValueAtTime(base*1.5,when+0.32);
+    const g=actx.createGain();
+    g.gain.setValueAtTime(0,when);
+    g.gain.linearRampToValueAtTime(0.14,when+0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001,when+0.55);
+    o.connect(g);g.connect(sfxGain);if(bgmDelaySend)g.connect(bgmDelaySend);
+    o.start(when);o.stop(when+0.6);
+    pluck(base*2,when+0.1,0.06,sfxGain);
+  }
+  function sfxBlip(when,freq,amp,dur){
+    const o=actx.createOscillator();o.type='sine';o.frequency.value=freq;
+    const g=actx.createGain();
+    g.gain.setValueAtTime(amp,when);
+    g.gain.exponentialRampToValueAtTime(0.0001,when+dur);
+    o.connect(g);g.connect(sfxGain);o.start(when);o.stop(when+dur+0.02);
+  }
+  function playSfx(name,action){
+    if(!actx||!audioStarted||uiPrefs.audioMuted||!uiPrefs.sfx)return;
+    const now=performance.now();
+    if(now-(lastSfxAt[name]||0)<120)return; // 同類節流
+    const isEvent=['thunder','bell','doom','secret','banner'].includes(name);
+    if(isEvent&&now-lastEventSfxAt<350)return; // 20× 速度下事件音效頻率上限
+    lastSfxAt[name]=now;if(isEvent)lastEventSfxAt=now;
+    const when=actx.currentTime+0.01;
+    if(name==='thunder')sfxThunder(when);
+    else if(name==='bell')sfxBell(when);
+    else if(name==='doom')sfxDoom(when);
+    else if(name==='secret')sfxSecret(when);
+    else if(name==='cast')sfxCast(when,action);
+    else if(name==='banner'){sfxBlip(when,659.25,0.09,0.35);sfxBlip(when+0.14,987.77,0.08,0.45);}
+    else if(name==='confirm')sfxBlip(when,880,0.07,0.18);
+    else sfxBlip(when,660,0.045,0.09); // click
+  }
+  /* 音訊控制列接線 */
+  const audioToggle=$('btn-audio-toggle'),bgmToggle=$('btn-bgm-toggle'),
+    sfxToggle=$('btn-sfx-toggle'),volumeSlider=$('audio-volume');
+  if(audioToggle)audioToggle.onclick=()=>{
+    uiPrefs.audioMuted=!uiPrefs.audioMuted;saveUiPrefs();
+    startAudio();applyAudioPrefs(false);
+    if(uiPrefs.audioMuted)stopBgmScheduler();else startBgmScheduler();
+    syncAudioButtons();
+  };
+  if(bgmToggle)bgmToggle.onclick=()=>{
+    uiPrefs.bgm=!uiPrefs.bgm;saveUiPrefs();startAudio();
+    if(uiPrefs.bgm)startBgmScheduler();else stopBgmScheduler();
+    syncAudioButtons();
+  };
+  if(sfxToggle)sfxToggle.onclick=()=>{
+    uiPrefs.sfx=!uiPrefs.sfx;saveUiPrefs();startAudio();syncAudioButtons();
+    if(uiPrefs.sfx)playSfx('confirm');
+  };
+  if(volumeSlider)volumeSlider.addEventListener('input',()=>{
+    uiPrefs.volume=Math.max(0,Math.min(1,Number(volumeSlider.value)/100));
+    saveUiPrefs();startAudio();applyAudioPrefs(false);
+  });
+  document.addEventListener('click',ev=>{
+    const btn=ev.target&&ev.target.closest?ev.target.closest('button'):null;
+    if(!btn||btn.disabled)return;
+    if(btn.classList.contains('intervention')||btn.dataset.basinAction)return; // 施放音另播
+    if(btn.id==='btn-audio-toggle'||btn.id==='btn-bgm-toggle'||btn.id==='btn-sfx-toggle')return;
+    playSfx('click');
+  });
+  syncAudioButtons();
   let lastSeenEvent=null; // 橫幅基準：此事件（含）之前皆視為舊事件
   const bannerQueue=[];let bannerTimer=null,bannerShowing=false;
   function resetBannerBaseline(){
@@ -8387,7 +8657,15 @@ if(typeof document!=='undefined'){
     const idx=lastSeenEvent?world.events.indexOf(lastSeenEvent):-1;
     const fresh=idx>=0?world.events.slice(idx+1):[];
     lastSeenEvent=world.events.length?world.events[world.events.length-1]:lastSeenEvent;
-    const majors=fresh.filter(e=>e.year>prevYear&&isMajorBannerEvent(e));
+    const freshEvents=fresh.filter(e=>e.year>prevYear);
+    if(freshEvents.some(e=>/大戰|戰爭|攻打|滅門|覆滅|獸潮|量劫/.test(String(e.text||''))))
+      lastWarYear=world.year; // BGM 情緒：近期重大戰爭 → 緊張
+    const majors=freshEvents.filter(isMajorBannerEvent);
+    if(majors.length){ // 每步至多一聲，取優先序最高者，避免 20× 洗版
+      const best=majors.map(e=>sfxForEventText(e.text))
+        .sort((a,b)=>(SFX_PRIORITY[b]||0)-(SFX_PRIORITY[a]||0))[0];
+      playSfx(best);
+    }
     if(!majors.length)return;
     if(uiPrefs.banner)for(const ev of majors)enqueueBanner(ev);
     if(uiPrefs.bannerPause&&!paused){
@@ -9055,6 +9333,7 @@ ctx.fillText('庭',x,y+0.5);}
   heir.onchange=renderBasin;
   function basinAction(ok){
     if(!ok)return;
+    playSfx('cast','chance');
     refresh();
     if(!autosavePaused)saveWorld(false);
   }
@@ -9546,6 +9825,7 @@ const daoEl=$('dao-stats');
     for(let i=0;i<n;i++)world.tick();
     refresh();
     checkMajorBanners(prevYear);
+    updateBgmMood();
     if(!autosavePaused&&Math.floor(world.year/25)>Math.floor(prevYear/25))saveWorld(false);
   }
   function schedule(){
@@ -9622,6 +9902,8 @@ const daoEl=$('dao-stats');
 
   document.querySelectorAll('.intervention').forEach(btn=>{
     btn.onclick=()=>{if(world.intervene(btn.dataset.action)){
+      playSfx(btn.dataset.action==='tribulation'?'thunder'
+        :btn.dataset.action==='secret'?'secret':'cast',btn.dataset.action);
       refresh();
       if(!autosavePaused)saveWorld(false); // 干預後自動存檔
     }};
