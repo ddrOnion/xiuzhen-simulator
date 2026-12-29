@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261228-steam4">
+<link rel="stylesheet" href="style.css?v=20261229-steam5">
 </head>
 <body class="app-shell">
 <header class="topbar">
@@ -173,6 +173,11 @@
       <h3 class="subhead">🔥 民怨沸騰之地</h3>
       <ul id="town-troubled" class="sect-list"></ul>
     </section>
+<section class="panel">
+      <h2>州郡劃分 <small>州性格 · 靈氣稟賦 · 特產 · 州府 · 主導宗門</small></h2>
+      <p class="meta-line" id="region-stats">州郡未分。</p>
+      <ul id="region-list" class="sect-list"></ul>
+    </section>
       </section>
       <section class="drawer-page" data-page="hero" hidden>
         <section class="panel"><section class="interventions basin">
@@ -275,11 +280,11 @@
     <button class="btn intervention" data-action="rain">🌧 降下靈雨 <span class="cost">30</span></button><button class="btn intervention" data-action="secret">🌀 開啟秘境 <span class="cost">50</span></button><button class="btn intervention" data-action="chance">✨ 賜下機緣 <span class="cost">40</span></button><button class="btn intervention" data-action="revival">🌿 靈氣復甦 <span class="cost">80</span></button><button class="btn intervention danger" data-action="tribulation">⚡ 降下天劫 <span class="cost">60</span></button>
   </div>
   <div class="bar-group bar-right">
-    <button id="btn-faction-layer" class="btn active" aria-pressed="true" title="切換勢力邊緣、斜紋與旗幟標籤">🗺 勢力圖層：開</button>
+    <button id="btn-faction-layer" class="btn active" aria-pressed="true" title="循環切換地圖圖層：勢力 → 州界 → 勢力+州界 → 關">🗺 圖層：勢力</button>
     <button id="btn-view-reset" class="btn" title="重置地圖縮放與平移（滾輪縮放、拖曳平移、雙擊放大、Shift+雙擊重置）">🔍 重置視角 <span id="zoom-label">100%</span></button>
     <button id="btn-fullscreen" class="btn" aria-pressed="false" title="切換全螢幕">⛶ 全螢幕</button>
   </div>
 </footer>
-<script src="game.js?v=20261228-steam4"></script>
+<script src="game.js?v=20261229-steam5"></script>
 </body>
 </html>

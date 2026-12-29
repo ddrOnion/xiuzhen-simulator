@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents, REGION_MIN, REGION_MAX, REGION_ROOT_BIAS, REGION_ROOT_BIAS_CAP, REGION_TECHNIQUE_POOLS, MAP_LAYER_MODES, normalizeMapLayerMode, nextMapLayerMode, regionCountForLand } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -3187,5 +3187,147 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   check(tickerEvents(null).length === 0 && tickerEvents([], 3).length === 0, 'ticker 空值安全');
   console.log('Steam 批次 4 純函式通過（抽屜分頁/ticker 截斷與正規化）');
 }
+
+/* Steam 工程批次 5：區域層・州郡劃分 */
+{
+  const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
+  check(REGION_MIN === 12 && REGION_MAX === 20, '州數範圍 12–20');
+  check(regionCountForLand(0) === 12 && regionCountForLand(99999) === 20
+    && regionCountForLand(3128) >= 12 && regionCountForLand(3128) <= 20, '州數依陸地面積夾界');
+  check(JSON.stringify(MAP_LAYER_MODES) === '["faction","region","both","off"]', '圖層模式順序');
+  check(nextMapLayerMode('faction') === 'region' && nextMapLayerMode('region') === 'both'
+    && nextMapLayerMode('both') === 'off' && nextMapLayerMode('off') === 'faction'
+    && nextMapLayerMode('nope') === 'region' && normalizeMapLayerMode(undefined) === 'faction',
+    '圖層循環切換與正規化');
+  check(REGION_ROOT_BIAS <= REGION_ROOT_BIAS_CAP && REGION_ROOT_BIAS_CAP <= 0.4,
+    '靈根屬性偏向有界');
+
+  // 多種子：州數、陸地全覆蓋且恰屬一州、州名不重、性格/稟賦齊全
+  for (const seed of ['test-seed', '天道', '2026-12-16', 'hello', 'a']) {
+    const w = new World(seed);
+    const regions = w.ensureRegions();
+    check(regions.length >= 12 && regions.length <= 20, seed + ' 州數 12–20（' + regions.length + '）');
+    check(new Set(regions.map(r => r.name)).size === regions.length, seed + ' 州名不重');
+    let landCount = 0;
+    for (let i = 0; i < w.tiles.length; i++) {
+      if (w.tiles[i].type === 'ocean') {
+        check(w._regionGrid[i] === -1, seed + ' 海洋不屬州');
+      } else {
+        landCount++;
+        check(Number.isInteger(w._regionGrid[i])
+          && w._regionGrid[i] >= 0 && w._regionGrid[i] < regions.length,
+          seed + ' 每格陸地恰屬一州');
+      }
+    }
+    check(regions.reduce((sum, r) => sum + r.tileCount, 0) === landCount,
+      seed + ' 各州面積總和＝陸地格數');
+    for (const r of regions) {
+      check(r.name && r.character && r.tendency && r.element && r.desc,
+        seed + ' ' + r.name + ' 性格/傾向/偏好屬性齊全');
+      check(r.qiEndowment >= 0.82 && r.qiEndowment <= 1.18 && r.qiLabel,
+        seed + ' ' + r.name + ' 靈氣稟賦有界');
+      const weights = Object.values(r.rootWeights);
+      check(weights.length === 5 && Math.max(...weights) <= 1 + REGION_ROOT_BIAS_CAP
+        && Math.min(...weights) >= 1, seed + ' ' + r.name + ' 屬性權重有界');
+      check(w.regionAt(r.labelX, r.labelY).id === r.id,
+        seed + ' ' + r.name + ' 標籤落在州內');
+      check(REGION_TECHNIQUE_POOLS[r.tendency], seed + ' ' + r.name + ' 功法傾向有名池');
+    }
+    // 面板資料：州府/特產/人口即時計算，人口總和＝天下人口
+    const rows = w.regionPanelData();
+    check(rows.length === regions.length, seed + ' 面板州數一致');
+    check(rows.reduce((sum, r) => sum + r.pop, 0) === w.population(),
+      seed + ' 各州人口總和＝天下人口');
+    for (const r of rows) {
+      check(r.capital && r.capital.name, seed + ' ' + r.name + ' 有州府');
+      check(r.specialties.length >= 1 && r.specialties[0].name,
+        seed + ' ' + r.name + ' 有特產');
+      check(Number.isFinite(r.cultivators) && r.cultivators >= 0,
+        seed + ' ' + r.name + ' 修士數可算');
+    }
+  }
+
+  // 確定性：同種子兩世界州劃分/州名/稟賦完全一致
+  const wa = new World('region-determinism');
+  const wb = new World('region-determinism');
+  check(JSON.stringify(wa._regionGrid) === JSON.stringify(wb._regionGrid),
+    '同種子州界一致');
+  check(JSON.stringify(wa.regions) === JSON.stringify(wb.regions),
+    '同種子州名/性格/稟賦一致');
+
+  // 靈根偏向有界且有效：偏好屬性占比上升但不失控，品階分布不動
+  {
+    const w = new World('region-bias');
+    const region = w.regions[0];
+    const N = 6000;
+    let favored = 0, graded = 0;
+    for (let i = 0; i < N; i++) {
+      const root = w.rollRoot(region.id);
+      if (root.element === region.element) favored++;
+      if (root.grade === '雜靈根') graded++;
+    }
+    const favoredRatio = favored / N;
+    check(favoredRatio > 0.21 && favoredRatio < 0.30,
+      '出生州偏好屬性占比有界上升（' + favoredRatio.toFixed(3) + '）');
+    check(Math.abs(graded / N - 46 / 100) < 0.035,
+      '靈根品階分布不因州偏向改變（雜靈根 ' + (graded / N).toFixed(3) + '）');
+    // 無州偏向時屬性均勻
+    let plain = 0;
+    for (let i = 0; i < N; i++) if (w.rollRoot(null).element === region.element) plain++;
+    check(Math.abs(plain / N - 0.2) < 0.03, '無州偏向屬性均勻');
+  }
+
+  // 功法傾向：山門所在州傾向名池命中率明顯高於隨機，且品階不變
+  {
+    const w = new World('region-technique');
+    for (let i = 0; i < 200 && !w.sects.length; i++) w.tick();
+    check(w.sects.length > 0, '功法傾向測試需有宗門');
+    const sect = w.sects[0];
+    const region = w.sectRegion(sect);
+    check(region && region.tendency, '宗門山門有所屬州與傾向');
+    const pool = REGION_TECHNIQUE_POOLS[region.tendency][2];
+    let hits = 0;
+    const N = 800;
+    for (let i = 0; i < N; i++)
+      if (pool.includes(w.techniqueName(2, null, sect))) hits++;
+    check(hits / N > 0.35, '功法名依州傾向加權（命中 ' + (hits / N).toFixed(2) + '）');
+  }
+
+  // 舊存檔：無州郡欄位、無出生州 → 載入推導完整區域層，不改功德/年份/主角
+  {
+    const w = new World('region-legacy');
+    for (let i = 0; i < 169; i++) w.tick();
+    w.merit = 200;
+    const data = JSON.parse(w.toSaveString());
+    check(!('regions' in data), '存檔不存州郡（推導而非儲存）');
+    data.agents.forEach(a => { delete a.regionId; }); // 模擬批次 5 前舊存檔
+    const loaded = World.deserialize(JSON.stringify(data));
+    check(loaded, '舊存檔可載入');
+    check(loaded.year === 169 && loaded.merit === 200, '舊存檔載入不改年份/功德');
+    check(loaded.basinOwner() === null, '舊存檔載入不選主角');
+    check(loaded.regions.length === w.regions.length
+      && JSON.stringify(loaded._regionGrid) === JSON.stringify(w._regionGrid)
+      && loaded.regions.map(r => r.name).join() === w.regions.map(r => r.name).join(),
+      '舊存檔推導出完整且相同的州郡');
+    check(loaded.agents.every(a => a.regionId === null
+      || (Number.isInteger(a.regionId) && loaded.regions[a.regionId])),
+      '舊存檔出生州補齊');
+    const rows = loaded.regionPanelData();
+    check(rows.every(r => r.capital && r.specialties.length >= 1),
+      '舊存檔州府/特產可算（非薄版）');
+    // round-trip：再存再讀州郡不變
+    const rt = World.deserialize(loaded.toSaveString());
+    check(rt && JSON.stringify(rt._regionGrid) === JSON.stringify(w._regionGrid)
+      && JSON.stringify(rt.regions) === JSON.stringify(w.regions),
+      '存檔 round-trip 州郡完全一致');
+    // 續玩後再存讀，州界仍不漂移
+    for (let i = 0; i < 30; i++) rt.tick();
+    const rt2 = World.deserialize(rt.toSaveString());
+    check(JSON.stringify(rt2._regionGrid) === JSON.stringify(w._regionGrid),
+      '續玩 30 年後州界不漂移');
+  }
+  console.log('Steam 批次 5 通過（州郡劃分/覆蓋/確定性/靈根與功法偏向有界/舊存檔推導與 round-trip）');
+}
+
 
 console.log('ALL ASSERTIONS PASSED');

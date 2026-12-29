@@ -301,6 +301,8 @@ function prehistorySummary(world,years){
     +(REALMS[top.realm]?REALMS[top.realm].name:'境界不明')+'）');
   parts.push('歷代飛升 '+ascended+' 人');
   if(epochName)parts.push('今屬'+epochName);
+  if(world&&Array.isArray(world.regions)&&world.regions.length)
+    parts.push('天下分'+world.regions.length+'州');
   if(capital)parts.push('王都'+capital.name);
   if(world&&world.dynasty&&world.dynasty.name)parts.push(world.dynasty.name+'當國');
   return parts.join('，')+'。天道接手此界，後事如何，且看干預。';
@@ -345,6 +347,63 @@ function tickerEvents(events,n){
     text:truncateEventText(e&&e.text,52),
   }));
 }
+
+/* ============ Steam 改版工程批次 5：區域層・州郡劃分（純函式部分） ============
+   大陸劃為 12–20 州：州界/州名/性格/靈氣稟賦只由種子＋地形（＋聚落位置）
+   確定性推導，不耗世界 RNG、不寫入存檔——舊存檔載入即得完整區域層，
+   存檔 round-trip 與續玩多年後州界皆不漂移。州府/特產/人口/修士/主導
+   宗門則由 regionPanelData() 依即時狀態計算（州府可隨城鎮興衰遷移）。
+   耦合有界：州稟賦只偏靈根「屬性」分布（品階權重不動，金字塔不變），
+   宗門功法名依山門所在州傾向加權（單次 RNG，不改功法品階分布）。 */
+const REGION_MIN=12,REGION_MAX=20;
+const REGION_ROOT_BIAS=0.35;      // 偏好屬性權重 1.35（20%→約 25%）
+const REGION_ROOT_BIAS_CAP=0.40;  // 屬性權重加成硬上限
+const REGION_COLORS=['#e9c46a','#3ec6a7','#5a8dee','#c77dff','#f4a261','#7fb069',
+  '#ff5d8f','#4cc9f0','#e76f51','#a7f07a','#ffd60a','#90caf9','#ce93d8','#80cbc4',
+  '#ffab91','#b39ddb','#81d4fa','#dce775','#ff8a65','#a1887f'];
+const MAP_LAYER_MODES=['faction','region','both','off'];
+function normalizeMapLayerMode(v){return MAP_LAYER_MODES.includes(v)?v:'faction';}
+function nextMapLayerMode(v){
+  const i=MAP_LAYER_MODES.indexOf(normalizeMapLayerMode(v));
+  return MAP_LAYER_MODES[(i+1)%MAP_LAYER_MODES.length];
+}
+function regionCountForLand(landTiles){
+  return Math.max(REGION_MIN,Math.min(REGION_MAX,Math.round((landTiles||0)/190)));
+}
+/* 州性格 → 功法傾向名池（皆為 TECHNIQUE_NAMES 既有功法，依品階） */
+const REGION_TECHNIQUE_POOLS={
+  '劍修':{1:['庚金劍訣'],2:['青元劍訣'],3:['玄天斬靈劍訣'],4:['誅仙劍訣'],5:['飛仙訣']},
+  '體修':{1:['淬體功','鐵布衫'],2:['九轉玄功殘篇'],3:['龍象般若功'],4:['戰神圖錄'],5:['不滅仙經']},
+  '丹修':{1:['長春功','青木訣'],2:['紫霞神功'],3:['太玄經'],4:['長生訣'],5:['造化玉牒殘篇']},
+  '毒蠱':{1:['青木訣'],2:['玄陰經'],3:['九幽玄冥訣'],4:['天魔策','大自在天魔經'],5:['混沌真經']},
+  '散修商會':{1:['引氣訣','小周天吐納法'],2:['大衍訣'],3:['五行輪轉功'],4:['周天星辰訣'],5:['太初仙經']},
+  '御獸':{1:['青木訣'],2:['太乙玄功'],3:['山海經注'],4:['天罡真經'],5:['鴻蒙紫氣訣']},
+  '陣修':{1:['厚土功'],2:['厚土載物訣'],3:['五行輪轉功'],4:['周天星辰訣'],5:['造化玉牒殘篇']},
+  '水修':{1:['寒冰訣'],2:['玄水真訣'],3:['太陰真經'],4:['太上忘情錄'],5:['羽化仙經']},
+  '火修':{1:['烈火掌'],2:['烈陽功'],3:['太陽真經','大日如來經'],4:['混元一氣功'],5:['仙帝經']},
+  '木修':{1:['青木訣','長春功'],2:['太乙玄功'],3:['山海經注'],4:['長生訣'],5:['鴻蒙紫氣訣']},
+};
+/* 州名池：依性格種類選名（同種子確定性、同世界不重名） */
+const REGION_NAME_POOLS={
+  north:['朔北州','寒嶺州','雪原州','北冥州','燕山州'],
+  south:['南疆州','瘴澤州','嶺南州','炎州','百越州'],
+  eastCoast:['東海州','滄海州','望海州','瀛海州','蓬萊州'],
+  westCoast:['西海州','歸雁州','鹽海州','臨淵州'],
+  coast:['海濱州','潮汐州','漁鹽州','觀海州'],
+  desert:['西漠州','流沙州','瀚海州','玉門州'],
+  volcano:['炎山州','地火州','赤嶺州','熔火州'],
+  mountain:['群嶺州','劍嶺州','雲嶺州','青冥州','崑山州'],
+  forest:['古木州','青林州','藥谷州','竹海州','蒼梧州'],
+  water:['雲夢州','洞庭州','澤國州','臨江州','瀟湘州'],
+  central:['中州','河洛州','沃野州','冀原州','豫州'],
+  plains:['沃野州','糧倉州','青原州','豐原州','平原州'],
+  hill:['青丘州','陵原州','丘山州','岡原州'],
+  northland:['北地州','邊塞州','朔方州','雁門州'],
+  southland:['南嶺州','炎南州','衡陽州','蒼南州'],
+  eastland:['東原州','青州','徐州','海岱州'],
+  westland:['西原州','雍州','梁州','隴西州'],
+  generic:['青州','冀州','兗州','徐州','揚州','荊州','豫州','梁州','雍州','并州','幽州','交州'],
+};
 
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
@@ -621,6 +680,7 @@ class World{
     this.rng=mulberry32(hashSeed(this.seed));
     this.year=0; this.qi=1.0; this.qiTrend=0; this.merit=60;
     this.tiles=[]; this.villages=[]; this.agents=[]; this.sects=[];
+    this.regions=null; this._regionGrid=null; // 州郡劃分（確定性推導，不入存檔）
     this.events=[]; this.nextId=1; this.nextSectId=1;
     this.cumulative=REALMS.map(()=>0);   // 歷代累計登臨各境界人數
     this.totalAwakened=0; this.totalDeaths=0;
@@ -710,7 +770,9 @@ workshopBuilt:0,workshopDecayed:0,farmTools:0,masterCraftsmen:0,
 workshopAccidents:0,weaponLevies:0};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
-    this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages(); this.seedPeople();
+    this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages();
+    this.ensureRegions(); // 州郡劃分先於種人：出生地靈根屬性偏向可用
+    this.seedPeople();
  this.ensureTownState(true); // 聚落階級/民生依初始人口與國力推導（不寫大事記）
  this.epoch=null; this.ensureEpochState('天地初開，史官立紀，依天下初勢判定');
  this.ensureClimateState(); // 初始天時依紀元/靈氣推導（不寫大事記）
@@ -760,6 +822,345 @@ workshopAccidents:0,weaponLevies:0};
   tile(x,y){return (x<0||y<0||x>=W||y>=H)?null:this.tiles[y*W+x]}
   neighbors(t){return [[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>this.tile(t.x+dx,t.y+dy)).filter(Boolean)}
   landTiles(){if(!this._land)this._land=this.tiles.filter(t=>t.type!=='ocean');return this._land}
+
+  /* ============ 區域層・州郡劃分（Steam 批次 5） ============
+     推導輸入只有種子＋地形＋聚落位置（皆不隨歲月改變），且不耗世界 RNG：
+     新世界、史前史預演、舊存檔載入、存檔 round-trip 皆得同一套州郡。
+     劃分法：宜居地最遠點採樣選州心 → 多源 Dijkstra（入格成本依地形，
+     山嶺湖澤為界）→ 海洋阻隔的孤島以歐氏最近州心歸屬，保證每格陸地
+     恰屬一州。性格/稟賦/屬性偏向由州內地形組成＋緯度＋臨海程度推導，
+     不寫死方位（每張地圖的北境/南疆/東海皆依實際地理而生）。 */
+  ensureRegions(){
+    if(this.regions&&this._regionGrid&&this._regionGrid.length===W*H)
+      return this.regions;
+    return this.deriveRegions();
+  }
+  regionAt(x,y){
+    if(x<0||y<0||x>=W||y>=H)return null;
+    this.ensureRegions();
+    const id=this._regionGrid[y*W+x];
+    return id>=0?this.regions[id]:null;
+  }
+  sectRegion(sect){return sect?this.regionAt(sect.x,sect.y):null;}
+  deriveRegions(){
+    const land=this.tiles.filter(t=>t.type!=='ocean');
+    const count=regionCountForLand(land.length);
+    const rng=mulberry32(hashSeed(this.seed+'-regions-v1'));
+    const habitable=land.filter(t=>['plains','forest','beach','hill','bamboo'].includes(t.type));
+    // 連通塊：小島不自成一州（歸最近州），州心只落在夠大的陸塊上
+    const compId=new Array(W*H).fill(-1),compSize=[];
+    for(const t of land){
+      const idx=t.y*W+t.x;
+      if(compId[idx]>=0)continue;
+      const id=compSize.length,stack=[t];compId[idx]=id;let size=0;
+      while(stack.length){
+        const cur=stack.pop();size++;
+        for(const nb of this.neighbors(cur)){
+          const ni=nb.y*W+nb.x;
+          if(nb.type!=='ocean'&&compId[ni]<0){compId[ni]=id;stack.push(nb);}
+        }
+      }
+      compSize.push(size);
+    }
+    const mainland=habitable.filter(t=>compSize[compId[t.y*W+t.x]]>=50);
+    const cand=mainland.length>=count?mainland:(habitable.length>=count?habitable:land);
+    // 州心：最遠點採樣（聚落格微加權，州心近人煙；雜湊抖動破同分）
+    const seeds=[cand[Math.floor(rng()*cand.length)]];
+    const terrainBonus={plains:0.9,beach:0.5,forest:0.4,bamboo:0.4,hill:0.3};
+    while(seeds.length<count){
+      let best=null,bestScore=-Infinity;
+      for(const t of cand){
+        let dMin=Infinity;
+        for(const sd of seeds){
+          const d=Math.hypot(t.x-sd.x,t.y-sd.y);
+          if(d<dMin)dMin=d;
+        }
+        const score=dMin*(0.92+0.16*this.veinHash(t.y*W+t.x,5150))
+          +(terrainBonus[t.type]||0)+(t.village?1.6:0);
+        if(score>bestScore){bestScore=score;best=t;}
+      }
+      if(!best)break;
+      seeds.push(best);
+    }
+    // 多源 Dijkstra：山嶺/雪山/火山/靈脈山成本高，州界自然沿山脊水澤
+    const enterCost={plains:1,beach:1,forest:1.05,bamboo:1.1,hill:1.6,
+      desert:1.8,lake:2.4,mountain:3,spiritMt:2.8,snow:3.2,volcano:3.2};
+    const dist=new Array(W*H).fill(Infinity);
+    const owner=new Array(W*H).fill(-1);
+    const heap=[]; // [dist, idx] 二元堆
+    const push=(d,i)=>{heap.push([d,i]);let c=heap.length-1;
+      while(c>0){const par=(c-1)>>1;if(heap[par][0]<=heap[c][0])break;
+        [heap[par],heap[c]]=[heap[c],heap[par]];c=par;}};
+    const pop=()=>{const top=heap[0],last=heap.pop();
+      if(heap.length){heap[0]=last;let c=0;
+        for(;;){let l=c*2+1,r=l+1,m=c;
+          if(l<heap.length&&heap[l][0]<heap[m][0])m=l;
+          if(r<heap.length&&heap[r][0]<heap[m][0])m=r;
+          if(m===c)break;[heap[m],heap[c]]=[heap[c],heap[m]];c=m;}}
+      return top;};
+    // 平衡迭代：州過大者州心加罰、過小者減罰，重劃至各州面積趨均
+    const penalty=seeds.map(()=>0);
+    const assign=()=>{
+      dist.fill(Infinity);owner.fill(-1);heap.length=0;
+      seeds.forEach((sd,i)=>{const idx=sd.y*W+sd.x;
+        dist[idx]=penalty[i];owner[idx]=i;push(penalty[i],idx);});
+      while(heap.length){
+        const [d,idx]=pop();
+        if(d>dist[idx])continue;
+        const t=this.tiles[idx];
+        for(const nb of this.neighbors(t)){
+          if(nb.type==='ocean')continue;
+          const ni=nb.y*W+nb.x;
+          const nd=d+(enterCost[nb.type]||1.2);
+          if(nd<dist[ni]-1e-9){dist[ni]=nd;owner[ni]=owner[idx];push(nd,ni);}
+        }
+      }
+      for(const t of land){ // 海洋阻隔孤島歸歐氏最近州心
+        const idx=t.y*W+t.x;
+        if(owner[idx]>=0)continue;
+        let bi=0,bd=Infinity;
+        seeds.forEach((sd,i)=>{const dd=Math.hypot(t.x-sd.x,t.y-sd.y);
+          if(dd<bd){bd=dd;bi=i;}});
+        owner[idx]=bi;
+      }
+    };
+    const meanSize=land.length/seeds.length;
+    for(let iter=0;iter<10;iter++){
+      assign();
+      const sizes=seeds.map(()=>0);
+      for(const t of land)sizes[owner[t.y*W+t.x]]++;
+      let maxDev=0;
+      sizes.forEach((size,i)=>{
+        const dev=(size-meanSize)/meanSize;
+        maxDev=Math.max(maxDev,Math.abs(dev));
+        penalty[i]=Math.max(-7,Math.min(7,penalty[i]+dev*2.2));
+      });
+      if(maxDev<0.22)break;
+    }
+    assign();
+    // 依重心緯度排序（北→南、再西→東），州序號穩定可讀
+    const agg=seeds.map(()=>({n:0,sx:0,sy:0,types:{},coast:0}));
+    for(const t of land){
+      const a=agg[owner[t.y*W+t.x]];
+      a.n++;a.sx+=t.x;a.sy+=t.y;
+      a.types[t.type]=(a.types[t.type]||0)+1;
+      if(this.neighbors(t).some(nb=>nb.type==='ocean'))a.coast++;
+    }
+    const order=agg.map((a,i)=>i).sort((i,j)=>{
+      const ai=agg[i],aj=agg[j];
+      return (ai.sy/Math.max(1,ai.n)-aj.sy/Math.max(1,aj.n))
+        ||(ai.sx/Math.max(1,ai.n)-aj.sx/Math.max(1,aj.n))||i-j;
+    });
+    const remap=new Array(seeds.length);
+    order.forEach((oldId,newId)=>{remap[oldId]=newId;});
+    const grid=new Array(W*H).fill(-1);
+    for(const t of land)grid[t.y*W+t.x]=remap[owner[t.y*W+t.x]];
+    const usedNames=new Set();
+    const regions=order.map((oldId,id)=>{
+      const a=agg[oldId],n=Math.max(1,a.n);
+      const cx=a.sx/n,cy=a.sy/n;
+      const frac=k=>(a.types[k]||0)/n;
+      const coast=a.coast/n;
+      const prof=this.regionCharacter({
+        cx:cx/W,cy:cy/H,coast,
+        plains:frac('plains'),forest:frac('forest'),bamboo:frac('bamboo'),
+        beach:frac('beach'),hill:frac('hill'),mountain:frac('mountain'),
+        spiritMt:frac('spiritMt'),snow:frac('snow'),volcano:frac('volcano'),
+        desert:frac('desert'),lake:frac('lake'),
+      });
+      // 州名：性格名池雜湊選名，不重名（池盡則九州名，再盡加方位）
+      const pool=REGION_NAME_POOLS[prof.kind]||REGION_NAME_POOLS.generic;
+      let name=null;
+      const start=Math.floor(this.veinHash(oldId*7919+13,6001)*pool.length);
+      for(let k=0;k<pool.length&&!name;k++){
+        const candName=pool[(start+k)%pool.length];
+        if(!usedNames.has(candName))name=candName;
+      }
+      if(!name)for(const candName of REGION_NAME_POOLS.generic)
+        if(!usedNames.has(candName)){name=candName;break;}
+      if(!name)name=(cy<H/3?'北':cy>H*2/3?'南':cx<W/2?'西':'東')+'原州'+(id+1);
+      usedNames.add(name);
+      // 靈氣稟賦：只依地形組成（靈脈山/山林湖澤加分，荒漠雪原減分）
+      const qiEndowment=Math.max(0.82,Math.min(1.18,Math.round((
+        0.88+frac('spiritMt')*1.2+frac('mountain')*0.35
+        +(frac('forest')+frac('bamboo'))*0.25+frac('lake')*0.2
+        -frac('desert')*0.3-frac('snow')*0.1)*100)/100));
+      const qiLabel=qiEndowment>=1.08?'靈氣濃郁':qiEndowment>=1.0?'靈氣充沛'
+        :qiEndowment>=0.93?'靈氣平平':'靈氣稀薄';
+      const rootWeights={};
+      for(const el of ROOT_ELEMENTS)rootWeights[el]=1;
+      rootWeights[prof.element]=1+Math.min(REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP);
+      if(prof.secondary&&prof.secondary!==prof.element)
+        rootWeights[prof.secondary]=1+0.15;
+      // 州名標籤位置：州內最接近重心的陸地格
+      let labelTile=seeds[oldId],labelDist=Infinity;
+      for(const t of land){
+        if(grid[t.y*W+t.x]!==id)continue;
+        const d=Math.hypot(t.x-cx,t.y-cy);
+        if(d<labelDist){labelDist=d;labelTile=t;}
+      }
+      return {id,name,kind:prof.kind,character:prof.character,desc:prof.desc,
+        tendency:prof.tendency,element:prof.element,secondary:prof.secondary,
+        mutantElement:prof.mutant||null,qiEndowment,qiLabel,rootWeights,
+        color:REGION_COLORS[id%REGION_COLORS.length],
+        tileCount:a.n,centroidX:Math.round(cx*10)/10,centroidY:Math.round(cy*10)/10,
+        seedX:seeds[oldId].x,seedY:seeds[oldId].y,
+        labelX:labelTile.x,labelY:labelTile.y};
+    });
+    this.regions=regions;
+    this._regionGrid=grid;
+    return regions;
+  }
+  /* 性格推導：緯度/臨海/地形組成 → 性格、功法傾向、偏好屬性（純依地理） */
+  regionCharacter(st){
+    const mountainous=st.mountain+st.spiritMt+st.snow;
+    const wooded=st.forest+st.bamboo;
+    let prof;
+    if(st.volcano>=0.02)
+      prof={kind:'volcano',character:'炎山地火',tendency:'火修',element:'火',secondary:'土',
+        desc:'火山地火充沛，煉丹煉器者借地火成道，民風剛烈'};
+    else if(st.desert>=0.08)
+      prof={kind:'desert',character:'瀚海風沙',tendency:'陣修',element:'金',secondary:'土',
+        desc:'荒漠風沙，商旅驛路穿越其間，修士多苦修陣法護身'};
+    else if(st.cy<=0.30&&(mountainous>=0.10||st.cy<=0.22))
+      prof={kind:'north',character:'北境苦寒',tendency:'體修',element:'水',secondary:'金',mutant:'冰',
+        desc:'北境苦寒，民風悍勇，多體修以肉身抗嚴寒，冰系靈根常見'};
+    else if(st.cy>=0.70&&wooded>=0.22)
+      prof={kind:'south',character:'南疆瘴氣',tendency:'毒蠱',element:'木',secondary:'火',mutant:'暗',
+        desc:'南疆瘴氣瀰漫，毒蟲蠱術盛行，藥修與毒修並立'};
+    else if(st.coast>=0.26&&st.cx>=0.58)
+      prof={kind:'eastCoast',character:'東海商會',tendency:'散修商會',element:'水',secondary:'金',mutant:'風',
+        desc:'東海之濱商會林立，散修往來如織，消息與靈石皆通達'};
+    else if(st.coast>=0.26&&st.cx<=0.42)
+      prof={kind:'westCoast',character:'西海漁鹽',tendency:'散修商會',element:'水',secondary:'木',mutant:'風',
+        desc:'西海漁鹽之利，港市繁盛，散修多依商會立足'};
+    else if(st.coast>=0.34)
+      prof={kind:'coast',character:'海濱商旅',tendency:'散修商會',element:'水',secondary:'木',mutant:'風',
+        desc:'海濱商旅雲集，風系靈根與水系修士常見'};
+    else if(mountainous>=0.20)
+      prof={kind:'mountain',character:st.spiritMt>=0.08?'靈脈群山':'群山劍修',
+        tendency:'劍修',element:'金',secondary:'土',mutant:'雷',
+        desc:'群山峻嶺靈脈交錯，劍修憑山勢磨劍，宗門多據險而立'};
+    else if(wooded>=0.40)
+      prof={kind:'forest',
+        character:st.cy>=0.55?'古木御獸':st.cy<=0.38?'北林藥修':'古木藥修',
+        tendency:st.cy>=0.55?'御獸':'丹修',element:'木',secondary:'水',
+        desc:'古木參天靈草遍地，藥修採藥、御獸者與妖獸共生'};
+    else if(st.lake+st.beach>=0.18)
+      prof={kind:'water',character:'水鄉澤國',tendency:'水修',element:'水',secondary:'木',
+        desc:'湖澤水鄉，漁樵耕讀，水系靈根輩出'};
+    else if(st.plains>=0.42&&st.cx>0.34&&st.cx<0.66&&st.cy>0.34&&st.cy<0.66)
+      prof={kind:'central',character:'中原沃野',tendency:'陣修',element:'土',secondary:'木',
+        desc:'中原沃野，世家與書院林立，科舉人才輩出，陣法傳承深厚'};
+    else if(st.plains>=0.38&&st.cy<=0.35)
+      prof={kind:'plains',character:'北原沃野',tendency:'體修',element:'土',secondary:'金',mutant:'冰',
+        desc:'北原沃野，農耕與邊塞尚武之風並存，多體修'};
+    else if(st.plains>=0.38&&st.cy>=0.65)
+      prof={kind:'plains',character:'南原沃野',tendency:'丹修',element:'土',secondary:'火',
+        desc:'南原沃野，稻作豐饒，丹藥與農耕並盛'};
+    else if(st.plains>=0.38&&st.coast>=0.18)
+      prof={kind:'plains',character:'臨海沃野',tendency:'散修商會',element:'土',secondary:'水',mutant:'風',
+        desc:'臨海沃野，農商並重，散修與商會往來頻繁'};
+    else if(st.plains>=0.38&&wooded>=0.25)
+      prof={kind:'plains',character:'林原交錯',tendency:'木修',element:'木',secondary:'土',
+        desc:'林原交錯，樵採與耕作並行，木系靈根常見'};
+    else if(st.plains>=0.38)
+      prof={kind:'plains',character:'沃野糧倉',tendency:'丹修',element:'土',secondary:'木',
+        desc:'沃野千里糧倉所在，凡人殷實，測靈根者眾'};
+    else if(st.hill>=0.24)
+      prof={kind:'hill',character:'青丘陵原',tendency:'劍修',element:'金',secondary:'土',
+        desc:'丘陵起伏，山寨與劍修小派散布其間'};
+    else if(st.cy<=0.35)
+      prof={kind:'northland',character:'北地邊塞',tendency:'體修',element:'金',secondary:'水',mutant:'冰',
+        desc:'北地邊塞，民風尚武，體修與邊軍子弟多投身修行'};
+    else if(st.cy>=0.65)
+      prof={kind:'southland',character:'南嶺炎熱',tendency:'火修',element:'火',secondary:'木',
+        desc:'南嶺炎熱多雨，火系靈根常見，修士性情熱烈'};
+    else if(st.cx>=0.65)
+      prof={kind:'eastland',character:'東原通達',tendency:'散修商會',element:'木',secondary:'水',mutant:'風',
+        desc:'東原通達，商路與散修往來頻繁'};
+    else if(st.cx<=0.35)
+      prof={kind:'westland',character:'西原蒼茫',tendency:'體修',element:'土',secondary:'金',
+        desc:'西原蒼茫，民風質樸堅韌，多苦修之士'};
+    else
+      prof={kind:'generic',character:'河洛中州',tendency:'陣修',element:'土',secondary:'木',
+        desc:'山川形勝，農耕與修行並重'};
+    // 次要地理標籤，讓同性格的州亦可分辨
+    const tags=[];
+    if(st.coast>=0.26&&!prof.character.includes('海'))tags.push('臨海');
+    if(mountainous>=0.18&&prof.kind!=='mountain'&&prof.kind!=='north')tags.push('多山');
+    if(wooded>=0.38&&prof.kind!=='forest'&&prof.kind!=='south')tags.push('多林');
+    if(st.lake>=0.05)tags.push('多湖澤');
+    if(tags.length)prof.character=prof.character+'·'+tags[0];
+    return prof;
+  }
+  /* 州郡面板資料：靜態性格/稟賦 + 即時州府/特產/人口/修士/主導宗門 */
+  regionPanelData(){
+    const regions=this.ensureRegions();
+    const rows=regions.map(r=>({...r,pop:0,villages:[],cultivators:0,
+      sectDisciples:0,sectTiles:new Map(),resources:{},terrain:{}}));
+    for(let i=0;i<this.tiles.length;i++){
+      const id=this._regionGrid[i];
+      if(id<0)continue;
+      const row=rows[id],t=this.tiles[i];
+      row.terrain[t.type]=(row.terrain[t.type]||0)+1;
+      if(t.resource)row.resources[t.resource]=(row.resources[t.resource]||0)+1;
+      if(t.sectId)row.sectTiles.set(t.sectId,(row.sectTiles.get(t.sectId)||0)+1);
+    }
+    for(const v of this.villages){
+      const reg=this.regionAt(v.x,v.y);
+      if(!reg)continue;
+      rows[reg.id].pop+=v.pop;
+      rows[reg.id].villages.push(v);
+    }
+    for(const a of this.agents){
+      if(!a.alive||a.realm<1)continue;
+      const reg=this.regionAt(a.x,a.y);
+      if(reg)rows[reg.id].cultivators++;
+    }
+    for(const s of this.sects){
+      const reg=this.regionAt(s.x,s.y);
+      if(reg)rows[reg.id].sectDisciples+=s.disciples||0;
+    }
+    const terrainProduct={plains:'糧倉沃野',forest:'靈木藥材',bamboo:'竹海靈筍',
+      beach:'漁鹽',hill:'山貨礦石',mountain:'靈礦',spiritMt:'靈脈山珍',
+      desert:'荒漠奇珍',lake:'湖鮮靈藕',snow:'雪山寒玉',volcano:'地火礦石'};
+    for(const row of rows){
+      // 州府：州內人口最大聚落；無聚落則取距重心最近者（標境外）
+      const inState=row.villages.slice().sort((a,b)=>b.pop-a.pop||a.id-b.id)[0];
+      if(inState){row.capital=inState;row.capitalExternal=false;}
+      else{
+        row.capital=this.villages.slice().sort((a,b)=>
+          Math.hypot(a.x-row.centroidX,a.y-row.centroidY)
+          -Math.hypot(b.x-row.centroidX,b.y-row.centroidY)||a.id-b.id)[0]||null;
+        row.capitalExternal=true;
+      }
+      // 特產：州內實際資源前二；無資源則以主導地形產物
+      const resTop=Object.entries(row.resources)
+        .sort((a,b)=>RESOURCE_KEYS.indexOf(a[0])-RESOURCE_KEYS.indexOf(b[0]))
+        .sort((a,b)=>b[1]-a[1]).slice(0,2)
+        .map(([k,n])=>({key:k,name:RESOURCES[k].name,count:n}));
+      if(resTop.length)row.specialties=resTop;
+      else{
+        const dom=Object.entries(row.terrain).sort((a,b)=>b[1]-a[1])[0];
+        row.specialties=dom?[{key:dom[0],name:terrainProduct[dom[0]]||TERRAINS[dom[0]].name,count:dom[1]}]:[];
+      }
+      // 主導宗門：州內領地格數最多者（同格數比宗門實力）
+      let domSect=null,domTiles=0;
+      for(const [sectId,n] of row.sectTiles){
+        const sect=this.sectById(sectId);
+        if(!sect)continue;
+        if(n>domTiles||(n===domTiles&&domSect
+          &&this.sectStrength(sect)>this.sectStrength(domSect))){
+          domSect=sect;domTiles=n;
+        }
+      }
+      row.dominantSect=domSect;
+      row.dominantTiles=domTiles;
+      delete row.sectTiles;
+    }
+    return rows;
+  }
 
   placeResources(){
     const place=(key,count,predicate)=>{
@@ -1237,6 +1638,7 @@ workshopAccidents:0,weaponLevies:0};
     return {id:this.nextId++,name,age:age||0,realm:0,progress:0,
       root:null,body:null,luck:0.5+this.rng()*1.3,sectId:null,
       x:village.x,y:village.y,villageId:village.id,alive:true,peak:0,karmaGood:0,karmaBad:0,
+      regionId:(this.regionAt(village.x,village.y)||{}).id??null, // 出生州（靈根屬性偏向；舊存檔載入時依所在格補齊）
       familySurname:name[0],familyId:null,family:null,generation:1,birthYear:this.year-(age||0),
       parentIds:[],parentNames:[],childrenIds:[],childrenCount:0,
       partnerId:null,partnerName:null,partnerSince:null,partnerBond:0,partnerOrigin:null,
@@ -1246,19 +1648,40 @@ workshopAccidents:0,weaponLevies:0};
       daoHeart:null,bottleneck:0,seclusionUntil:0,seclusionSince:0,
       seclusionCooldownUntil:0,enlightenments:0};
   }
-  rollRoot(){
+  /* 依權重選屬性（單次 RNG，與舊 pick 同次數，不擾動世界軌跡） */
+  pickWeightedElement(elements,weights){
+    const total=elements.reduce((sum,el)=>sum+(weights[el]||1),0);
+    let r=this.rng()*total;
+    for(const el of elements){r-=(weights[el]||1);if(r<=0)return el;}
+    return elements[elements.length-1];
+  }
+  agentRegionId(a){
+    if(a&&Number.isInteger(a.regionId)&&this.regions&&this.regions[a.regionId])
+      return a.regionId;
+    const reg=a?this.regionAt(a.x,a.y):null;
+    return reg?reg.id:null;
+  }
+  /* 靈根：品階權重恆定（金字塔不變）；出生州只偏屬性分布（有界） */
+  rollRoot(regionId){
     const total=ROOT_GRADES.reduce((s,g)=>s+g.weight,0);
     let r=this.rng()*total,grade=ROOT_GRADES[0];
     for(const g of ROOT_GRADES){r-=g.weight;if(r<=0){grade=g;break}}
-    const element=grade.name==='變異靈根'?this.pick(MUTANT_ELEMENTS)
-      :grade.name==='混沌靈根'?'混沌':this.pick(ROOT_ELEMENTS);
+    const region=Number.isInteger(regionId)?this.ensureRegions()[regionId]:null;
+    let element;
+    if(grade.name==='變異靈根'){
+      const weights={};
+      if(region&&region.mutantElement)
+        weights[region.mutantElement]=1+Math.min(REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP);
+      element=this.pickWeightedElement(MUTANT_ELEMENTS,weights);
+    }else if(grade.name==='混沌靈根')element='混沌';
+    else element=this.pickWeightedElement(ROOT_ELEMENTS,region?region.rootWeights:{});
     return {grade:grade.name,element,mult:grade.mult,
       label:(grade.name==='雜靈根'||grade.name==='三靈根'||grade.name==='雙靈根')
         ?element+'系'+grade.name:element+grade.name.replace('靈根','')+'靈根'};
   }
   awaken(a,silent){
     const presetRoot=a.root,presetBody=a.body; // 子嗣/氣運之子預設靈根體質不被重擲覆蓋
-    a.realm=1;a.progress=0;a.root=presetRoot||this.rollRoot();a.peak=1;
+    a.realm=1;a.progress=0;a.root=presetRoot||this.rollRoot(this.agentRegionId(a));a.peak=1;
     this.ensureDaoFields(a); // 覺醒時依業力/封心推導道心（子嗣/轉世承業力）
     if(!presetBody&&this.chance(0.012))a.body=this.pick(SPECIAL_BODIES);
     this.cumulative[1]++;this.totalAwakened++;
@@ -1608,7 +2031,7 @@ workshopAccidents:0,weaponLevies:0};
           baby.generation=(par.generation||1)+1;baby.birthYear=this.year;
           par.childrenIds=par.childrenIds||[];par.childrenIds.push(baby.id);if(par.childrenIds.length>16)par.childrenIds.splice(0,par.childrenIds.length-16);
           par.childrenCount=(par.childrenCount||0)+1;
-          if(this.chance(0.05)){baby.root=this.rollRoot();baby.pendingAwaken=true;}
+          if(this.chance(0.05)){baby.root=this.rollRoot(baby.regionId);baby.pendingAwaken=true;}
           this.stats.mortalChildrenBorn=(this.stats.mortalChildrenBorn||0)+1;
         }
         this.agents.push(baby);
@@ -1683,7 +2106,7 @@ const recruit=1+Math.min(1.2,this.sects.length*0.05+territory/1400)+Math.min(0.2
     // 金丹池溢出轉化為具名精英（偶爾有無名金丹嶄露頭角）
     if(this.pool[3]>60&&this.agents.length<1050&&this.chance(0.25)){
       const v=this.pick(this.villages);const a=this.makeMortal(v,this.ri(60,220));
-      a.realm=3;a.peak=3;a.root=this.rollRoot();this.pool[3]--;
+      a.realm=3;a.peak=3;a.root=this.rollRoot(a.regionId);this.pool[3]--;
       this.agents.push(a);
       this.log(`散修 ${a.name} 結丹成功，名動一方。`,'good');
     }
@@ -1999,7 +2422,8 @@ this.claimTerritory(sect,2,true);
 // 鎮宗功法：創始人畢生所學入藏經閣（氣運之子/高階創始人品階更高）
 if(founder.technique)this.gainTechnique(sect,founder.technique.grade,'創始人傳承',{name:founder.technique.name});
 else this.gainTechnique(sect,Math.min(5,this.rollTechniqueGrade('founding')+(founder.chosen?1:0)+(founder.realm>=5?1:0)),'開宗傳承');
-    this.log(`${founder.chosen?'氣運之子 ':''}${founder.name} 於${TERRAINS[home.type].name}${home.resource?'（'+RESOURCES[home.resource].name+'）':''}開宗立派，創立【${name}】（${sect.alignment}）！`,'major');
+    const homeRegion=this.regionAt(home.x,home.y);
+    this.log(`${founder.chosen?'氣運之子 ':''}${founder.name} 於${homeRegion?homeRegion.name+'·':''}${TERRAINS[home.type].name}${home.resource?'（'+RESOURCES[home.resource].name+'）':''}開宗立派，創立【${name}】（${sect.alignment}）！`,'major');
   }
   sectStrength(s){
     return s.peakRealm*2.2+Math.log10((s.prestige||0)+10)*2+Math.log10((s.disciples||0)+10)*1.6
@@ -3468,7 +3892,7 @@ const a=this.pick(virtuous);
 this.stats.karmaGratitude++;
 if(this.chance(0.5)&&this.agents.length<1050){
 const v=this.pick(this.villages);const child=this.makeMortal(v,this.ri(8,16));
-child.root=this.rollRoot();if(child.root.mult<1.25)child.root.mult=1.25;
+child.root=this.rollRoot(child.regionId);if(child.root.mult<1.25)child.root.mult=1.25;
 child.pendingAwaken=true;child.karmaGood=20;
 this.agents.push(child);
 this.log(`善有善報！${a.name} 早年救下的凡人之後代 ${child.name} 覺醒靈根，登門拜謝，願隨侍左右報恩。`,'major');
@@ -3861,9 +4285,9 @@ this.killKarma(defender,attacker,reason,{revenge:true}); // 絕地反殺，業�
 a.name=q.name;a.reincarnated=true;a.luck=1.9;
 a.karmaGood=q.karmaGood||0;a.karmaBad=q.karmaBad||0; // 前世業力隨輪迴（已折減）
 const pastNet=(q.karmaGood||0)-(q.karmaBad||0);
-a.root=pastNet<=-140?{grade:'三靈根',element:this.pick(ROOT_ELEMENTS),mult:0.85,label:'三靈根'} // 惡業深重，轉世靈根受損
+a.root=pastNet<=-140?{grade:'三靈根',element:this.pickWeightedElement(ROOT_ELEMENTS,(this.regions&&this.regions[a.regionId])?this.regions[a.regionId].rootWeights:{}),mult:0.85,label:'三靈根'} // 惡業深重，轉世靈根受損
 :pastNet>=140?{grade:'天靈根',element:'混沌',mult:3.4,label:'混沌天靈根'} // 功德圓滿，轉世天資更勝
-:{grade:'天靈根',element:this.pick(ROOT_ELEMENTS),mult:2.7,label:'天靈根'};
+:{grade:'天靈根',element:this.pickWeightedElement(ROOT_ELEMENTS,(this.regions&&this.regions[a.regionId])?this.regions[a.regionId].rootWeights:{}),mult:2.7,label:'天靈根'};
 if(q.rivalName){const rival=this.agents.find(p=>p.alive&&p.name===q.rivalName);
 if(rival){a.avengerOf=q.name;this.addGrudge(a,rival,60,'前世宿敵，今世再遇',true);
 this.log(`宿敵轉世相遇！${a.name} 覺醒前世記憶，認出殺身仇人 ${rival.name}，因果輪迴，報應不爽！`,'major');}}
@@ -4517,9 +4941,19 @@ let r=this.rng()*100;
 for(let g=1;g<=5;g++){r-=weights[g-1];if(r<=0)return g}
 return 1;
 }
-techniqueName(grade,legacyName){
+techniqueName(grade,legacyName,sect,agent){
 if(legacyName)return legacyName;
-return this.pick(TECHNIQUE_NAMES[grade]);
+/* 山門（或修士出生）所在州功法傾向：半數機會取傾向名池，單次 RNG，
+   不改品階分布與藏經閣底蘊，只讓功法名帶地方色彩。 */
+const region=sect?this.regionAt(sect.x,sect.y)
+  :(agent?this.ensureRegions()[this.agentRegionId(agent)]:null);
+const pool=region&&REGION_TECHNIQUE_POOLS[region.tendency]
+  ?REGION_TECHNIQUE_POOLS[region.tendency][grade]:null;
+const names=TECHNIQUE_NAMES[grade];
+const r=this.rng();
+if(pool&&pool.length&&r<0.5)return pool[Math.floor(r*2*pool.length)];
+const t=pool&&pool.length?(r-0.5)*2:r;
+return names[Math.min(names.length-1,Math.floor(t*names.length))];
 }
 coreTechnique(s){
 if(!s||!s.techniques||!s.techniques.length)return null;
@@ -4538,7 +4972,7 @@ gainTechnique(sect,grade,source,opts){
 opts=opts||{};
 if(!sect)return false;
 sect.techniques=sect.techniques||[];
-let name=this.techniqueName(grade,opts.name);
+let name=this.techniqueName(grade,opts.name,sect);
 if(sect.techniques.some(t=>t.name===name))name=name+'·殘卷';
 if(sect.techniques.some(t=>t.name===name))return false;
 if(sect.techniques.length>=10){ // 藏經閣有上限：只留更高階，低階淘汰
@@ -4559,7 +4993,7 @@ return true;
 }
 gainPersonalTechnique(a,grade,source){
 if(a.technique&&a.technique.grade>=grade)return false;
-a.technique={name:this.techniqueName(grade),grade,since:this.year};
+a.technique={name:this.techniqueName(grade,null,null,a),grade,since:this.year};
 this.stats.techniquesGained++;
 this.techniqueSources[source]=(this.techniqueSources[source]||0)+1;
 if(grade>=3||a.chosen)
@@ -5680,7 +6114,9 @@ winner.wealth=(winner.wealth||0)+Math.round(420*this.market.priceIndex); // 坊�
     a.chosen=true;a.bornYear=this.year-a.age;a.luck=1.8;
     a.root=this.chance(0.3)
       ?{grade:'混沌靈根',element:'混沌',mult:4.2,label:'混沌靈根'}
-      :{grade:'天靈根',element:this.pick(ROOT_ELEMENTS),mult:2.7,label:'天靈根'};
+      :{grade:'天靈根',element:this.pickWeightedElement(ROOT_ELEMENTS,
+          (this.regions&&this.regions[a.regionId])?this.regions[a.regionId].rootWeights:{}),
+        mult:2.7,label:'天靈根'};
     a.body=this.pick(SPECIAL_BODIES);
     a.pendingAwaken=true; // 幼年即覺醒（mortalYear 處理，保留預設靈根/體質）
     this.agents.push(a);
@@ -8420,6 +8856,13 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
  w.ensureTownState(true); // 舊存檔聚落無民生欄位：依人口/國力/坊市推導（不刷大事記/不給功德）
  w.ensureEpochState(); // 舊存檔補紀：依現況判定紀元、已達成里程碑標載入前（不刷大事記/不給功德）
  w.ensureClimateState(); // 舊存檔無天時：依紀元/靈氣推導（不刷大事記/不給功德/不選主角）
+      w.regions=null;w._regionGrid=null;
+      w.ensureRegions(); // 舊存檔無州郡欄位：依種子＋地形確定性推導完整區域層（不改功德/年份/主角）
+      for(const a of w.agents) // 出生州缺失（舊存檔）依所在格補齊，之後 round-trip 保留
+        if(!Number.isInteger(a.regionId)||!w.regions[a.regionId]){
+          const reg=w.regionAt(a.x,a.y);
+          a.regionId=reg?reg.id:null;
+        }
       return w;
     }catch(e){return null;}
   }
@@ -8442,7 +8885,7 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents,REGION_MIN,REGION_MAX,REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP,REGION_TECHNIQUE_POOLS,MAP_LAYER_MODES,normalizeMapLayerMode,nextMapLayerMode,regionCountForLand};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -8462,7 +8905,7 @@ if(typeof document!=='undefined'){
   /* 重大事件通知偏好：獨立 localStorage key，不進世界存檔。 */
   const UI_PREFS_KEY='xiuzhen-simulator-ui-prefs-v1';
   let uiPrefs={banner:true,bannerPause:false,audioMuted:false,bgm:true,sfx:true,volume:0.7,
-    prehistory:PREHISTORY_DEFAULT,drawer:null};
+    prehistory:PREHISTORY_DEFAULT,drawer:null,mapLayer:'faction'};
   try{
     const raw=localStorage.getItem(UI_PREFS_KEY);
     if(raw){const parsed=JSON.parse(raw);
@@ -8470,7 +8913,8 @@ if(typeof document!=='undefined'){
         audioMuted:parsed.audioMuted===true,bgm:parsed.bgm!==false,sfx:parsed.sfx!==false,
         volume:(typeof parsed.volume==='number'&&parsed.volume>=0&&parsed.volume<=1)?parsed.volume:0.7,
         prehistory:normalizePrehistoryYears(parsed.prehistory),
-        drawer:normalizeDrawerPage(parsed.drawer)};}
+        drawer:normalizeDrawerPage(parsed.drawer),
+        mapLayer:normalizeMapLayerMode(parsed.mapLayer)};}
   }catch(e){/* 偏好讀取失敗用預設 */}
   function saveUiPrefs(){try{localStorage.setItem(UI_PREFS_KEY,JSON.stringify(uiPrefs));}catch(e){}}
   /* ============ 音效與 BGM（Steam 批次 2）：WebAudio 程序合成 ============
@@ -8851,15 +9295,21 @@ if(typeof document!=='undefined'){
      虛線鋸齒邊＋反向斜紋。領地圖層預渲染至 offscreen canvas，只在領地/
      品階/王庭位置變動（簽章改變）時重繪，hover 高亮與爭奪脈動走動態
      疊加層，不觸發重繪。純渲染，不寫入存檔。 */
-  let factionLayerOn=true,hoverSectId=null,hoverDemonCourt=false;
+  /* 地圖圖層（批次 5）：勢力 → 州界 → 勢力+州界 → 關，偏好存 UI prefs */
+  let mapLayerMode=normalizeMapLayerMode(uiPrefs.mapLayer);
+  let factionLayerOn=mapLayerMode==='faction'||mapLayerMode==='both';
+  let regionLayerOn=mapLayerMode==='region'||mapLayerMode==='both';
+  let hoverSectId=null,hoverDemonCourt=false;
   let pinnedSectId=null,pinnedDemonCourt=false;
   let terrainLayer=null,terrainLayerKey='';
+  let regionLayer=null,regionLayerKey='';
   let territoryLayer=null,territoryLayerSig='',territoryMeta=null;
   let prevOwnerGrid=null,prevOwnerWorld=null,prevOwnerSeed=null;
   const contestedTiles=new Map(); // idx -> 脈動截止時間（最近易主的格）
   let contestedPulseScheduled=false,lastContestedPulse=0;
   function invalidateMapCaches(){
     terrainLayer=null;terrainLayerKey='';
+    regionLayer=null;regionLayerKey='';
     territoryLayer=null;territoryLayerSig='';territoryMeta=null;
     prevOwnerGrid=null;prevOwnerWorld=null;prevOwnerSeed=null;
     contestedTiles.clear();
@@ -9126,6 +9576,56 @@ if(typeof document!=='undefined'){
     ctx.fillText(icon,cx,cy+5.5*k);
     ctx.restore();
   }
+  /* 州界圖層（批次 5）：淡色填色＋州色邊界，預渲染快取（州郡不隨歲月變，
+     只在換世界時重繪）；州名標籤動態繪製以配合縮放。純渲染，不入存檔。 */
+  function ensureRegionLayer(){
+    const regions=world.ensureRegions();
+    const key=world.seed+'|'+regions.map(r=>r.name).join(',');
+    if(regionLayer&&regionLayerKey===key)return regionLayer;
+    regionLayer=makeLayerCanvas();regionLayerKey=key;
+    const g=regionLayer.getContext('2d');
+    const grid=world._regionGrid;
+    for(let i=0;i<grid.length;i++){
+      const id=grid[i];
+      if(id<0)continue;
+      const t=world.tiles[i];
+      g.fillStyle=rgba(regions[id].color,0.10);
+      g.fillRect(t.x*TILE,t.y*TILE,TILE,TILE);
+    }
+    const segs=territoryBorderSegments(
+      grid.map(id=>id>=0?id+1:null),W,H);
+    const byRegion=new Map();
+    for(const seg of segs){
+      if(!byRegion.has(seg.owner))byRegion.set(seg.owner,[]);
+      byRegion.get(seg.owner).push(seg);
+    }
+    for(const [owner,own] of byRegion){
+      const region=regions[owner-1];
+      if(!region)continue;
+      strokeBorderSegments(g,own,'rgba(4,8,12,0.55)',3.2);
+      strokeBorderSegments(g,own,rgba(region.color,0.85),1.6);
+    }
+    return regionLayer;
+  }
+  function drawRegionLabels(){
+    if(!regionLayerOn)return;
+    const regions=world.ensureRegions();
+    ctx.save();
+    ctx.font='bold 12px "Noto Serif TC",serif';
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    for(const r of regions){
+      const cx=r.labelX*TILE+4,cy=r.labelY*TILE+4;
+      const w=Math.ceil(ctx.measureText(r.name).width)+14,h=18;
+      roundedRectPath(ctx,cx-w/2,cy-h/2,w,h,5);
+      ctx.fillStyle='rgba(5,10,14,0.72)';ctx.fill();
+      ctx.strokeStyle=rgba(r.color,0.9);ctx.lineWidth=1.1;ctx.stroke();
+      ctx.shadowColor='rgba(0,0,0,0.9)';ctx.shadowBlur=3;
+      ctx.fillStyle='#ffffff';
+      ctx.fillText(r.name,cx,cy+0.5);
+      ctx.shadowBlur=0;
+    }
+    ctx.restore();
+  }
   function drawFactionFlags(){
     if(!factionLayerOn)return;
     // 標籤 clamp 以目前可見世界範圍計算（縮放/平移後不爆版）
@@ -9194,6 +9694,7 @@ if(typeof document!=='undefined'){
     ctx.imageSmoothingEnabled=false;
     ctx.setTransform(view.scale,0,0,view.scale,view.ox,view.oy);
     ctx.drawImage(ensureTerrainLayer(),0,0);
+    if(regionLayerOn)ctx.drawImage(ensureRegionLayer(),0,0);
     if(factionLayerOn){
       ctx.drawImage(ensureTerritoryLayer(),0,0);
       drawContestedTiles();
@@ -9316,6 +9817,7 @@ ctx.fillText('庭',x,y+0.5);}
       ctx.shadowColor='#3ec6a7';ctx.shadowBlur=3;
       ctx.fillText('閉',x,y);ctx.shadowBlur=0;marks++;
     }}
+    drawRegionLabels(); // 州名標籤（州界圖層開啟時）
     drawFactionFlags(); // 勢力旗幟與名稱標籤繪於最上層
     ctx.restore();
   }
@@ -9583,6 +10085,26 @@ $('climate-disasters').innerHTML=cp.recent.length?cp.recent.map(r=>'<li>'+r.icon
 }
 }
 
+const regionEl=$('region-stats');
+if(regionEl){
+  const rows=world.regionPanelData();
+  regionEl.textContent='天下分 '+rows.length+' 州（州界依山川地形劃定，不隨歲月漂移；'
+    +'出生州偏靈根屬性、山門州定功法傾向）｜人口最多 '
+    +rows.slice().sort((a,b)=>b.pop-a.pop)[0].name
+    +' · 靈氣最盛 '+rows.slice().sort((a,b)=>b.qiEndowment-a.qiEndowment)[0].name;
+  $('region-list').innerHTML=rows.map(r=>
+    '<li><span class="sect-dot" style="background:'+r.color+'"></span><b>'+r.name+'</b>'
+    +' <span class="meta">'+r.character+' · '+r.qiLabel+'（稟賦 '+r.qiEndowment.toFixed(2)+'）'
+    +' · 偏'+r.element+'系'+(r.mutantElement?'·變異'+r.mutantElement:'')
+    +' · 功法傾向'+r.tendency
+    +'<br>🏙州府 '+(r.capital?r.capital.name+(r.capitalExternal?'（境外最近）':''):'無')
+    +' · 特產 '+r.specialties.map(x=>x.name).join('、')
+    +' · 人口 '+fmt(r.pop)+' · 具名修士 '+r.cultivators
+    +(r.sectDisciples?' · 宗門弟子 '+fmt(r.sectDisciples):'')
+    +' · 主導 '+(r.dominantSect?(r.dominantSect.evil?'☠':'☯')+'【'+r.dominantSect.name+'】（州內領地'+r.dominantTiles+'格）':'無主·散修之地')
+    +'<br>'+r.desc+'</span></li>').join('');
+}
+
 const top=world.leaderboard(10);
     const leaderIds=new Set(world.sects.map(x=>x.leaderId).filter(Boolean));
     const elderIds=new Set(world.sects.flatMap(x=>x.elderIds||[]));
@@ -9608,7 +10130,7 @@ const top=world.leaderboard(10);
         +' 次 · 大陣告破 '+(world.stats.arrayBroken||0)+' 次';
     }
     $('sect-list').innerHTML=sects.length?sects.map(s=>
-      `<li class="faction-row${pinnedSectId===s.id?' map-highlighted':''}" data-sect-id="${s.id}" title="點選在地圖高亮此宗門勢力"><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''}${s.veinBest?' <span class="meta">'+(s.dragonVeins?'🐉龍脈':'⛰'+VEIN_GRADES[s.veinBest].name)+'·靈氣'+Math.round(s.veinAvgQi||0)+'</span>':''}${world.buildingTotal(s)?' <span class="meta">🏯洞天建築'+world.buildingTotal(s)+'級</span>':''} <span class="meta">[${s.alignment}]</span>
+      `<li class="faction-row${pinnedSectId===s.id?' map-highlighted':''}" data-sect-id="${s.id}" title="點選在地圖高亮此宗門勢力"><span class="sect-dot" style="background:${s.color}"></span><span class="${s.evil?'evil':'righteous'}">${s.evil?'☠':'☯'} ${s.name}</span>${s.name===champion?' 🏆':''} <span class="rank-badge rank-${s.rank||0}">${SECT_RANKS[s.rank||0].icon}${world.rankLabel(s)}</span>${(s.arrayLevel||0)>=1?' <span class="meta">🛡大陣Lv.'+Math.floor(s.arrayLevel)+'</span>':''}${s.veinBest?' <span class="meta">'+(s.dragonVeins?'🐉龍脈':'⛰'+VEIN_GRADES[s.veinBest].name)+'·靈氣'+Math.round(s.veinAvgQi||0)+'</span>':''}${world.buildingTotal(s)?' <span class="meta">🏯洞天建築'+world.buildingTotal(s)+'級</span>':''} <span class="meta">[${s.alignment}]${(()=>{const r=world.sectRegion(s);return r?' · 🗺'+r.name+'·'+r.tendency:''})()}</span>
        <span class="meta">${world.alliesOf(s.id).length?'🤝盟友'+world.alliesOf(s.id).map(x=>x.name).join('/')+' · ':''}${world.enemiesOf(s.id).length?'⚔仇敵'+world.enemiesOf(s.id).map(x=>x.name).join('/')+' · ':''}領地${s.territory.size}格${s.enclaveCount?' · 飛地'+s.enclaveCount+'處'+(s.anchoredEnclaves?'（據點'+s.anchoredEnclaves+'）':''):''} · 資源${s.resources}處 · 弟子${fmt(s.disciples)} · ${(()=>{const c=world.coreTechnique(s);return c?'📜《'+c.name+'》'+TECHNIQUE_GRADES[c.grade].name+' · ':''})()}💰${fmt(Math.round(s.wealth||0))}靈石${s.guardianBeast?' · 🐺護宗'+s.guardianBeast:''} · 💊${fmt(Math.floor(s.pills||0))} ⚔${fmt(Math.floor(s.artifacts||0))}（突破+${Math.round(((s.pillBonus||0)+(s.artifactBonus||0)*0.5)*100)}%）· 👑掌門${s.leaderName||'—'}（第${s.leaderGeneration||1}代）· 長老${(s.elderIds||[]).length}人 · 凝聚力${Math.round(s.cohesion===undefined?55:s.cohesion)} · 門規${Math.round(s.discipline===undefined?55:s.discipline)}${(s.internalTension||0)>=55?' · ⚠內鬥張力'+Math.round(s.internalTension):''} · 最強${s.strongest?s.strongest.name+'（'+REALMS[s.peakRealm].name+'）':'—'} · 創於${s.founded}年${world.karmaIcon(s)?' · '+world.karmaIcon(s):''} · 共業善${Math.round(s.karmaGood||0)}/惡${Math.round(s.karmaBad||0)}</span></li>`
     ).join(''):'<li class="meta">尚無宗門，金丹修士或將開宗立派。</li>';
 
@@ -9902,7 +10424,7 @@ const daoEl=$('dao-stats');
       `<span><span class="sw" style="background:${t.color}"></span>${t.name}</span>`).join('');
     const resHtml=Object.entries(RESOURCES).map(([k,r])=>
       `<span style="color:${r.color}">${r.icon} ${r.name}×${counts[k]||0}</span>`).join('');
-    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 斜紋填色＋發光邊緣＝宗門勢力範圍（紋愈密品階愈高，旗幟為山門） · <span style="color:#ff5d8f">紫紅虛線鋸齒邊</span>＝妖族王庭勢力 · 紅色交叉紋＝最近易主的爭奪地 · 懸停或點宗門榜可高亮勢力 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#ffd60a">庭</span>＝妖族王庭 · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈</span>';
+    $('legend').innerHTML=terrainHtml+'<span style="flex-basis:100%"></span>'+resHtml+'<span style="flex-basis:100%">⬢ 斜紋填色＋發光邊緣＝宗門勢力範圍（紋愈密品階愈高，旗幟為山門） · <span style="color:#ff5d8f">紫紅虛線鋸齒邊</span>＝妖族王庭勢力 · 紅色交叉紋＝最近易主的爭奪地 · 懸停或點宗門榜可高亮勢力 · <span style="color:#ff8a5c">妖</span>＝妖王巢穴領地（金邊已化形，青色為護宗靈獸） · <span style="color:#ffd60a">庭</span>＝妖族王庭 · <span style="color:#3ec6a7">閉</span>＝閉關悟道中 · <span style="color:#ffd60a">掌</span>＝宗門掌門 · <span style="color:#ffe98a">洞</span>＝已開發洞天福地 · 金圈＝龍脈 · 底部按鈕循環切換勢力/州界圖層，州界淡色填色＋州名標籤，懸停看所屬州性格</span>';
   }
 
   /* ============ Steam 批次 4：UX 外殼（一級常駐＋二級抽屜） ============ */
@@ -10066,14 +10588,22 @@ const daoEl=$('dao-stats');
   document.querySelector('.speed-btn[data-speed="1"]').classList.add('active');
   $('btn-step').onclick=()=>step(1);
   const factionToggle=$('btn-faction-layer');
+  const MAP_LAYER_LABELS={faction:'🗺 圖層：勢力',region:'🗺 圖層：州界',
+    both:'🗺 圖層：勢力+州界',off:'🗺 圖層：關'};
+  function syncMapLayerButton(){
+    factionLayerOn=mapLayerMode==='faction'||mapLayerMode==='both';
+    regionLayerOn=mapLayerMode==='region'||mapLayerMode==='both';
+    if(!factionToggle)return;
+    factionToggle.classList.toggle('active',mapLayerMode!=='off');
+    factionToggle.setAttribute('aria-pressed',String(mapLayerMode!=='off'));
+    factionToggle.textContent=MAP_LAYER_LABELS[mapLayerMode];
+  }
   if(factionToggle){
-    factionToggle.classList.toggle('active',factionLayerOn);
-    factionToggle.setAttribute('aria-pressed',String(factionLayerOn));
+    syncMapLayerButton();
     factionToggle.onclick=()=>{
-      factionLayerOn=!factionLayerOn;
-      factionToggle.classList.toggle('active',factionLayerOn);
-      factionToggle.setAttribute('aria-pressed',String(factionLayerOn));
-      factionToggle.textContent=factionLayerOn?'🗺 勢力圖層：開':'🗺 勢力圖層：關';
+      mapLayerMode=nextMapLayerMode(mapLayerMode);
+      uiPrefs.mapLayer=mapLayerMode;saveUiPrefs();
+      syncMapLayerButton();
       draw();
     };
   }
@@ -10203,6 +10733,8 @@ const daoEl=$('dao-stats');
       hoverSectId=nextHoverSect;hoverDemonCourt=nextHoverDemon;draw();
     }
     let html=`<b>${TERRAINS[t.type].name}</b>`;
+    const hoverRegion=world.regionAt(x,y);
+    if(hoverRegion)html+=`<br><span style="color:${hoverRegion.color}">🗺 ${hoverRegion.name}</span>（${hoverRegion.character} · ${hoverRegion.qiLabel} · 偏${hoverRegion.element}系 · 功法傾向${hoverRegion.tendency}）`;
     if(t.resource)html+=`<br><span style="color:${RESOURCES[t.resource].color}">${RESOURCES[t.resource].icon} ${RESOURCES[t.resource].name}</span><br>${RESOURCES[t.resource].desc}`;
     if(t.veinGrade)html+=`<br>⛰ ${VEIN_GRADES[t.veinGrade].name} · 靈氣 ${Math.round(t.veinQi||0)}/100${(t.veinQi||0)<15?' · ⚠枯竭':''}${t.resource==='paradise'?' · ✦洞天開發 Lv.'+(t.caveLevel||0):''}`;
     if(t.village)html+=`<br>🏠 ${t.village.name}（人口 ${fmt(t.village.pop)}）`;
