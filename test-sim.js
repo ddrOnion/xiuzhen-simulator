@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents, REGION_MIN, REGION_MAX, REGION_ROOT_BIAS, REGION_ROOT_BIAS_CAP, REGION_TECHNIQUE_POOLS, MAP_LAYER_MODES, normalizeMapLayerMode, nextMapLayerMode, regionCountForLand } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents, REGION_MIN, REGION_MAX, REGION_ROOT_BIAS, REGION_ROOT_BIAS_CAP, REGION_TECHNIQUE_POOLS, MAP_LAYER_MODES, normalizeMapLayerMode, nextMapLayerMode, regionCountForLand, GOODS, GOOD_KEYS, ECON_PRICE_MIN, ECON_PRICE_MAX, ECON_ARB_GAP, ECON_ARB_YEAR_CAP, ECON_LOG_COOLDOWN, ECON_SHOCK_MAX, econClampPrice } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -3329,5 +3329,255 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
   console.log('Steam 批次 5 通過（州郡劃分/覆蓋/確定性/靈根與功法偏向有界/舊存檔推導與 round-trip）');
 }
 
+
+/* Steam 工程批次 6：真實經濟・物價供需 */
+{
+  const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
+  check(GOODS.length === 8 && new Set(GOOD_KEYS).size === 8, '八種貨物且 key 不重');
+  check(GOOD_KEYS.join() === 'herb,pills,artifacts,ore,grain,talisman,demonCore,spiritStone',
+    '貨物清單：靈草/丹藥/法寶/礦材/糧食/符籙/妖丹/靈石');
+  check(ECON_PRICE_MIN === 0.4 && ECON_PRICE_MAX === 3.5
+    && econClampPrice(99) === 3.5 && econClampPrice(0) === 0.4
+    && econClampPrice(NaN) === 1, '貨價倍數夾界 0.4–3.5');
+  check(ECON_ARB_GAP > 1 && ECON_ARB_YEAR_CAP <= 10 && ECON_LOG_COOLDOWN >= 12,
+    '套利門檻/年上限/敘事冷卻有界');
+
+  const econInvariant = (w, label) => {
+    const econ = w.ensureEconomy();
+    check(econ.prices.length === w.regions.length
+      && econ.prices.every(row => row.length === 8
+        && row.every(v => v >= ECON_PRICE_MIN && v <= ECON_PRICE_MAX)),
+      label + ' 各州八貨價格齊全且有界');
+    check(econ.stock.every(row => row.every(v => v >= 0 && v <= 170)),
+      label + ' 貨物存量有界');
+    check(econ.shock.every(v => v >= 0 && v <= ECON_SHOCK_MAX),
+      label + ' 州衝擊有界');
+    const panel = w.econPanelData();
+    check(panel.goods.length === 8 && panel.regions.length === w.regions.length
+      && panel.goods.every(g => g.avg >= ECON_PRICE_MIN && g.avg <= ECON_PRICE_MAX
+        && g.minRegion && g.maxRegion)
+      && panel.regions.every(r => r.dearest.price >= r.cheapest.price),
+      label + ' 物價面板資料完整（均價/極值州/貴賤）');
+    return panel;
+  };
+
+  // 長模擬（主世界，預設 2000 年）：價格界限、套利與敘事統計、均價中性
+  {
+    const panel = econInvariant(world, '長模擬');
+    check(world.stats.econPriceMin >= ECON_PRICE_MIN
+      && world.stats.econPriceMax <= ECON_PRICE_MAX,
+      '長模擬歷代貨價不越界（' + world.stats.econPriceMin.toFixed(2)
+      + '–' + world.stats.econPriceMax.toFixed(2) + '）');
+    check(world.stats.econArbTransfers > 100 && world.stats.econArbVolume > 0,
+      '長模擬商隊套利持續發生（' + world.stats.econArbTransfers + ' 趟）');
+    const avgGoods = panel.goods.reduce((s, g) => s + g.avg, 0) / 8;
+    check(avgGoods > 0.7 && avgGoods < 1.45,
+      '八貨天下均價約中性（' + avgGoods.toFixed(2) + '）');
+    check(world.market.priceIndex >= 0.6 && world.market.priceIndex <= 1.9,
+      'priceIndex 與貨價混合後仍有界');
+    const logs = world.events.filter(e => e.text.includes('物價騰貴'));
+    check(logs.every(e => /價漲至平常 \d+\.\d 倍/.test(e.text)
+      && e.text.includes('商隊')), '物價大事記皆帶真實倍數與商隊搬運');
+    console.log('批次6長模擬：套利 ' + world.stats.econArbTransfers + ' 趟/貨值 '
+      + world.stats.econArbVolume + ' 靈石，物價敘事 ' + world.stats.econPriceLogs
+      + ' 次，歷代貨價 ' + world.stats.econPriceMin.toFixed(2) + '–'
+      + world.stats.econPriceMax.toFixed(2) + ' 倍，均價 ' + avgGoods.toFixed(2)
+      + (logs.length ? '，例：' + logs[logs.length - 1].text : ''));
+  }
+
+  // 第二種子 300 年：界限與套利不依賴單一種子；價格逐年移動
+  {
+    const w = new World('econ-second-seed');
+    let snapshot = null, moved = 0;
+    for (let i = 0; i < 300; i++) {
+      w.tick();
+      if (i === 149) snapshot = JSON.stringify(w.market.econ.prices);
+      if (i === 299) {
+        const before = JSON.parse(snapshot);
+        w.market.econ.prices.forEach((row, ri) => row.forEach((v, g) => {
+          if (Math.abs(v - before[ri][g]) > 0.05) moved++;
+        }));
+      }
+    }
+    econInvariant(w, '第二種子');
+    check(w.stats.econArbTransfers > 0, '第二種子套利發生');
+    check(moved >= 8, '貨價隨歲月移動（150 年間顯著變動 ' + moved + ' 格）');
+  }
+
+  // 確定性：經濟結算不耗世界 RNG（不擾動既有軌跡的隨機序列）
+  {
+    const w = new World('econ-rng');
+    for (let i = 0; i < 60; i++) w.tick();
+    const state = w.rng.state;
+    w.economyYear(); w.econPanelData(); w.econTargets(w.econAggregates());
+    check(w.rng.state === state, 'economyYear/面板/供需目標不耗 RNG');
+  }
+
+  // 衝擊反應：同種子雙世界，一州戰亂衝擊推高丹藥目標價與實際價
+  {
+    const mk = () => { const w = new World('econ-shock');
+      for (let i = 0; i < 150; i++) w.tick(); return w; };
+    const control = mk(), shocked = mk();
+    const region = shocked.regions[0];
+    const g = GOOD_KEYS.indexOf('pills');
+    const before = shocked.econTargets(shocked.econAggregates()).targets[0][g];
+    shocked.addRegionShock(region.labelX, region.labelY, 45, 'war');
+    const after = shocked.econTargets(shocked.econAggregates()).targets[0][g];
+    check(after > before * 1.25,
+      '戰亂衝擊推高丹藥目標價（' + before.toFixed(2) + '→' + after.toFixed(2) + '）');
+    control.market.econ.prices[0][g] = 1;
+    shocked.market.econ.prices[0][g] = 1;
+    control.economyYear(); shocked.economyYear();
+    check(shocked.market.econ.prices[0][g]
+      > control.market.econ.prices[0][g] + 0.05,
+      '戰亂州丹藥實際價高於對照（' + shocked.market.econ.prices[0][g].toFixed(2)
+      + ' vs ' + control.market.econ.prices[0][g].toFixed(2) + '）');
+    // 糧倉見底推高糧價目標
+    const grain = GOOD_KEYS.indexOf('grain');
+    const rows = control.econAggregates();
+    const full = control.econTargets(rows).targets[0][grain];
+    rows[0].granary = 4;
+    const empty = control.econTargets(rows).targets[0][grain];
+    check(empty > full, '糧倉見底推高糧價目標');
+  }
+
+  // 套利真實轉移：存量/宗門庫存/糧倉/靈石零和、價差收窄
+  {
+    const w = new World('econ-arb');
+    for (let i = 0; i < 220 && w.sects.length < 2; i++) w.tick();
+    check(w.sects.length >= 2, '套利測試需有宗門');
+    let rows = w.econAggregates();
+    let withSect = rows.map((r, i) => i).filter(i => rows[i].sects.length);
+    if (withSect.length < 2) { // 探針：移一宗山門至他州，湊跨州買賣雙方
+      const other = w.regions.find(r => r.id !== withSect[0]);
+      w.sects[1].x = other.labelX; w.sects[1].y = other.labelY;
+      rows = w.econAggregates();
+      withSect = rows.map((r, i) => i).filter(i => rows[i].sects.length);
+    }
+    check(withSect.length >= 2, '套利測試需兩州有宗門');
+    const cheapId = withSect[0], dearId = withSect[withSect.length - 1];
+    const econ = w.ensureEconomy();
+    econ.prices.forEach(row => row.fill(1));
+    econ.stock.forEach(row => row.fill(60));
+    const g = GOOD_KEYS.indexOf('pills');
+    econ.prices[cheapId][g] = 0.6; econ.prices[dearId][g] = 2.4;
+    econ.stock[cheapId][g] = 100; econ.stock[dearId][g] = 20;
+    const seller = rows[cheapId].sects[0], buyer = rows[dearId].sects[0];
+    seller.pills = 500; buyer.pills = 10;
+    seller.wealth = 5000; buyer.wealth = 5000;
+    const wealthBefore = rows[cheapId].sects.concat(rows[dearId].sects)
+      .reduce((s, x) => s + (x.wealth || 0), 0);
+    const gapBefore = econ.prices[dearId][g] / econ.prices[cheapId][g];
+    const rec = w.econTransfer(rows, cheapId, dearId, g, 24);
+    check(rec && rec.qty >= 2 && rec.from === cheapId && rec.to === dearId,
+      '套利搬運成立');
+    check(econ.stock[cheapId][g] < 100 && econ.stock[dearId][g] > 20,
+      '貨物存量自賤州移往貴州');
+    check(seller.pills < 500 && buyer.pills > 10,
+      '丹藥庫存真實轉移（賣方 ' + Math.round(seller.pills)
+      + '、買方 ' + Math.round(buyer.pills) + '）');
+    const wealthAfter = rows[cheapId].sects.concat(rows[dearId].sects)
+      .reduce((s, x) => s + (x.wealth || 0), 0);
+    check(Math.abs(wealthAfter - wealthBefore) < 1,
+      '靈石零和轉移（總量不變）');
+    check(econ.prices[dearId][g] / econ.prices[cheapId][g] < gapBefore,
+      '套利後價差收窄');
+    // 糧食套利落到糧倉
+    const gg = GOOD_KEYS.indexOf('grain');
+    econ.prices[cheapId][gg] = 0.6; econ.prices[dearId][gg] = 2.2;
+    econ.stock[cheapId][gg] = 100;
+    rows[dearId].villages.forEach(v => { v.granary = 30; });
+    rows[cheapId].villages.forEach(v => { v.granary = 70; });
+    const dearGranary = rows[dearId].villages.length
+      ? rows[dearId].villages[0].granary : null;
+    const grainRec = w.econTransfer(rows, cheapId, dearId, gg, 24);
+    check(grainRec && (dearGranary === null
+      || rows[dearId].villages[0].granary > dearGranary),
+      '糧食套利補貴州糧倉');
+    // 年度套利入口：人造價差必被搬運
+    econ.prices.forEach(row => row.fill(1));
+    econ.stock.forEach(row => row.fill(80));
+    econ.prices[cheapId][g] = 0.5; econ.prices[dearId][g] = 2.5;
+    // 確保兩州在套利州對中（商路或相鄰）；否則改用州對首尾
+    const pairs = w.econPairs();
+    check(pairs.length >= 4, '套利州對可派生（商路/相鄰）');
+    const pair = pairs[0];
+    econ.prices[pair.a][g] = 0.5; econ.prices[pair.b][g] = 2.5;
+    const transfers = w.econArbitrage(rows);
+    check(transfers.length >= 1 && transfers.length <= ECON_ARB_YEAR_CAP,
+      '年度套利搬運人造價差且不超上限');
+    // 回饋夾界
+    econ.prices[cheapId][g] = 3.5;
+    check(w.sectPriceFactor(seller, 'pills') === 1.65,
+      '宗門收入貨價倍率夾界 1.65');
+  }
+
+  // 敘事僅在真實條件下：無搬運/低價/無成因中價皆不寫；戰亂高價才寫且冷卻
+  {
+    const w = new World('econ-narrative');
+    for (let i = 0; i < 80; i++) w.tick();
+    const econ = w.ensureEconomy();
+    econ.lastLogYear = -999; econ.lastLogKey = null;
+    const logsBefore = w.stats.econPriceLogs || 0;
+    check(w.econNarrative([], w.econAggregates()) === null,
+      '無套利搬運不寫物價敘事');
+    const mkRec = (dearPrice, gap) => ({ year: w.year, good: 'pills',
+      from: 1, to: 0, qty: 7.2, gap, cheapPrice: dearPrice / gap, dearPrice,
+      value: 100 });
+    econ.shock[0] = 0; econ.cause[0] = null;
+    check(w.econNarrative([mkRec(1.5, 1.7)], w.econAggregates()) === null,
+      '價格未達門檻不寫敘事');
+    check(w.econNarrative([mkRec(2.0, 1.9)], w.econAggregates()) === null,
+      '無明確成因的中價不寫敘事');
+    econ.shock[0] = 34; econ.cause[0] = 'war';
+    const text = w.econNarrative([mkRec(2.3, 2.1)], w.econAggregates());
+    check(text && text.includes(w.regions[0].name) && text.includes('戰亂未平')
+      && text.includes('丹藥價漲至平常 2.30 倍') && text.includes('7.2 枚丹藥'),
+      '戰亂高價敘事帶真實數字：' + text);
+    check((w.stats.econPriceLogs || 0) === logsBefore + 1, '敘事計數');
+    check(w.econNarrative([mkRec(2.4, 2.2)], w.econAggregates()) === null,
+      '敘事冷卻內不重複');
+  }
+
+  // 舊存檔（無 econ/無經濟統計）：載入推導完整貨價，不改功德/人口/主角，
+  // round-trip 穩定、續玩 30 年不漂移不崩；畸形 econ 逐格裁決
+  {
+    const w = new World('econ-legacy');
+    for (let i = 0; i < 169; i++) w.tick();
+    w.merit = 200;
+    const popBefore = w.population();
+    const data = JSON.parse(w.toSaveString());
+    check(data.market.econ && data.market.econ.prices.length === w.regions.length,
+      '新存檔含小塊 market.econ');
+    delete data.market.econ; // 模擬批次 6 前舊存檔
+    for (const k of ['econArbTransfers', 'econArbVolume', 'econArbGoods',
+      'econPriceLogs', 'econPriceMin', 'econPriceMax']) delete data.stats[k];
+    const loaded = World.deserialize(JSON.stringify(data));
+    check(loaded, '舊存檔（無貨價欄位）可載入');
+    check(loaded.year === 169 && loaded.merit === 200
+      && loaded.population() === popBefore && loaded.basinOwner() === null,
+      '舊存檔載入不改年份/功德/人口/主角');
+    econInvariant(loaded, '舊存檔推導');
+    check(loaded.stats.econArbTransfers === 0, '舊存檔經濟統計預設 0');
+    const pricesBefore = JSON.stringify(loaded.market.econ.prices);
+    const rt = World.deserialize(loaded.toSaveString());
+    check(rt && JSON.stringify(rt.market.econ.prices) === pricesBefore,
+      '存檔 round-trip 貨價完全一致');
+    for (let i = 0; i < 30; i++) rt.tick();
+    econInvariant(rt, '舊存檔續玩 30 年');
+    const rt2 = World.deserialize(rt.toSaveString());
+    check(rt2 && rt2.year === 199, '續玩後再存讀正常');
+    // 畸形 econ
+    const bad = JSON.parse(w.toSaveString());
+    bad.market.econ = { prices: [[999, 'x']], stock: null,
+      shock: [999, -5], cause: ['bogus'], lastLogYear: 'x', lastArb: { good: 'nope' } };
+    const badLoaded = World.deserialize(JSON.stringify(bad));
+    check(badLoaded, '畸形 econ 存檔可載入');
+    econInvariant(badLoaded, '畸形 econ 裁決後');
+    for (let i = 0; i < 10; i++) badLoaded.tick();
+    econInvariant(badLoaded, '畸形 econ 續玩');
+  }
+  console.log('Steam 批次 6 通過（八貨供需/價格界限/衝擊反應/套利真實轉移/敘事條件/舊存檔推導與 round-trip）');
+}
 
 console.log('ALL ASSERTIONS PASSED');

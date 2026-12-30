@@ -405,6 +405,56 @@ const REGION_NAME_POOLS={
   generic:['青州','冀州','兗州','徐州','揚州','荊州','豫州','梁州','雍州','并州','幽州','交州'],
 };
 
+/* ============ Steam 改版工程批次 6：真實經濟・物價供需（純函式部分） ============
+   八種實體貨物各州供需與價格：供給來自州地形/特產資源、宗門庫存與
+   建築、聚落工坊與糧倉；需求來自弟子/人口/民怨；戰亂、獸潮、饑荒、
+   量劫以州級衝擊推高戰備與民生貨價，天時推高糧價。價格為「平常價
+   倍數」夾界 0.4–3.5、逐年向供需目標平滑靠攏（確定性雜湊微擾，
+   不耗世界 RNG）。商隊沿既有商路（不足時補相鄰州）套利搬運：貨物
+   存量、宗門丹藥/法寶/妖丹庫存、糧倉與靈石皆真實轉移且零和封頂，
+   價差隨之收窄。回饋宗門收入只換掉既有 priceIndex 乘數（夾界），
+   總量約中性；priceIndex 改為舊目標與八貨均價的混合，不雙重計價。 */
+const GOODS=[
+  {key:'herb',       name:'靈草',icon:'❀',base:0.4,unit:'捆',war:0.50},
+  {key:'pills',      name:'丹藥',icon:'💊',base:0.9,unit:'枚',war:0.95},
+  {key:'artifacts',  name:'法寶',icon:'⚔',base:2.4,unit:'件',war:0.70},
+  {key:'ore',        name:'礦材',icon:'⛏',base:0.7,unit:'車',war:0.35},
+  {key:'grain',      name:'糧食',icon:'🌾',base:0.6,unit:'石',war:0.85},
+  {key:'talisman',   name:'符籙',icon:'🧧',base:1.1,unit:'張',war:0.80},
+  {key:'demonCore',  name:'妖丹',icon:'🔮',base:1.8,unit:'枚',war:-0.20},
+  {key:'spiritStone',name:'靈石',icon:'◆',base:1.0,unit:'枚',war:0.25},
+];
+const GOOD_KEYS=GOODS.map(g=>g.key);
+const ECON_PRICE_MIN=0.4,ECON_PRICE_MAX=3.5; // 各州貨價倍數夾界
+const ECON_ARB_GAP=1.75;        // 套利觸發價差（含運費門檻）
+const ECON_ARB_YEAR_CAP=5;     // 每年套利趟次上限（防洗版/防抽乾）
+const ECON_LOG_COOLDOWN=24;     // 物價大事記冷卻（年）
+const ECON_SHOCK_MAX=60;        // 州級衝擊上限（與坊市 shock 同量級）
+/* 州性格 → 貨物供給稟賦倍率（未列者 1）：特產州貨賤、缺貨州貨貴 */
+const ECON_KIND_SUPPLY={
+  forest:{herb:1.55,pills:1.25,demonCore:1.15},
+  south:{herb:1.4,pills:1.2,demonCore:1.3,talisman:1.1},
+  mountain:{ore:1.55,artifacts:1.25,spiritStone:1.3,talisman:1.1},
+  volcano:{ore:1.5,artifacts:1.35,pills:1.15},
+  north:{demonCore:1.35,artifacts:1.1,grain:0.72,herb:0.78},
+  northland:{demonCore:1.2,grain:0.85},
+  desert:{ore:1.3,talisman:1.2,grain:0.55,herb:0.6},
+  plains:{grain:1.5,herb:1.1},
+  central:{grain:1.4,talisman:1.2,pills:1.1},
+  water:{grain:1.35,herb:1.15},
+  eastCoast:{talisman:1.25,artifacts:1.15,spiritStone:1.15},
+  westCoast:{talisman:1.15,grain:1.1},
+  coast:{talisman:1.15,artifacts:1.1},
+  hill:{ore:1.25,demonCore:1.1},
+  southland:{herb:1.2,grain:1.15},
+  eastland:{grain:1.15,talisman:1.1},
+  westland:{ore:1.15,grain:0.9},
+};
+function econClampPrice(v){
+  return Number.isFinite(v)
+    ?Math.max(ECON_PRICE_MIN,Math.min(ECON_PRICE_MAX,v)):1;
+}
+
 /* 宗門品階：依綜合實力分（sectRankScore）晉升/跌落。
    晉升門檻與跌落門檻相差 8 分形成遲滯帶，邊界宗門不會年年跳動；
    道統（魔道至尊）同陣營至多一席，挑戰者須實力明顯超越現任者方能易主。 */
@@ -705,7 +755,7 @@ this.lastBeastTideYear=-99; // 獸潮冷卻，避免連年滅村
 this.demonCourt=null; // 妖族王庭（null=未立/已崩；妖皇/諸侯/威望/人妖關係/王庭所在地）
 this.demonCourtCooldownUntil=0; // 王庭崩解後冷卻，避免年年重立
 this.techniquePoolBonus=0; // 全天下功法底蘊對聚合弟子突破率的加成（上限 0.05）
-this.market={prosperity:100,priceIndex:1,shock:0}; // 坊市繁榮度/靈石物價/戰爭獸潮衝擊
+this.market={prosperity:100,priceIndex:1,shock:0,econ:null}; // 坊市繁榮度/靈石物價/衝擊/各州貨價（ensureEconomy 補齊）
 this.towns=null; // 郡縣民生總覽（王都/平均民生/弟子流入倍率，ensureTownState 補齊）
 this.climate=null; // 天時四季（濕度/溫度/候選遲滯/近期災害，ensureClimateState 補齊）
 this.ascended=[]; // 飛升榜/上界仙人（最新在前，上限 80；含已於上界隕落者）
@@ -767,7 +817,9 @@ templeBuilt:0,templeDecayed:0,miracles:0,cultTroubles:0,cultRaids:0,
 escortBuilt:0,escortDecayed:0,caravans:0,caravanSuccess:0,caravanRobbed:0,
 caravanRepels:0,caravanReliefs:0,rareGoods:0,caravanLoss:0,
 workshopBuilt:0,workshopDecayed:0,farmTools:0,masterCraftsmen:0,
-workshopAccidents:0,weaponLevies:0};
+workshopAccidents:0,weaponLevies:0,
+econArbTransfers:0,econArbVolume:0,econArbGoods:0,econPriceLogs:0,
+econPriceMin:1,econPriceMax:1};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages();
@@ -776,6 +828,7 @@ workshopAccidents:0,weaponLevies:0};
  this.ensureTownState(true); // 聚落階級/民生依初始人口與國力推導（不寫大事記）
  this.epoch=null; this.ensureEpochState('天地初開，史官立紀，依天下初勢判定');
  this.ensureClimateState(); // 初始天時依紀元/靈氣推導（不寫大事記）
+    this.ensureEconomy(); // 初始各州貨價依地形/人口供需推導（不耗 RNG/不寫大事記）
     this.log('天地初開，靈氣氤氳。凡人聚居成村，修真之路自此始。','major');
   }
   rand(){return this.rng()}
@@ -5075,6 +5128,7 @@ let v;
 if(king){ // 妖王統御獸潮，襲擊巢穴附近村莊
 v=[...this.villages].sort((a,b)=>Math.hypot(a.x-king.x,a.y-king.y)-Math.hypot(b.x-king.x,b.y-king.y))[0];
 }else v=this.pick(this.villages);
+this.addRegionShock(v.x,v.y,14,'beast'); // 獸潮所在州貨價衝擊
 // 護宗靈獸鎮守一方時，獸潮損失大減
 const tile=this.tile(v.x,v.y);
 const owner=tile&&tile.sectId?this.sectById(tile.sectId):null;
@@ -5111,6 +5165,7 @@ sect=near.length?this.pick(near):(this.sects.length&&this.chance(0.5)?this.pick(
 }
 if(!sect||sect.guardianBeast===king.name)return;
 this.stats.demonWars++;this.market.shock=Math.min(60,this.market.shock+6);
+this.addRegionShock(sect.x,sect.y,10,'war');
 const kingPower=king.tier*4.6+king.power*0.12+(king.transformed?4:0)+this.rng()*8;
 const sectPower=this.sectDefensePower(sect)+this.alliesOf(sect.id).reduce((sum,al)=>sum+this.sectStrength(al)*0.25,0)+this.rng()*6; // 守方品階+護宗大陣加成
 this.log('靈脈之爭！'+this.demonLabel(king)+'率群妖進犯【'+sect.name+'】領地，欲奪靈脈巢穴，雙方大戰一場。','major');
@@ -5313,6 +5368,7 @@ const obj=this.bestResourceObjective(target);
 c.lastWarYear=this.year;c.peaceUntil=0;
 this.stats.demonCourtWars=(this.stats.demonCourtWars||0)+1;
 this.market.shock=Math.min(60,this.market.shock+12);
+this.addRegionShock(target.x,target.y,18,'war');
 this.formAntiDemonAlliance('王庭進犯');
 // 護宗靈獸立場：忠誠者護宗抗同族，離心者臨陣叛歸王庭
 let guardianBonus=0;const gk=this.demonKings.find(k=>k.alive&&k.state==='guardian'&&k.sectId===target.id);
@@ -5652,22 +5708,514 @@ else if(this.chance(0.005))this.demonWar(king);
 if(this.demonKings.length>40)this.demonKings=this.demonKings.filter(k=>k.alive);
 }
 
-/* ============ 坊市經濟 ============ */
+/* ============ 坊市經濟・真實物價供需（Steam 批次 6） ============ */
+/* 各州靜態稟賦快取：地形占比＋資源處數（不入存檔，載入重算） */
+econStatic(){
+  const regions=this.ensureRegions();
+  if(this._econStatic&&this._econStatic.length===regions.length)
+    return this._econStatic;
+  const rows=regions.map(()=>({terrain:{},resources:{}}));
+  for(let i=0;i<this.tiles.length;i++){
+    const id=this._regionGrid[i];
+    if(id<0)continue;
+    const t=this.tiles[i],row=rows[id];
+    row.terrain[t.type]=(row.terrain[t.type]||0)+1;
+    if(t.resource)row.resources[t.resource]=(row.resources[t.resource]||0)+1;
+  }
+  for(let i=0;i<regions.length;i++){
+    const n=Math.max(1,regions[i].tileCount),row=rows[i];
+    row.frac=k=>(row.terrain[k]||0)/n;
+    row.res=k=>row.resources[k]||0;
+  }
+  this._econStatic=rows;
+  return rows;
+}
+/* 各州即時聚合：人口/糧倉/工坊/宗門庫存與建築/妖王（供需輸入） */
+econAggregates(){
+  const regions=this.ensureRegions(),stat=this.econStatic();
+  const rows=regions.map((r,i)=>({region:r,static:stat[i],pop:0,villages:[],
+    granaryW:0,welfareW:0,unrestW:0,workshop:0,escort:0,tierSum:0,
+    sects:[],disciples:0,members:0,pills:0,artifacts:0,cores:0,wealth:0,
+    alchemy:0,herbGarden:0,library:0,arena:0,spiritArray:0,evilDisc:0,
+    res:{},demonKings:0}));
+  for(const v of this.villages||[]){
+    const reg=this.regionAt(v.x,v.y);if(!reg)continue;
+    const row=rows[reg.id],pop=Number.isFinite(v.pop)?v.pop:0;
+    row.pop+=pop;row.villages.push(v);
+    row.granaryW+=pop*(Number.isFinite(v.granary)?v.granary:55);
+    row.welfareW+=pop*(Number.isFinite(v.welfare)?v.welfare:55);
+    row.unrestW+=pop*(Number.isFinite(v.unrest)?v.unrest:15);
+    row.workshop+=Number.isFinite(v.workshop)?v.workshop:0;
+    row.escort+=Number.isFinite(v.escort)?v.escort:0;
+    row.tierSum+=v.tier||0;
+  }
+  for(const s of this.sects||[]){
+    const reg=this.regionAt(s.x,s.y);if(!reg)continue;
+    const row=rows[reg.id],b=s.buildings||{};
+    row.sects.push(s);
+    row.disciples+=s.disciples||0;row.members+=s.members||0;
+    row.pills+=s.pills||0;row.artifacts+=s.artifacts||0;
+    row.cores+=s.demonCores||0;row.wealth+=s.wealth||0;
+    row.alchemy+=b.alchemyRoom||0;row.herbGarden+=b.herbGarden||0;
+    row.library+=b.library||0;row.arena+=b.arena||0;
+    row.spiritArray+=b.spiritArray||0;
+    if(s.evil)row.evilDisc+=s.disciples||0;
+    for(const k of Object.keys(s.resByType||{}))
+      row.res[k]=(row.res[k]||0)+(s.resByType[k]||0);
+  }
+  for(const k of this.demonKings||[]){
+    if(!k.alive)continue;
+    const reg=this.regionAt(k.x,k.y);
+    if(reg)rows[reg.id].demonKings++;
+  }
+  for(const row of rows){
+    const pop=Math.max(1,row.pop);
+    row.granary=row.pop?row.granaryW/pop:55;
+    row.welfare=row.pop?row.welfareW/pop:55;
+    row.unrest=row.pop?row.unrestW/pop:15;
+  }
+  return rows;
+}
+/* 供需原始量與目標價：相對天下平均的供需比（平滑防零）× 全域稀缺
+   × 天時 × 州衝擊 × 存量壓力，夾界 0.4–3.5。純讀狀態、不耗 RNG。 */
+econTargets(rows){
+  const econ=this.market&&this.market.econ;
+  const discTotal=rows.reduce((s,r)=>s+r.disciples,0);
+  const popTotal=rows.reduce((s,r)=>s+r.pop,0);
+  const granaryAvg=popTotal
+    ?rows.reduce((s,r)=>s+r.granary*r.pop,0)/popTotal:55;
+  const qi=Number.isFinite(this.qi)?this.qi:1;
+  const prosp=(this.market&&Number.isFinite(this.market.prosperity))
+    ?this.market.prosperity:100;
+  const gShock=(this.market&&Number.isFinite(this.market.shock))
+    ?this.market.shock:0;
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const global={
+    herb:clamp(1.05-(qi-1)*0.25,0.85,1.30),
+    pills:clamp(1.18-(rows.reduce((s,r)=>s+r.pills,0)
+      /Math.max(1,discTotal))*1.15,0.78,1.45),
+    artifacts:clamp(1.16-(rows.reduce((s,r)=>s+r.artifacts,0)
+      /Math.max(1,discTotal))*1.60,0.78,1.45),
+    ore:clamp(1.02-(prosp-100)/500,0.85,1.25),
+    grain:clamp(1.58-granaryAvg/95,0.78,1.55),
+    talisman:clamp(1.00+gShock/300,0.90,1.30),
+    demonCore:clamp(1.10-(rows.reduce((s,r)=>s+r.cores,0)
+      /Math.max(1,discTotal))*2.20,0.80,1.40),
+    spiritStone:clamp(1.10-(qi-1)*0.35,0.80,1.40),
+  };
+  const supply=[],demand=[];
+  for(const row of rows){
+    const r=row.region,st=row.static,kind=ECON_KIND_SUPPLY[r.kind]||{};
+    const kf=k=>kind[k]||1;
+    const sup={
+      herb:(2+st.res('herb')*2.2+st.frac('forest')*15+st.frac('bamboo')*11
+        +row.herbGarden*1.5+r.qiEndowment*2)*kf('herb'),
+      pills:(1.5+row.pills/450+row.alchemy*2+row.herbGarden
+        +st.res('herb')*0.8)*kf('pills'),
+      artifacts:(1.2+row.artifacts/260+row.workshop*0.55
+        +(st.res('flame')+st.res('swordTomb'))*1.5+row.arena*0.5)*kf('artifacts'),
+      ore:(1.5+st.frac('mountain')*17+st.frac('hill')*9+st.frac('volcano')*22
+        +st.res('spiritMine')*1.2)*kf('ore'),
+      grain:(2+st.frac('plains')*23+(st.frac('lake')+st.frac('beach'))*7
+        +row.pop/60000*(0.5+st.frac('plains'))+row.granary/16)*kf('grain'),
+      talisman:(1.2+row.library*1.4+row.workshop*0.4
+        +row.sects.length*0.7)*kf('talisman'),
+      demonCore:(0.8+st.res('beast')*1.6+row.demonKings*1.5
+        +row.cores/18)*kf('demonCore'),
+      spiritStone:(1.2+st.res('spiritMine')*2+st.res('dragonVein')*3
+        +st.res('paradise')+r.qiEndowment*2.5+row.wealth/9000)*kf('spiritStone'),
+    };
+    const dem={
+      herb:3+row.disciples/900+row.alchemy*1.2+row.pop/90000,
+      pills:2+row.disciples/650+row.members/25,
+      artifacts:1.6+row.disciples/800+row.members/30,
+      ore:2+row.workshop*0.8+row.disciples/1200,
+      grain:2+row.pop/42000+row.disciples/4000+row.unrest/45,
+      talisman:1.5+row.disciples/900+row.unrest/45
+        +(row.disciples?row.evilDisc/row.disciples:0),
+      demonCore:1.4+row.disciples/1000+row.alchemy*0.7,
+      spiritStone:2+row.disciples/700
+        +(row.alchemy+row.herbGarden+row.library+row.arena+row.spiritArray)/6
+        +row.pop/120000,
+    };
+    supply.push(GOOD_KEYS.map(k=>Math.max(0.05,sup[k])));
+    demand.push(GOOD_KEYS.map(k=>Math.max(0.05,dem[k])));
+  }
+  const meanS=GOOD_KEYS.map((_,g)=>
+    supply.reduce((s,row)=>s+row[g],0)/Math.max(1,rows.length));
+  const meanD=GOOD_KEYS.map((_,g)=>
+    demand.reduce((s,row)=>s+row[g],0)/Math.max(1,rows.length));
+  const ck=this.climate&&this.climate.kind;
+  // 供需比逐貨幾何平均正規化：州際價差保留、天下均價回到全域稀缺水準（總量中性）
+  const ratios=rows.map((row,ri)=>GOODS.map((good,g)=>
+    Math.pow((demand[ri][g]+0.30*meanD[g])/meanD[g],0.30)
+    /Math.pow((supply[ri][g]+0.30*meanS[g])/meanS[g],0.30)));
+  for(let g=0;g<GOODS.length;g++){
+    const geo=Math.exp(ratios.reduce((sum,row)=>sum+Math.log(row[g]),0)
+      /Math.max(1,rows.length));
+    if(geo>0)for(const row of ratios)row[g]/=geo;
+  }
+  const targets=rows.map((row,ri)=>{
+    const lat=row.region.centroidY/H;
+    return GOODS.map((good,g)=>{
+      let climate=1;
+      if(good.key==='grain'){
+        if(ck==='fair')climate=0.92;
+        else if(ck==='drought')climate=1.16+(lat<0.4?0.12:0);
+        else if(ck==='rain')climate=1.10+(lat>0.6?0.10:0);
+        else if(ck==='cold')climate=1.08+(lat<0.35?0.14:0);
+        else if(ck==='heat')climate=1.13;
+      }else if(good.key==='herb'){
+        if(ck==='drought')climate=1.12;
+        else if(ck==='heat')climate=1.10;
+        else if(ck==='cold')climate=1.08;
+        else if(ck==='fair')climate=0.95;
+        else if(ck==='rain')climate=0.96;
+      }
+      const shock=econ&&Array.isArray(econ.shock)
+        &&Number.isFinite(econ.shock[ri])?econ.shock[ri]:0;
+      const stock=econ&&Array.isArray(econ.stock)&&Array.isArray(econ.stock[ri])
+        &&Number.isFinite(econ.stock[ri][g])?econ.stock[ri][g]:60;
+      const ratio=ratios[ri][g];
+      return econClampPrice(global[good.key]*climate
+        *(1+shock/ECON_SHOCK_MAX*good.war)
+        *clamp(1-(stock-60)/300,0.85,1.18)*ratio);
+    });
+  });
+  return {targets,supply,demand,meanS,meanD};
+}
+/* 經濟狀態補齊/裁決：舊存檔無 econ 時依現況供需推導完整貨價（非薄版），
+   畸形/缺格逐格補齊夾界；不改功德/人口/主角、不刷大事記、不耗 RNG。
+   存檔僅 market.econ 一小塊（州×貨價格/存量＋州衝擊），版本容忍。 */
+ensureEconomy(){
+  if(!this.market||typeof this.market!=='object')
+    this.market={prosperity:100,priceIndex:1,shock:0,econ:null};
+  if(!this.stats||typeof this.stats!=='object')this.stats={};
+  for(const k of ['econArbTransfers','econArbVolume','econArbGoods',
+    'econPriceLogs'])
+    if(!Number.isFinite(this.stats[k]))this.stats[k]=0;
+  if(!Number.isFinite(this.stats.econPriceMin))this.stats.econPriceMin=1;
+  if(!Number.isFinite(this.stats.econPriceMax))this.stats.econPriceMax=1;
+  const regions=this.ensureRegions();
+  let econ=this.market.econ;
+  const fresh=!econ||typeof econ!=='object'||Array.isArray(econ);
+  if(fresh)econ={v:1,prices:null,stock:null,shock:null,cause:null,
+    lastLogYear:-999,lastArb:null};
+  const needTargets=!Array.isArray(econ.prices)
+    ||econ.prices.length!==regions.length
+    ||econ.prices.some(row=>!Array.isArray(row)
+      ||row.some(v=>!Number.isFinite(v)));
+  const targets=needTargets?this.econTargets(this.econAggregates()).targets:null;
+  const round3=v=>Math.round(v*1000)/1000;
+  econ.prices=regions.map((r,ri)=>GOODS.map((good,g)=>{
+    const cur=Array.isArray(econ.prices)&&Array.isArray(econ.prices[ri])
+      ?econ.prices[ri][g]:null;
+    return round3(econClampPrice(Number.isFinite(cur)?cur:targets[ri][g]));
+  }));
+  econ.stock=regions.map((r,ri)=>GOODS.map((good,g)=>{
+    const cur=Array.isArray(econ.stock)&&Array.isArray(econ.stock[ri])
+      ?econ.stock[ri][g]:null;
+    return Number.isFinite(cur)?Math.max(0,Math.min(170,round3(cur)))
+      :round3(42+this.veinHash(ri*131+g*17,9200+g)*36);
+  }));
+  const gShock=Number.isFinite(this.market.shock)?this.market.shock:0;
+  econ.shock=regions.map((r,ri)=>{
+    const cur=Array.isArray(econ.shock)?econ.shock[ri]:null;
+    return Number.isFinite(cur)
+      ?Math.max(0,Math.min(ECON_SHOCK_MAX,Math.round(cur*100)/100))
+      :(fresh?Math.min(24,gShock*0.5):0);
+  });
+  econ.cause=regions.map((r,ri)=>{
+    const cur=Array.isArray(econ.cause)?econ.cause[ri]:null;
+    return ['war','beast','famine','calamity','uprising'].includes(cur)
+      ?cur:(fresh&&econ.shock[ri]>=8?'war':null);
+  });
+  if(!Number.isFinite(econ.lastLogYear))econ.lastLogYear=-999;
+  if(typeof econ.lastLogKey!=='string')econ.lastLogKey=null;
+  if(!econ.lastArb||typeof econ.lastArb!=='object'
+    ||!GOOD_KEYS.includes(econ.lastArb.good)
+    ||!regions[econ.lastArb.from]||!regions[econ.lastArb.to])
+    econ.lastArb=null;
+  econ.v=1;
+  this.market.econ=econ;
+  return econ;
+}
+/* 州級衝擊：戰亂/獸潮/饑荒/量劫/民變推高當地貨價，逐年衰減 */
+addRegionShock(x,y,amount,cause){
+  const reg=this.regionAt(x,y);
+  if(!reg||!(amount>0))return;
+  const econ=this.ensureEconomy();
+  econ.shock[reg.id]=Math.min(ECON_SHOCK_MAX,econ.shock[reg.id]+amount);
+  if(amount>=8||!econ.cause[reg.id])econ.cause[reg.id]=cause||'war';
+}
+goodPrice(regionId,key){
+  const econ=this.ensureEconomy(),g=GOOD_KEYS.indexOf(key);
+  if(g<0||!econ.prices[regionId])return 1;
+  return econ.prices[regionId][g];
+}
+avgGoodPrice(key){
+  const econ=this.ensureEconomy(),g=GOOD_KEYS.indexOf(key);
+  if(g<0)return 1;
+  return econ.prices.reduce((s,row)=>s+row[g],0)/econ.prices.length;
+}
+/* 宗門結算用貨價倍率：夾界 0.65–1.65，取代原 priceIndex 乘數 */
+sectPriceFactor(s,key){
+  const reg=s?this.regionAt(s.x,s.y):null;
+  const price=reg?this.goodPrice(reg.id,key):this.avgGoodPrice(key);
+  // 與天下物價指數幾何混合：州價差有感、總量貼近舊制（約中性）
+  const idx=(this.market&&Number.isFinite(this.market.priceIndex))
+    ?this.market.priceIndex:1;
+  return Math.max(0.65,Math.min(1.65,Math.sqrt(price*idx)));
+}
+/* 套利州對：優先既有商路跨州段（容量依繁榮/安全），不足補相鄰州 */
+econPairs(){
+  const pairs=new Map();
+  const add=(a,b,cap,route)=>{
+    if(a===b||a<0||b<0)return;
+    const key=Math.min(a,b)+'-'+Math.max(a,b);
+    const cur=pairs.get(key);
+    if(!cur||cap>cur.cap)pairs.set(key,{a:Math.min(a,b),b:Math.max(a,b),
+      cap,route:!!route});
+  };
+  const routes=(this.towns&&Array.isArray(this.towns.tradeRoutes))
+    ?this.towns.tradeRoutes:[];
+  for(const r of routes){
+    const ends=this.routeEnds(r);if(!ends)continue;
+    const ra=this.regionAt(ends[0].x,ends[0].y);
+    const rb=this.regionAt(ends[1].x,ends[1].y);
+    if(!ra||!rb||ra.id===rb.id)continue;
+    const safety=this.routeSafety(r);
+    add(ra.id,rb.id,(9+(r.prosperity||40)/5)*(0.55+safety/130),true);
+  }
+  if(pairs.size<8){ // 商路未通跨州時，相鄰州驛道補位（容量較小）
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      const id=this._regionGrid[y*W+x];
+      if(id<0)continue;
+      if(x+1<W)add(id,this._regionGrid[y*W+x+1],14,false);
+      if(y+1<H)add(id,this._regionGrid[(y+1)*W+x],14,false);
+    }
+  }
+  return [...pairs.values()].sort((p,q)=>p.a-q.a||p.b-q.b);
+}
+/* 單趟套利搬運：存量/庫存/糧倉/靈石真實轉移（零和、封頂），價差收窄 */
+econTransfer(rows,cheapId,dearId,g,cap){
+  const econ=this.ensureEconomy(),good=GOODS[g];
+  const cheapPrice=econ.prices[cheapId][g],dearPrice=econ.prices[dearId][g];
+  const gap=dearPrice/Math.max(0.01,cheapPrice);
+  if(gap<ECON_ARB_GAP||econ.stock[cheapId][g]<=14)return null;
+  let qty=Math.min(cap,econ.stock[cheapId][g]*0.22,
+    4+(gap-ECON_ARB_GAP)*20);
+  qty=Math.round(qty*10)/10;
+  if(qty<2)return null;
+  const value=qty*good.base*dearPrice;
+  econ.stock[cheapId][g]=Math.round((econ.stock[cheapId][g]-qty)*100)/100;
+  econ.stock[dearId][g]=Math.min(170,
+    Math.round((econ.stock[dearId][g]+qty*0.94)*100)/100); // 運損 6%
+  econ.prices[cheapId][g]=Math.round(econClampPrice(
+    cheapPrice*(1+Math.min(0.09,qty/450)))*1000)/1000;
+  econ.prices[dearId][g]=Math.round(econClampPrice(
+    dearPrice*(1-Math.min(0.12,qty/380)))*1000)/1000;
+  const sellers=rows[cheapId].sects,buyers=rows[dearId].sects;
+  // 靈石零和轉移：買方宗門付貨款（封頂其財富 2.5%/趟），賣方宗門收款
+  if(buyers.length){
+    const buyerWealth=buyers.reduce((s,x)=>s+(x.wealth||0),0);
+    let pay=Math.min(value,buyerWealth*0.025,240);
+    if(pay>0&&buyerWealth>0){
+      for(const b of buyers)
+        b.wealth=Math.max(0,(b.wealth||0)-pay*(b.wealth||0)/buyerWealth);
+      if(sellers.length){
+        const weights=sellers.map(x=>Math.sqrt((x.wealth||0)+100));
+        const wSum=weights.reduce((s,w)=>s+w,0);
+        sellers.forEach((x,i)=>{x.wealth=(x.wealth||0)+pay*weights[i]/wSum;});
+      } // 無賣方宗門：貨款歸散修商會（小額沉沒，不創造財富）
+    }
+  }
+  // 實體庫存轉移：丹藥/法寶/妖丹自賣方宗門庫存搬至買方宗門（留儲備）
+  const invMap={pills:{field:'pills',scale:0.30,cap:8,reserve:25},
+    artifacts:{field:'artifacts',scale:0.12,cap:3,reserve:10},
+    demonCore:{field:'demonCores',scale:0.18,cap:5,reserve:0}};
+  const inv=invMap[good.key];
+  if(inv&&sellers.length&&buyers.length){
+    const avail=sellers.map(x=>Math.max(0,(x[inv.field]||0)-inv.reserve));
+    const totalAvail=avail.reduce((s,v)=>s+v,0);
+    const move=Math.min(qty*inv.scale,inv.cap,totalAvail);
+    if(move>0.1){
+      sellers.forEach((x,i)=>{
+        if(totalAvail>0)x[inv.field]=Math.max(0,(x[inv.field]||0)
+          -move*avail[i]/totalAvail);});
+      const weights=buyers.map(x=>(x.disciples||0)+50);
+      const wSum=weights.reduce((s,w)=>s+w,0);
+      buyers.forEach((x,i)=>{x[inv.field]=(x[inv.field]||0)
+        +move*weights[i]/wSum;});
+    }
+  }
+  // 糧食搬運落到糧倉：貴州得補、賤州微減（不跌破 15）
+  if(good.key==='grain'){
+    const dearV=rows[dearId].villages,cheapV=rows[cheapId].villages;
+    for(const v of dearV)
+      v.granary=Math.min(100,(Number.isFinite(v.granary)?v.granary:55)
+        +Math.min(1.2,qty*0.30/Math.max(1,dearV.length)));
+    for(const v of cheapV){
+      const cur=Number.isFinite(v.granary)?v.granary:55;
+      v.granary=Math.max(Math.min(cur,15),
+        cur-Math.min(0.8,qty*0.25/Math.max(1,cheapV.length)));
+    }
+  }
+  this.stats.econArbTransfers=(this.stats.econArbTransfers||0)+1;
+  this.stats.econArbVolume=(this.stats.econArbVolume||0)+Math.round(value);
+  this.stats.econArbGoods=(this.stats.econArbGoods||0)+qty;
+  this.stats.marketVolume=(this.stats.marketVolume||0)+value;
+  if(this.market)this.market.prosperity=Math.min(230,
+    this.market.prosperity+Math.min(0.4,value/900));
+  const rec={year:this.year,good:good.key,from:cheapId,to:dearId,qty,
+    gap:Math.round(gap*100)/100,
+    cheapPrice:Math.round(cheapPrice*100)/100,
+    dearPrice:Math.round(dearPrice*100)/100,
+    value:Math.round(value)};
+  econ.lastArb=rec;
+  return rec;
+}
+/* 年度套利：價差最大者優先，每年至多 5 趟、每州對至多 2 趟 */
+econArbitrage(rows){
+  rows=rows||this.econAggregates();
+  const econ=this.ensureEconomy();
+  const candidates=[];
+  for(const pair of this.econPairs()){
+    for(let g=0;g<GOODS.length;g++){
+      const pa=econ.prices[pair.a][g],pb=econ.prices[pair.b][g];
+      const cheapId=pa<=pb?pair.a:pair.b,dearId=pa<=pb?pair.b:pair.a;
+      const gap=Math.max(pa,pb)/Math.max(0.01,Math.min(pa,pb));
+      if(gap>=ECON_ARB_GAP&&econ.stock[cheapId][g]>14)
+        candidates.push({cheapId,dearId,g,gap,cap:pair.cap,
+          pairKey:pair.a+'-'+pair.b});
+    }
+  }
+  candidates.sort((x,y)=>y.gap-x.gap||x.g-y.g
+    ||x.cheapId-y.cheapId||x.dearId-y.dearId);
+  const done=[],pairCount={};
+  for(const c of candidates){
+    if(done.length>=ECON_ARB_YEAR_CAP)break;
+    if((pairCount[c.pairKey]||0)>=2)continue;
+    const rec=this.econTransfer(rows,c.cheapId,c.dearId,c.g,c.cap);
+    if(rec){done.push(rec);pairCount[c.pairKey]=(pairCount[c.pairKey]||0)+1;}
+  }
+  return done;
+}
+/* 物價大事記：僅當真有高價＋真有套利搬運時，數字全取自模型，冷卻 18 年 */
+econNarrative(transfers,rows){
+  const econ=this.ensureEconomy();
+  if(!transfers||!transfers.length
+    ||this.year-econ.lastLogYear<ECON_LOG_COOLDOWN)return null;
+  const cand=transfers.filter(t=>t.dearPrice>=1.8&&t.gap>=1.6
+    &&!(econ.lastLogKey===t.to+':'+t.good
+      &&this.year-econ.lastLogYear<60)) // 同州同貨 60 年內不重複敘事
+    .sort((a,b)=>b.dearPrice-a.dearPrice)[0];
+  if(!cand)return null;
+  const regions=this.ensureRegions();
+  const dear=regions[cand.to],cheap=regions[cand.from];
+  const good=GOODS[GOOD_KEYS.indexOf(cand.good)];
+  const shock=econ.shock[cand.to],cause=econ.cause[cand.to];
+  let why='供不應求';
+  // 妖丹戰時供給反增，不以戰亂解釋其漲價（避免因果誤述）
+  if(shock>=12&&cause==='war'&&cand.good!=='demonCore')why='戰亂未平';
+  else if(shock>=12&&cause==='beast'&&cand.good!=='demonCore')why='獸潮之後市井未復';
+  else if(shock>=12&&cause==='famine')why='饑荒未退';
+  else if(shock>=12&&cause==='calamity')why='量劫波及';
+  else if(shock>=12&&cause==='uprising')why='民變初定';
+  else if(cand.good==='grain'&&rows&&rows[cand.to].granary<34)why='糧倉見底';
+  else if((cand.good==='grain'||cand.good==='herb')
+    &&['drought','cold','rain','heat'].includes(this.climate&&this.climate.kind))
+    why='天時不順、收成大減';
+  if(why==='供不應求'&&cand.dearPrice<2.6)return null; // 無明確成因只報極端價
+  const dx=dear.centroidX-cheap.centroidX,dy=dear.centroidY-cheap.centroidY;
+  const dir=Math.abs(dy)>=Math.abs(dx)
+    ?(dy>0?'北貨南運':'南商北運'):(dx>0?'西貨東運':'東貨西運');
+  const text='📈 物價騰貴：'+dear.name+why+'，'+good.name+'價漲至平常 '
+    +cand.dearPrice.toFixed(2)+' 倍（'+cheap.name+'僅 '
+    +cand.cheapPrice.toFixed(2)+' 倍），商隊'+dir+'，'
+    +cand.qty+' '+good.unit+good.name+'入市平抑。';
+  this.log(text,'bad');
+  econ.lastLogYear=this.year;
+  econ.lastLogKey=cand.to+':'+cand.good;
+  this.stats.econPriceLogs=(this.stats.econPriceLogs||0)+1;
+  return text;
+}
+/* 經濟年結算：貨價向供需目標平滑靠攏、存量隨供需盈虧、衝擊衰減、
+   商隊套利、物價敘事。回傳八貨天下均價（供 priceIndex 混合）。 */
+economyYear(){
+  const econ=this.ensureEconomy();
+  const rows=this.econAggregates();
+  const {targets,supply,demand,meanS,meanD}=this.econTargets(rows);
+  for(let ri=0;ri<rows.length;ri++){
+    for(let g=0;g<GOODS.length;g++){
+      const old=econ.prices[ri][g];
+      const noise=(this.veinHash((ri*31+g)*100003+this.year,9100+g)-0.5)*0.02;
+      const next=econClampPrice(old+(targets[ri][g]-old)*0.22+noise*old);
+      econ.prices[ri][g]=Math.round(next*1000)/1000;
+      this.stats.econPriceMin=Math.min(this.stats.econPriceMin,next);
+      this.stats.econPriceMax=Math.max(this.stats.econPriceMax,next);
+      const flow=Math.max(-1.6,Math.min(1.6,
+        supply[ri][g]/meanS[g]-demand[ri][g]/meanD[g]))*5.5
+        -(econ.stock[ri][g]-60)*0.045;
+      econ.stock[ri][g]=Math.max(0,Math.min(170,
+        Math.round((econ.stock[ri][g]+flow)*100)/100));
+    }
+    econ.shock[ri]=Math.round(econ.shock[ri]*0.88*100)/100;
+    if(econ.shock[ri]<0.5){econ.shock[ri]=0;econ.cause[ri]=null;}
+  }
+  const transfers=this.econArbitrage(rows);
+  this.econNarrative(transfers,rows);
+  const all=econ.prices.flat();
+  return all.reduce((s,v)=>s+v,0)/Math.max(1,all.length);
+}
+/* 物價面板資料：天下均價/極值＋各州最貴/最便宜貨（即時計算） */
+econPanelData(){
+  const econ=this.ensureEconomy(),regions=this.ensureRegions();
+  const goods=GOODS.map((good,g)=>{
+    let min=Infinity,max=-Infinity,minId=0,maxId=0,sum=0;
+    econ.prices.forEach((row,ri)=>{
+      sum+=row[g];
+      if(row[g]<min){min=row[g];minId=ri;}
+      if(row[g]>max){max=row[g];maxId=ri;}
+    });
+    return {key:good.key,name:good.name,icon:good.icon,base:good.base,
+      unit:good.unit,avg:sum/econ.prices.length,min,max,
+      minRegion:regions[minId].name,maxRegion:regions[maxId].name};
+  });
+  const regionRows=regions.map((r,ri)=>{
+    const priced=GOODS.map((good,g)=>({name:good.name,icon:good.icon,
+      price:econ.prices[ri][g]}));
+    const dearest=priced.slice().sort((a,b)=>b.price-a.price)[0];
+    const cheapest=priced.slice().sort((a,b)=>a.price-b.price)[0];
+    return {id:r.id,name:r.name,color:r.color,dearest,cheapest,
+      shock:econ.shock[ri],cause:econ.cause[ri]};
+  });
+  const last=econ.lastArb?{...econ.lastArb,
+    fromName:regions[econ.lastArb.from].name,
+    toName:regions[econ.lastArb.to].name,
+    goodName:GOODS[GOOD_KEYS.indexOf(econ.lastArb.good)].name}:null;
+  return {goods,regions:regionRows,lastArb:last,
+    arbTransfers:this.stats.econArbTransfers||0,
+    arbVolume:this.stats.econArbVolume||0,
+    priceLogs:this.stats.econPriceLogs||0};
+}
 sectEconomyYear(s){ // 宗門財富：領地資源/弟子/坊市繁榮進帳，維持與供奉支出
 const res=s.resByType||{};
 const prosp=this.market.prosperity/100;
 let income=s.disciples*0.010*prosp+s.members*0.9
-+(res.spiritMine||0)*16*this.market.priceIndex+(res.herb||0)*3.5
++(res.spiritMine||0)*16*this.sectPriceFactor(s,'spiritStone')
++(res.herb||0)*3.5*Math.sqrt(this.sectPriceFactor(s,'herb'))
  +(res.paradise||0)*6+(res.dragonVein||0)*10+(res.beast||0)*2.5
-+Math.min(45,(s.veinScore||0)*0.65)+this.buildingTotal(s)*3.5; // 靈脈開採/洞天經營收入
-// 丹藥/法寶盈餘售予坊市（庫存轉財富，價格隨物價指數）
++Math.min(45,(s.veinScore||0)*0.65)+this.buildingTotal(s)*3.5; // 靈脈開採/洞天經營收入（礦石靈草依山門州貨價，夾界）
+// 丹藥/法寶盈餘售予坊市（庫存轉財富，價格隨山門州丹藥/法寶貨價，夾界中性）
 const pillExcess=Math.max(0,(s.pills||0)-(40+s.disciples*0.05));
 const artExcess=Math.max(0,(s.artifacts||0)-(20+s.disciples*0.025));
-const sales=(pillExcess*0.25*0.9+artExcess*0.2*2.4)*this.market.priceIndex*prosp;
+const sales=(pillExcess*0.25*0.9*this.sectPriceFactor(s,'pills')
++artExcess*0.2*2.4*this.sectPriceFactor(s,'artifacts'))*prosp;
 s.pills-=pillExcess*0.25;s.artifacts-=artExcess*0.2;
 const coreSell=Math.min(s.demonCores||0,Math.ceil((s.demonCores||0)*0.22));
 if(coreSell>0){s.demonCores-=coreSell;
-  const coreGain=coreSell*(this.demonCourt?this.demonCourt.corePrice:180)*0.01*this.market.priceIndex;
+  const coreGain=coreSell*(this.demonCourt?this.demonCourt.corePrice:180)*0.01*this.sectPriceFactor(s,'demonCore');
   s.wealth=(s.wealth||0)+coreGain;
   this.stats.demonCoresTraded=(this.stats.demonCoresTraded||0)+coreSell;
   this.stats.demonCoreValue=(this.stats.demonCoreValue||0)+Math.round(coreGain*100);}
@@ -5686,7 +6234,11 @@ const sectPower=this.sects.reduce((sum,s)=>sum+this.sectStrength(s),0);
 const target=40+Math.min(34,sectPower*0.35)+this.qi*18+this.dynasty.prosperity*15
 +Math.min(30,supply*90)-m.shock;
 m.prosperity=Math.max(25,Math.min(230,m.prosperity+(target-m.prosperity)*0.045+(this.rng()-0.5)*2.4));
-const priceTarget=Math.max(0.6,Math.min(1.9,1.28-supply*0.7+(m.prosperity-100)/320));
+// 各州貨價供需結算（不耗 RNG）；priceIndex 改為舊目標與八貨均價混合，避免雙重計價
+const avgGoods=this.economyYear();
+const legacyTarget=Math.max(0.6,Math.min(1.9,1.28-supply*0.7+(m.prosperity-100)/320));
+const priceTarget=Math.max(0.6,Math.min(1.9,
+  legacyTarget*0.72+Math.max(0.6,Math.min(1.9,avgGoods))*0.28));
 m.priceIndex+=(priceTarget-m.priceIndex)*0.08;
 this.stats.prosperityMin=Math.min(this.stats.prosperityMin,m.prosperity);
 this.stats.prosperityMax=Math.max(this.stats.prosperityMax,m.prosperity);
@@ -5699,7 +6251,8 @@ let volume=0;
 for(const s of this.sects){
 const sellP=Math.min(s.pills||0,this.ri(0,14)),sellA=Math.min(s.artifacts||0,this.ri(0,5));
 s.pills-=sellP;s.artifacts-=sellA;
-const gain=(sellP*0.9+sellA*2.4)*this.market.priceIndex;
+const gain=sellP*0.9*this.sectPriceFactor(s,'pills')
++sellA*2.4*this.sectPriceFactor(s,'artifacts'); // 依各宗山門州貨價結算
 s.wealth=(s.wealth||0)+gain;volume+=gain;
 }
 this.stats.marketVolume+=volume;
@@ -5715,13 +6268,18 @@ this.log(`坊市大集開市，各宗交易丹藥法寶，靈石流通 ${Math.ro
 }
 holdAuction(){ // 拍賣會：壓軸功法/丹藥/法寶由富宗競得，實際增減庫存與財富
 this.stats.auctions++;
-const host=this.pick(this.villages).name;
+const hostVillage=this.pick(this.villages),host=hostVillage.name;
 const roll=this.rng();
 const lot=roll<0.55?'technique':roll<0.8?'pills':'artifacts';
 const grade=lot==='technique'?this.rollTechniqueGrade('auction'):0;
 const base=lot==='technique'?[0,120,380,950,2600,7500][grade]
 :lot==='pills'?this.ri(150,420):this.ri(220,650);
-const price=Math.round(base*this.market.priceIndex*(0.85+this.rng()*0.55));
+// 丹藥/法寶拍品依主辦地所在州貨價（夾界）；功法玉簡仍隨天下物價指數
+const hostReg=this.regionAt(hostVillage.x,hostVillage.y);
+const lotFactor=lot==='technique'?this.market.priceIndex
+:Math.max(0.65,Math.min(1.65,
+  Math.sqrt((hostReg?this.goodPrice(hostReg.id,lot):1)*this.market.priceIndex)));
+const price=Math.round(base*lotFactor*(0.85+this.rng()*0.55));
 const lotName=lot==='technique'?`${TECHNIQUE_GRADES[grade].name}功法玉簡`
 :lot==='pills'?'整爐結金丹與元嬰丹':'極品靈器與古寶殘片';
 const bidders=this.sects.filter(s=>(s.wealth||0)>price*0.55);
@@ -6006,6 +6564,7 @@ if(rankChallenge&&winner===b&&!b.evil)this.addKarma(b,14,0); // 聖地/道統守
 this.addKarma(winner,0,winner.evil?18:8); // 宗門戰掠地，勝者結惡業（正道亦然，較輕）
 if(loser.evil&&!winner.evil)this.addKarma(winner,12,0); // 伐魔有功，善業相抵
 this.market.shock=Math.min(60,this.market.shock+8); // 戰亂衝擊坊市
+this.addRegionShock(a.x,a.y,16,'war');this.addRegionShock(b.x,b.y,16,'war'); // 兩宗所在州貨價受戰亂推高
 winner.cohesion=Math.min(100,(winner.cohesion===undefined?55:winner.cohesion)+2); // 勝者凝聚力上升
 loser.cohesion=Math.max(0,(loser.cohesion===undefined?55:loser.cohesion)-4);
 loser.internalTension=Math.min(100,(loser.internalTension||0)+8); // 敗者內部問責，張力上升
@@ -7618,6 +8177,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
           const loss=Math.round(v.pop*0.015);
           v.pop=Math.max(80,v.pop-loss);v.granary=16;
           v.unrest=Math.min(100,v.unrest+10);this.stats.townFamines++;
+          this.addRegionShock(v.x,v.y,16,'famine'); // 饑荒州糧價/丹藥價衝擊
           this.log('🌾 饑荒：'+v.name+'連年歉收、糧倉見底，餓殍流離 '+loss.toLocaleString()
             +' 人，民怨沸騰。','bad');
         }
@@ -7636,6 +8196,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
           v.welfare=Math.max(TOWN_WELFARE_MIN,v.welfare-6);
           if(this.dynasty)this.dynasty.prosperity=Math.max(0.8,this.dynasty.prosperity-0.008);
           this.market.shock=Math.min(60,(this.market.shock||0)+4);
+          this.addRegionShock(v.x,v.y,12,'uprising');
           this.stats.townUprisings++;
           this.log('🔥 民變：'+v.name+'民怨積至爆發，百姓揭竿而起，死傷流離 '
             +loss.toLocaleString()+' 人，'+(this.dynasty?this.dynasty.name:'王朝')
@@ -8483,6 +9044,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
     if(epochKind)this.setEpochUrgent(epochKind,'天地量劫【'+CALAMITY_KINDS[c.kind].name+'】爆發');
     const kind=CALAMITY_KINDS[c.kind];
     this.market.shock=Math.min(60,this.market.shock+10*c.intensity);
+    for(const r of this.ensureRegions()) // 量劫席捲各州貨價
+      this.addRegionShock(r.labelX,r.labelY,6*c.intensity,'calamity');
     this.log(`☄ 天地量劫爆發！${kind.icon}【${kind.name}】（強度${'★'.repeat(c.intensity)}）席捲大陸，預計持續至第 ${c.endYear} 年：靈氣下降、衝突與死亡上升，天下修士共渡此劫！`,'major');
   }
   endCalamity(){
@@ -8565,6 +9128,7 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
  this.normalizeDemonCourtState(); // 存檔前王庭/化形身分裁決
  this.ensureTownState(); // 存檔前郡縣民生裁決（階級/王都唯一/平均值）
  this.ensureClimateState(); // 存檔前天時裁決（濕溫/候選/近期災害夾值）
+ this.ensureEconomy(); // 存檔前各州貨價/存量/衝擊裁決（小塊入 market.econ）
  const plain=v=>JSON.parse(JSON.stringify(v));
     const sects=this.sects.map(s=>{
       const o={...s,territory:[...s.territory]};
@@ -8733,7 +9297,9 @@ academyDisciples:0,templeBuilt:0,templeDecayed:0,miracles:0,
 cultTroubles:0,cultRaids:0,escortBuilt:0,escortDecayed:0,caravans:0,
 caravanSuccess:0,caravanRobbed:0,caravanRepels:0,caravanReliefs:0,
 rareGoods:0,caravanLoss:0,workshopBuilt:0,workshopDecayed:0,
-farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
+farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0,
+econArbTransfers:0,econArbVolume:0,econArbGoods:0,econPriceLogs:0,
+econPriceMin:1,econPriceMax:1},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -8858,6 +9424,7 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
  w.ensureClimateState(); // 舊存檔無天時：依紀元/靈氣推導（不刷大事記/不給功德/不選主角）
       w.regions=null;w._regionGrid=null;
       w.ensureRegions(); // 舊存檔無州郡欄位：依種子＋地形確定性推導完整區域層（不改功德/年份/主角）
+      w.ensureEconomy(); // 舊存檔無貨價欄位：依現況供需推導完整各州貨價（不改功德/人口/主角/不刷大事記）
       for(const a of w.agents) // 出生州缺失（舊存檔）依所在格補齊，之後 round-trip 保留
         if(!Number.isInteger(a.regionId)||!w.regions[a.regionId]){
           const reg=w.regionAt(a.x,a.y);
@@ -8885,7 +9452,7 @@ farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents,REGION_MIN,REGION_MAX,REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP,REGION_TECHNIQUE_POOLS,MAP_LAYER_MODES,normalizeMapLayerMode,nextMapLayerMode,regionCountForLand};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents,REGION_MIN,REGION_MAX,REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP,REGION_TECHNIQUE_POOLS,MAP_LAYER_MODES,normalizeMapLayerMode,nextMapLayerMode,regionCountForLand,GOODS,GOOD_KEYS,ECON_PRICE_MIN,ECON_PRICE_MAX,ECON_ARB_GAP,ECON_ARB_YEAR_CAP,ECON_LOG_COOLDOWN,ECON_SHOCK_MAX,ECON_KIND_SUPPLY,econClampPrice};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -10303,6 +10870,25 @@ const rich=[...world.sects].sort((a,b)=>(b.wealth||0)-(a.wealth||0)).slice(0,5);
 richEl.innerHTML=rich.length?rich.map(s=>
 '<li><span class="sect-dot" style="background:'+s.color+'"></span><b>'+s.name+'</b> <span class="meta">💰'+fmt(Math.round(s.wealth||0))+' 靈石 · 弟子'+fmt(s.disciples)+' · 領地'+s.territory.size+'格</span></li>'
 ).join(''):'<li class="meta">尚無宗門，坊市未興。</li>';
+}
+const goodsEl=$('goods-stats');
+if(goodsEl){
+const ep=world.econPanelData();
+goodsEl.textContent='八貨天下均價（平常價倍數）：'
++ep.goods.map(g=>g.icon+g.name+' '+g.avg.toFixed(2)+'×').join(' · ')
++'｜歷代商隊套利 '+fmt(ep.arbTransfers)+' 趟 · 貨值 '+fmt(ep.arbVolume)+' 靈石'
++(ep.lastArb?'｜最近一趟：第 '+ep.lastArb.year+' 年 '+ep.lastArb.fromName
+  +'→'+ep.lastArb.toName+' '+ep.lastArb.goodName+' '+ep.lastArb.qty
+  +'（價差 '+ep.lastArb.gap.toFixed(2)+' 倍）':'');
+const causeLabel={war:'戰亂',beast:'獸潮',famine:'饑荒',calamity:'量劫',uprising:'民變'};
+$('goods-list').innerHTML=ep.regions.map(r=>
+'<li><span class="sect-dot" style="background:'+r.color+'"></span><b>'+r.name+'</b>'
++' <span class="meta">最貴 <span class="price-up">'+r.dearest.icon+r.dearest.name
++' '+r.dearest.price.toFixed(2)+'×</span>'
++' · 最便宜 <span class="price-down">'+r.cheapest.icon+r.cheapest.name
++' '+r.cheapest.price.toFixed(2)+'×</span>'
++(r.shock>=8?' · ⚠'+(causeLabel[r.cause]||'衝擊')+'推高物價':'')
++'</span></li>').join('');
 }
 const ascStatEl=$('stat-ascended');
 if(ascStatEl)ascStatEl.textContent=world.ascended.filter(x=>x.alive).length;
