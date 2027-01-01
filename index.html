@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20261229-steam6">
+<link rel="stylesheet" href="style.css?v=20270101-steam7">
 </head>
 <body class="app-shell">
 <header class="topbar">
@@ -122,6 +122,13 @@
       </section>
       <section class="drawer-page" data-page="people" hidden>
 <section class="panel">
+      <h2>人物頁 <small>志向 · 性格 · 生平年表（點榜上修士開啟）</small></h2>
+      <p class="meta-line" id="aspiration-stats">志向未明。</p>
+      <h3 class="subhead">📌 釘選追蹤</h3>
+      <ul id="pinned-list" class="sect-list"></ul>
+      <div id="person-page"><p class="meta-line">點選下方強者榜／天驕榜任一修士，看其志向、師承道侶與生平年表。</p></div>
+    </section>
+<section class="panel">
       <h2>天下強者榜</h2>
       <ol id="leaderboard" class="leaderboard"></ol>
     </section>
@@ -160,6 +167,10 @@
       <h2>隕落榜 <small>強者殞落 · 死因紀錄</small></h2>
       <p class="meta-line" id="death-cause-stats">尚無強者隕落。</p>
       <ol id="fallen-list" class="leaderboard fallen-list"></ol>
+    </section>
+<section class="panel">
+      <h2>逝者入史 <small>強者逝者 · 志向與享年</small></h2>
+      <ul id="deceased-list" class="sect-list"></ul>
     </section>
       </section>
       <section class="drawer-page" data-page="folk" hidden>
@@ -288,6 +299,6 @@
     <button id="btn-fullscreen" class="btn" aria-pressed="false" title="切換全螢幕">⛶ 全螢幕</button>
   </div>
 </footer>
-<script src="game.js?v=20261229-steam6"></script>
+<script src="game.js?v=20270101-steam7"></script>
 </body>
 </html>

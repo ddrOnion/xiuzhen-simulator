@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents, REGION_MIN, REGION_MAX, REGION_ROOT_BIAS, REGION_ROOT_BIAS_CAP, REGION_TECHNIQUE_POOLS, MAP_LAYER_MODES, normalizeMapLayerMode, nextMapLayerMode, regionCountForLand, GOODS, GOOD_KEYS, ECON_PRICE_MIN, ECON_PRICE_MAX, ECON_ARB_GAP, ECON_ARB_YEAR_CAP, ECON_LOG_COOLDOWN, ECON_SHOCK_MAX, econClampPrice } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents, REGION_MIN, REGION_MAX, REGION_ROOT_BIAS, REGION_ROOT_BIAS_CAP, REGION_TECHNIQUE_POOLS, MAP_LAYER_MODES, normalizeMapLayerMode, nextMapLayerMode, regionCountForLand, ASPIRATIONS, ASPIRATION_KEYS, ASPIRATION_SHIFT_COOLDOWN, LIFE_LOG_CAP, FALLEN_CAP, GOODS, GOOD_KEYS, ECON_PRICE_MIN, ECON_PRICE_MAX, ECON_ARB_GAP, ECON_ARB_YEAR_CAP, ECON_LOG_COOLDOWN, ECON_SHOCK_MAX, econClampPrice } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -3376,7 +3376,7 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     check(world.market.priceIndex >= 0.6 && world.market.priceIndex <= 1.9,
       'priceIndex 與貨價混合後仍有界');
     const logs = world.events.filter(e => e.text.includes('物價騰貴'));
-    check(logs.every(e => /價漲至平常 \d+\.\d 倍/.test(e.text)
+    check(logs.every(e => /價漲至平常 \d+\.\d+ 倍/.test(e.text)
       && e.text.includes('商隊')), '物價大事記皆帶真實倍數與商隊搬運');
     console.log('批次6長模擬：套利 ' + world.stats.econArbTransfers + ' 趟/貨值 '
       + world.stats.econArbVolume + ' 靈石，物價敘事 ' + world.stats.econPriceLogs
@@ -3578,6 +3578,197 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     econInvariant(badLoaded, '畸形 econ 續玩');
   }
   console.log('Steam 批次 6 通過（八貨供需/價格界限/衝擊反應/套利真實轉移/敘事條件/舊存檔推導與 round-trip）');
+}
+
+
+/* Steam 工程批次 7：個人命運・人物頁（志向/自主行動/生平年表/逝者入史） */
+{
+  const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
+  check(ASPIRATION_KEYS.join() === 'dao,wealth,revenge,family,treasure,fame'
+    && ASPIRATION_KEYS.every(k => ASPIRATIONS[k].label && ASPIRATIONS[k].icon),
+    '六志向清單：求道/求財/復仇/護族/奪寶/揚名');
+  check(LIFE_LOG_CAP === 40 && FALLEN_CAP === 50 && ASPIRATION_SHIFT_COOLDOWN >= 10,
+    '年表/逝者入史上限與轉志冷卻有界');
+
+  const aspInvariant = (w, label) => {
+    const cult = w.agents.filter(a => a.alive && a.realm >= 1);
+    check(cult.every(a => ASPIRATION_KEYS.includes(a.aspiration)),
+      label + ' 每位具名修士恰有一志向（' + cult.length + ' 人）');
+    check(w.agents.every(a => Array.isArray(a.lifeLog)
+      && a.lifeLog.length <= LIFE_LOG_CAP
+      && a.lifeLog.every(e => Number.isFinite(e.y) && typeof e.t === 'string'
+        && e.t.length <= 64)), label + ' 生平年表上限 ' + LIFE_LOG_CAP + ' 筆且格式正確');
+    check(w.fallen.length <= FALLEN_CAP
+      && w.fallen.every(f => !f.aspiration || ASPIRATION_KEYS.includes(f.aspiration)),
+      label + ' 逝者入史上限 ' + FALLEN_CAP + ' 且志向合法');
+    const dist = w.aspirationDistribution();
+    check(Object.values(dist).reduce((x, y) => x + y, 0) === cult.length,
+      label + ' 志向分佈總和＝具名修士數');
+    return dist;
+  };
+
+  // 長模擬（主世界）：分佈、行動量、年表、逝者入史、金字塔
+  {
+    const dist = aspInvariant(world, '長模擬');
+    const tot = Object.values(dist).reduce((x, y) => x + y, 0);
+    check(ASPIRATION_KEYS.every(k => dist[k] / tot < 0.55),
+      '長模擬無單一志向壟斷（最高 ' + Math.max(...Object.values(dist)) + '/' + tot + '）');
+    check(world.stats.aspirationActions > 1000,
+      '長模擬自主行動持續發生（' + world.stats.aspirationActions + ' 次）');
+    check(ASPIRATION_KEYS.every(k => (world.stats.aspirationActionsByKind[k] || 0) > 0),
+      '六志向皆有自主行動：' + JSON.stringify(world.stats.aspirationActionsByKind));
+    check(world.fallen.length > 0
+      && world.fallen.some(f => f.aspirationLabel && f.livedYears > 0),
+      '逝者入史含志向與享年');
+    const cur = world.realmCounts();
+    check(cur[1] > cur[2] && cur[2] > cur[3] && cur[3] > cur[4],
+      '批次7後境界金字塔仍成立（' + cur.slice(1, 5).join('>') + '）');
+    console.log('批次7長模擬：志向分佈 '
+      + ASPIRATION_KEYS.map(k => ASPIRATIONS[k].label + dist[k]).join(' ')
+      + '，自主行動 ' + world.stats.aspirationActions + ' 次（約 '
+      + (world.stats.aspirationActions / Math.max(1, world.year)).toFixed(1)
+      + '/年），轉志 ' + world.stats.aspirationShifts + ' 次，逝者入史 '
+      + world.fallen.length + ' 人，存檔 '
+      + Math.round(world.toSaveString().length / 1024) + 'KB');
+  }
+
+  // 推導確定性：同際遇舊存檔形狀物件 → 同志向；際遇驅動方向正確
+  {
+    const w = new World('asp-derive');
+    for (let i = 0; i < 60; i++) w.tick();
+    const base = w.livingCultivators().find(a => a.realm >= 2);
+    check(base, '推導測試有築基修士');
+    const clone = JSON.parse(JSON.stringify(base));
+    delete clone.aspiration; delete clone.aspirationSince; delete clone.lifeLog;
+    const d1 = w.deriveAspiration(clone);
+    const d2 = w.deriveAspiration(JSON.parse(JSON.stringify(clone)));
+    check(d1 === d2 && ASPIRATION_KEYS.includes(d1), '志向推導確定性（同際遇同結果）');
+    // 血仇際遇 → 復仇；道侶兒女際遇 → 護族分數上升
+    const avenger = JSON.parse(JSON.stringify(base));
+    w.grudges.push({ key: 'a' + avenger.id + '>a999999', holderSectId: null,
+      holderName: avenger.name, targetSectId: null, targetName: '仇家',
+      targetAgentId: 999999, intensity: 95, reason: '血仇', since: w.year,
+      blood: true, lastYear: w.year });
+    check(w.deriveAspiration(avenger) === 'revenge', '血仇際遇推導為復仇');
+    w.grudges = w.grudges.filter(g => g.targetAgentId !== 999999);
+    const fam = JSON.parse(JSON.stringify(base));
+    const before = w.aspirationScores(fam).family;
+    fam.partnerId = 888888; fam.childrenCount = 3; fam.clanName = '測試氏';
+    check(w.aspirationScores(fam).family > before + 4, '道侶兒女際遇大幅推高護族分數');
+  }
+
+  // 轉志冷卻與遲滯：冷卻內不轉、冷卻後血仇可轉、不逐年翻覆
+  {
+    const w = new World('asp-shift');
+    for (let i = 0; i < 80; i++) w.tick();
+    const a = w.livingCultivators().find(x => x.realm >= 2 && x.aspiration !== 'revenge');
+    check(a, '轉志測試有人選');
+    w.addGrudge(a, { id: 777777, name: '血仇仇家' }, 60, '親人被擊殺', true);
+    a.aspirationSince = w.year; // 冷卻內
+    check(w.maybeShiftAspiration(a) === false && a.aspiration !== 'revenge',
+      '轉志冷卻內不翻覆（血仇強度 60）');
+    a.aspirationSince = w.year - ASPIRATION_SHIFT_COOLDOWN - 1; // 冷卻已過
+    check(w.maybeShiftAspiration(a) === true && a.aspiration === 'revenge',
+      '冷卻後血仇際遇轉志復仇');
+    check(w.maybeShiftAspiration(a) === false, '轉志後同年不再次翻覆');
+    check(a.lifeLog.some(e => e.t.includes('改志【復仇】')), '轉志寫入生平年表');
+  }
+
+  // 自主行動效果封頂：逐志向驗證增量界限
+  {
+    const w = new World('asp-action');
+    for (let i = 0; i < 200; i++) w.tick();
+    const a = w.livingCultivators().find(x => x.realm >= 2 && x.sectId);
+    check(a, '行動測試有宗門修士');
+    for (const kind of ASPIRATION_KEYS) {
+      a.progress = 0.5; a.bottleneck = 50; a.alive = true;
+      a.seclusionUntil = 0; a.injuredUntil = 0;
+      const sect = w.sectById(a.sectId);
+      const wealthBefore = sect.wealth || 0;
+      const karmaBefore = (a.karmaGood || 0) + (a.karmaBad || 0);
+      w.aspirationAction(a, kind);
+      check(a.progress >= 0.5 - 0.001 && a.progress <= 0.5 + 0.015 + 0.001,
+        ASPIRATIONS[kind].label + ' 行動修為增量封頂（' + a.progress.toFixed(3) + '）');
+      check(a.bottleneck >= 0 && a.bottleneck <= 100
+        && w.daoHeartOf(a) >= 0 && w.daoHeartOf(a) <= 100,
+        ASPIRATIONS[kind].label + ' 行動後瓶頸/道心有界');
+      check((sect.wealth || 0) - wealthBefore <= 48,
+        ASPIRATIONS[kind].label + ' 行動宗門獲利封頂 48 靈石');
+      check((a.karmaGood || 0) + (a.karmaBad || 0) - karmaBefore <= 5,
+        ASPIRATIONS[kind].label + ' 行動業力增量封頂');
+    }
+    // 年表上限：灌入超量條目後正規化裁至上限
+    a.lifeLog = Array.from({ length: 90 }, (_, i) => ({ y: i, t: '條目' + i }));
+    w.normalizeAspirationState();
+    check(a.lifeLog.length === LIFE_LOG_CAP
+      && a.lifeLog[a.lifeLog.length - 1].t === '條目89', '年表正規化裁至上限並保留最新');
+    // 逝者入史上限
+    w.fallen = Array.from({ length: 80 }, (_, i) => ({ name: '逝者' + i,
+      realm: 3, age: 100, year: w.year, sect: '散修', cause: '坐化', cat: 'sitting' }));
+    w.normalizeAspirationState();
+    check(w.fallen.length === FALLEN_CAP, '逝者入史正規化裁至上限');
+  }
+
+  // 人物頁資料：關係連結與年表
+  {
+    const w = new World('asp-page');
+    for (let i = 0; i < 200; i++) w.tick();
+    const top = w.leaderboard(1)[0];
+    const pg = w.personPage(top);
+    check(pg && pg.name === top.name && ASPIRATION_KEYS.includes(pg.aspiration)
+      && typeof pg.personality === 'string' && Array.isArray(pg.lifeLog)
+      && Array.isArray(pg.children) && Array.isArray(pg.grudges),
+      '人物頁資料完整（志向/性格/關係/年表）');
+  }
+
+  // 舊存檔（無志向/年表/統計）：載入推導、不改功德/年份/主角、
+  // round-trip 穩定、續玩 30 年不漂移
+  {
+    const w = new World('asp-legacy');
+    for (let i = 0; i < 169; i++) w.tick();
+    w.merit = 200;
+    const popBefore = w.population();
+    const data = JSON.parse(w.toSaveString());
+    for (const ag of data.agents) {
+      delete ag.aspiration; delete ag.aspirationSince; delete ag.lifeLog;
+    }
+    for (const f of data.fallen) {
+      delete f.aspiration; delete f.aspirationLabel;
+      delete f.birthYear; delete f.livedYears;
+    }
+    for (const k of ['aspirationActions', 'aspirationShifts',
+      'aspirationActionsByKind']) delete data.stats[k];
+    const loaded = World.deserialize(JSON.stringify(data));
+    check(loaded, '舊存檔（無志向欄位）可載入');
+    check(loaded.year === 169 && loaded.merit === 200
+      && loaded.population() === popBefore && loaded.basinOwner() === null,
+      '舊存檔載入不改年份/功德/人口/主角');
+    aspInvariant(loaded, '舊存檔推導');
+    check(loaded.stats.aspirationActions === 0, '舊存檔志向統計預設 0');
+    const aspBefore = JSON.stringify(loaded.agents
+      .filter(a => a.alive && a.realm >= 1).map(a => [a.id, a.aspiration]));
+    const rt = World.deserialize(loaded.toSaveString());
+    check(rt && JSON.stringify(rt.agents
+      .filter(a => a.alive && a.realm >= 1).map(a => [a.id, a.aspiration])) === aspBefore,
+      '存檔 round-trip 志向完全一致');
+    const meritBefore = rt.merit;
+    for (let i = 0; i < 30; i++) rt.tick();
+    aspInvariant(rt, '舊存檔續玩 30 年');
+    check(rt.year === 199 && rt.merit >= 0 && rt.merit <= 200
+      && Number.isFinite(meritBefore), '續玩 30 年年份/功德正常');
+    const rt2 = World.deserialize(rt.toSaveString());
+    check(rt2 && rt2.year === 199, '續玩後再存讀正常');
+    // 畸形志向/年表裁決
+    const bad = JSON.parse(w.toSaveString());
+    if (bad.agents[0]) {
+      bad.agents[0].aspiration = 'bogus';
+      bad.agents[0].lifeLog = [{ y: 'x', t: 5 }, [12, '正常條目'], null];
+    }
+    const badLoaded = World.deserialize(JSON.stringify(bad));
+    check(badLoaded, '畸形志向存檔可載入');
+    aspInvariant(badLoaded, '畸形志向裁決後');
+  }
+  console.log('Steam 批次 7 通過（志向推導/轉志冷卻/行動封頂/年表與逝者入史上限/人物頁資料/舊存檔推導與 round-trip）');
 }
 
 console.log('ALL ASSERTIONS PASSED');

@@ -226,3 +226,11 @@ body.app-shell:fullscreen{background:radial-gradient(1200px 600px at 50% -10%,#1
 /* Steam 批次 5：州郡面板（凡人抽屜二級） */
 #region-list li{padding:5px 0;border-bottom:1px dashed var(--line)}
 #region-list li:last-child{border-bottom:none}
+
+/* 批次 7：人物頁（二級抽屜內） */
+.person-row{cursor:pointer}
+.person-row:hover{background:rgba(255,215,106,.08)}
+.person-row.pinned{background:rgba(255,215,106,.14)}
+.person-link{cursor:pointer;color:#ffd76a;text-decoration:underline dotted}
+.life-log{margin:4px 0;padding-left:18px;font-size:13px;line-height:1.7}
+.life-log .yr{color:var(--muted);font-size:12px}

@@ -488,6 +488,25 @@ const BOTTLENECK_BONUS_CAP = 0.04;   // 瓶頸全消衝關加成封頂 +4%
 const DAO_HEART_BREAK_CAP = 0.05;    // 道心衝關加成/懲罰封頂 ±5%
 const DAO_HEART_TRIB_CAP = 0.10;     // 道心天劫減免/加重封頂 ±10%
 const HEART_DEMON_P_CAP = 0.16;      // 衝關心魔劫機率封頂
+/* 個人命運・志向（Steam 批次 7，規格 §12.4）：具名修士（煉氣以上）各有
+   一志向，依既有欄位（道心/業力/氣運/仇怨/道侶兒女/職業/境界）確定性
+   推導，不耗世界 RNG；舊存檔缺欄位載入時推導，不破存檔格式。轉志需
+   分數明顯超越現志（遲滯）且過冷卻期，不逐年翻覆。自主行動效果小幅
+   封頂、只動既有數值（修為/瓶頸/道心/業力/宗門財富/仇恨強度），
+   不新增經濟來源總量、不動境界金字塔。 */
+const ASPIRATIONS={
+  dao:{label:'求道',icon:'☯',desc:'閉關悟道，志在長生'},
+  wealth:{label:'求財',icon:'💰',desc:'坊市商隊，積攢靈石'},
+  revenge:{label:'復仇',icon:'🗡',desc:'血仇未報，磨劍尋仇'},
+  family:{label:'護族',icon:'🏮',desc:'守護道侶兒女與宗門'},
+  treasure:{label:'奪寶',icon:'✦',desc:'秘境探索，爭奪機緣'},
+  fame:{label:'揚名',icon:'🏆',desc:'挑戰比武，名揚天下'}};
+const ASPIRATION_KEYS=Object.keys(ASPIRATIONS);
+const ASPIRATION_SHIFT_COOLDOWN=12;   // 轉志冷卻（年）；血仇強烈時縮短
+const ASPIRATION_SHIFT_MARGIN=2.2;    // 遲滯：新志分數須明顯超越現志
+const LIFE_LOG_CAP=40;                // 個人生平年表上限（筆）
+const FALLEN_CAP=50;                  // 逝者入史（隕落榜）上限
+const ASPIRATION_ACTION_P=0.18;       // 每年自主行動機率（築基以上具名修士）
 /* 洞天福地・靈脈經營・宗門資源戰：靈脈五階（龍脈為五階），靈氣 0..100
    開採衰減、休養恢復；洞天建築五類各 Lv.0..5，總量受洞天福地數封頂；
    所有修煉/招收/戰力加成皆小幅封頂，不動搖境界金字塔。 */
@@ -819,7 +838,8 @@ caravanRepels:0,caravanReliefs:0,rareGoods:0,caravanLoss:0,
 workshopBuilt:0,workshopDecayed:0,farmTools:0,masterCraftsmen:0,
 workshopAccidents:0,weaponLevies:0,
 econArbTransfers:0,econArbVolume:0,econArbGoods:0,econPriceLogs:0,
-econPriceMin:1,econPriceMax:1};
+econPriceMin:1,econPriceMax:1,
+aspirationActions:0,aspirationShifts:0,aspirationActionsByKind:{}};
     this.veinRevival={nextAt:VEIN_REVIVAL_PERIOD,dragonlessCycles:0}; // 靈脈復甦排程（確定性，不耗 RNG）
     this.calamity.nextAt=this.ri(320,540); // 首場量劫預兆約在三、四百年後
     this.generateLand(); this.placeResources(); this.initVeins(); this.placeVillages();
@@ -1699,6 +1719,7 @@ econPriceMin:1,econPriceMax:1};
       masterId:null,masterName:null,masterSince:null,masterBond:0,masterOrigin:null,
       formerMasterId:null,formerMasterName:null,discipleIds:[],
       daoHeart:null,bottleneck:0,seclusionUntil:0,seclusionSince:0,
+      aspiration:null,aspirationSince:0,lifeLog:[],
       seclusionCooldownUntil:0,enlightenments:0};
   }
   /* 依權重選屬性（單次 RNG，與舊 pick 同次數，不擾動世界軌跡） */
@@ -1736,6 +1757,8 @@ econPriceMin:1,econPriceMax:1};
     const presetRoot=a.root,presetBody=a.body; // 子嗣/氣運之子預設靈根體質不被重擲覆蓋
     a.realm=1;a.progress=0;a.root=presetRoot||this.rollRoot(this.agentRegionId(a));a.peak=1;
     this.ensureDaoFields(a); // 覺醒時依業力/封心推導道心（子嗣/轉世承業力）
+    this.ensureAspiration(a); // 覺醒即立志（依當下際遇確定性推導）
+    if(a.chosen||a.body||(a.root&&a.root.mult>=1.8))this.lifeNote(a,'覺醒'+(a.root?a.root.label:'靈根')+'，踏入煉氣期，立志【'+ASPIRATIONS[a.aspiration].label+'】。',true);
     if(!presetBody&&this.chance(0.012))a.body=this.pick(SPECIAL_BODIES);
     this.cumulative[1]++;this.totalAwakened++;
     const notable=a.root.mult>=1.8||a.body;
@@ -2112,6 +2135,7 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.chosenYear();
      this.karmaYear(); // 業力因果：善惡報應、贖罪、圍剿、報恩
  this.daoYear(); // 閉關悟道：閉關起訖/頓悟、道心與瓶頸演化
+ this.aspirationYear(); // 個人命運：志向轉移（遲滯+冷卻）與自主行動（封頂）
  this.ascensionYear(); // 飛升上界：渡劫期以上強者飛升，上界仙人降下仙緣/傳訊
     this.dynastyYear();
     this.worldEvents();
@@ -2120,6 +2144,7 @@ if(this.year%50===0)this.holdTournament(); // 宗門大比：每 50 年一屆
     this.normalizeMasterRelations(); // 年末師徒對稱/上限/禁忌再裁決（後段死亡/飛升/秘境亦涵蓋）
     this.governanceYear(false); // 年末內政修復：掌門必為在世宗門成員（後段隕落/飛升即補繼承）
     this.normalizeDaoState(); // 年末道心/瓶頸夾值、閉關到期/失效裁決（後段死亡/飛升亦涵蓋）
+    this.normalizeAspirationState(); // 年末志向/生平年表/逝者入史裁決（上限與畸形值）
     this.normalizeVeinState(); // 年末靈脈靈氣/建築容量裁決（戰爭易主後亦有界）
     this.normalizeDemonCourtState(); // 年末王庭/化形身分/護宗立場裁決（失效參照清除）
     this.epochYear(); // 史官編年：里程碑（每年）＋紀元遲滯評估（每 10 年/重大事件例外）
@@ -2359,6 +2384,7 @@ this.stats['tribDeaths'+bucket]++;
       }
       if(this.basin?.id===a.id)this.basinNote(a,'突破至'+REALMS[to].name+'。','major');
       a.realm=to;a.peak=Math.max(a.peak,to);
+      if(to>=3||a.chosen)this.lifeNote(a,'突破至【'+REALMS[to].name+'】。',true);
       this.adjustDaoHeart(a,2); // 破境明心，道心更堅
       a.bottleneck=Math.max(0,(a.bottleneck||0)*0.25-5); // 瓶頸隨破境大半消散
       this.cumulative[to]++;
@@ -3761,6 +3787,247 @@ this.adjustDaoHeart(a,this.ri(6,10));
 a.luck=Math.min(2.8,(a.luck||1)+0.03);
 this.log(`✨🧘 悟道頓悟！${this.agentLabel(a)}閉關之中忽有所悟，天地異象，靈氣成漩，瓶頸頓消、道心大進（道心${Math.round(this.daoHeartOf(a))}），修為躍升！`,'major');
 return true;}
+
+/* ============ 個人命運・志向與生平（Steam 批次 7，規格 §12.4） ============
+   LOD：只模擬具名修士（煉氣以上立志、築基以上自主行動），凡人與聚合
+   弟子不逐人模擬。推導與行動皆用確定性雜湊，不耗世界 RNG，不擾動
+   既有隨機序列；效果封頂且只動既有數值。 */
+aspirationHash01(a,salt){ // 確定性 0..1（種子+id+年份+鹽）
+  return (hashSeed(this.seed+'-asp-'+(a?a.id:0)+'-'+this.year+'-'+salt)%100000)/100000;}
+personalityOf(a){ // 性格：依業力/氣運/道心/年齡確定性推導（不入存檔）
+  if(!a)return '穩健';
+  if((a.karmaBad||0)>=80)return '狠厲';
+  if(this.karmaNet(a)>=40)return '重情';
+  if((a.luck||1)>=1.55)return '趨利';
+  if(this.daoHeartOf(a)>=70)return '清修';
+  if(a.age<=25)return '進取';
+  return '穩健';}
+personalGrudgesOf(a){ // 個人恩怨（holder 為本人，非宗門）
+  if(!a)return [];
+  const key='a'+a.id+'>';
+  return this.grudges.filter(g=>g.key&&g.key.startsWith(key));}
+aspirationScores(a){ // 六志向分數：只讀既有欄位，確定性、無 RNG
+  const h=hashSeed(this.seed+'-aspbase-'+a.id+'-'+a.name);
+  const jit=i=>(((h>>>(i*4))%100)/100)*1.2; // 個人稟賦微擾，破同分
+  const grudges=this.personalGrudgesOf(a);
+  const maxGrudge=grudges.reduce((m,g)=>Math.max(m,g.intensity||0),0);
+  const blood=grudges.some(g=>g.blood&&(g.intensity||0)>=40);
+  const sect=a.sectId?this.sectById(a.sectId):null;
+  return {
+    dao:2.6+(this.daoHeartOf(a)-55)/18+((a.root?a.root.mult:1)-1)*1.2
+      +(this.isSecluded(a)?1.5:0)+((a.bottleneck||0)>=50?0.8:0)+jit(0),
+    wealth:1.8+Math.max(0,(a.luck||1)-1)*2+(a.profession?1.6:0)
+      +(sect&&sect.evil?0.5:0)+(a.karmaBad||0)/150+jit(1),
+    revenge:maxGrudge/22+(blood?3.6:0)+(a.avengerOf?3:0)+jit(2)*0.3,
+    family:1.7+(sect?0.5:0)+(a.partnerId?2.2:0)+Math.min(a.childrenCount||0,4)*0.9
+      +(a.clanName?1.2:0)+(this.karmaNet(a)>=40?0.8:0)
+      +Math.min((a.discipleIds||[]).length,3)*0.3+jit(3),
+    treasure:1.2+Math.max(0,(a.luck||1)-1)*2.4+(a.pet?0.6:0)
+      +(a.realm<=3?0.5:0)+(this.karmaNet(a)<=-30?0.7:0)+jit(4),
+    fame:1.4+(a.realm||0)*0.22+(a.chosen?1.5:0)+(a.age<40?0.5:0)
+      +((a.root&&a.root.mult>=1.8)?0.8:0)+jit(5)};}
+deriveAspiration(a){
+  const sc=this.aspirationScores(a);
+  let best=ASPIRATION_KEYS[0];
+  for(const k of ASPIRATION_KEYS)if(sc[k]>sc[best])best=k;
+  return best;}
+ensureAspiration(a){ // 缺值/畸形推導；凡人不立志。回傳志向 key 或 null
+  if(!a||(a.realm||0)<1)return null;
+  if(!ASPIRATIONS[a.aspiration]){
+    a.aspiration=this.deriveAspiration(a);
+    a.aspirationSince=this.year;}
+  const since=this.daoNum(a.aspirationSince);
+  a.aspirationSince=Number.isFinite(since)
+    ?Math.max(0,Math.min(this.year,Math.floor(since))):this.year;
+  if(!Array.isArray(a.lifeLog))a.lifeLog=[];
+  return a.aspiration;}
+lifeNote(a,text,major){ // 生平年表：上限 40 筆、單筆截斷、同年同文不重複
+  if(!a||!text)return;
+  if((a.realm||0)<1&&!major)return;
+  if(!Array.isArray(a.lifeLog))a.lifeLog=[];
+  const t=String(text).slice(0,64);
+  const last=a.lifeLog[a.lifeLog.length-1];
+  if(last&&last.y===this.year&&last.t===t)return;
+  a.lifeLog.push({y:this.year,t});
+  if(a.lifeLog.length>LIFE_LOG_CAP)a.lifeLog.splice(0,a.lifeLog.length-LIFE_LOG_CAP);}
+normalizeAspirationState(){ // 載入/年末/存檔前裁決（確定性，不擲骰）
+  for(const a of this.agents){
+    if((a.realm||0)>=1)this.ensureAspiration(a);
+    else if(a.aspiration&&!ASPIRATIONS[a.aspiration])a.aspiration=null;
+    if(Array.isArray(a.lifeLog)){
+      a.lifeLog=a.lifeLog.map(e=>Array.isArray(e)?{y:e[0],t:e[1]}:e)
+        .filter(e=>e&&Number.isFinite(e.y)&&typeof e.t==='string')
+        .map(e=>({y:Math.floor(e.y),t:e.t.slice(0,64)})).slice(-LIFE_LOG_CAP);
+    }else a.lifeLog=[];
+  }
+  if(!Array.isArray(this.fallen))this.fallen=[];
+  for(const f of this.fallen){
+    if(f.aspiration&&!ASPIRATIONS[f.aspiration])f.aspiration=null;
+    f.aspirationLabel=f.aspiration?ASPIRATIONS[f.aspiration].label:(f.aspirationLabel||null);
+    if(!Number.isFinite(f.livedYears))f.livedYears=Number.isFinite(f.age)?f.age:null;
+    if(!Number.isFinite(f.birthYear))
+      f.birthYear=(Number.isFinite(f.year)&&Number.isFinite(f.age))?f.year-f.age:null;
+  }
+  if(this.fallen.length>FALLEN_CAP)this.fallen.length=FALLEN_CAP;
+  for(const k of ['aspirationActions','aspirationShifts']){
+    const v=this.daoNum(this.stats[k]);
+    this.stats[k]=Number.isFinite(v)?Math.max(0,Math.floor(v)):0;}
+  if(!this.stats.aspirationActionsByKind
+    ||typeof this.stats.aspirationActionsByKind!=='object')
+    this.stats.aspirationActionsByKind={};
+  for(const k of Object.keys(this.stats.aspirationActionsByKind))
+    if(!ASPIRATIONS[k])delete this.stats.aspirationActionsByKind[k];
+}
+maybeShiftAspiration(a){ // 轉志：遲滯（分數明顯超越）＋冷卻；血仇可加速
+  const cur=this.ensureAspiration(a);if(!cur)return false;
+  const sc=this.aspirationScores(a);
+  let best=cur;
+  for(const k of ASPIRATION_KEYS)if(sc[k]>sc[best])best=k;
+  if(best===cur)return false;
+  const bloodStrong=best==='revenge'&&this.personalGrudgesOf(a)
+    .some(g=>g.blood&&(g.intensity||0)>=70);
+  const cooldown=bloodStrong?3:ASPIRATION_SHIFT_COOLDOWN;
+  if(this.year-(a.aspirationSince||0)<cooldown)return false;
+  const margin=bloodStrong?1.0:ASPIRATION_SHIFT_MARGIN;
+  if(sc[best]-sc[cur]<margin)return false;
+  const reason=best==='revenge'?'血仇未報，立誓雪恨'
+    :best==='family'?'道侶兒女在側，轉而守護家人'
+    :best==='dao'?'歷經世事，道心漸明'
+    :best==='wealth'?'看透修行耗費，轉而積攢靈石'
+    :best==='treasure'?'機緣屢至，志在奪寶'
+    :'聲名漸起，志在揚名天下';
+  a.aspiration=best;a.aspirationSince=this.year;
+  this.stats.aspirationShifts=(this.stats.aspirationShifts||0)+1;
+  this.lifeNote(a,'志向轉變：'+reason+'，改志【'+ASPIRATIONS[best].label+'】。',true);
+  if(a.realm>=5||a.chosen)
+    this.log(ASPIRATIONS[best].icon+' '+this.agentLabel(a)+reason+'，改志【'+ASPIRATIONS[best].label+'】。','good');
+  return true;}
+aspirationYear(){
+  for(const a of this.agents){
+    if(!a.alive||a.realm<2)continue; // LOD：築基以上具名修士才自主行動
+    this.ensureAspiration(a);
+    this.maybeShiftAspiration(a);
+    const kind=a.aspiration;
+    const pers=this.personalityOf(a);
+    let p=ASPIRATION_ACTION_P
+      +(pers==='進取'?0.05:pers==='清修'&&kind==='dao'?0.05:0)
+      +(a.chosen?0.04:0);
+    p=Math.min(0.28,p);
+    if(this.aspirationHash01(a,'act')>=p)continue;
+    if(this.isSecluded(a)&&kind!=='dao')continue; // 閉關中不問世事
+    if((a.injuredUntil||0)>this.year
+      &&(kind==='revenge'||kind==='treasure'||kind==='fame'))continue;
+    this.aspirationAction(a,kind);
+  }
+}
+aspirationAction(a,kind){ // 自主行動：效果小幅封頂，只動既有數值
+  const sect=a.sectId?this.sectById(a.sectId):null;
+  const gainProgress=d=>{ // 修為增益封頂且不越過衝關門檻（衝關仍走原流程）
+    a.progress=Math.min(0.995,Math.max(0,(a.progress||0)+Math.min(0.015,d)));};
+  let note=null;
+  if(kind==='dao'){
+    if(!this.isSecluded(a)&&(a.bottleneck||0)>=60
+      &&(a.seclusionCooldownUntil||0)<=this.year
+      &&this.aspirationHash01(a,'seclude')<0.5){
+      // 確定性閉關（不用 startSeclusion 的擲骰版，避免擾動世界 RNG 序列）
+      const dur=3+Math.floor(this.aspirationHash01(a,'seclude-dur')
+        *Math.min(12,2+a.realm*2));
+      a.seclusionSince=this.year;a.seclusionUntil=this.year+dur;
+      this.stats.seclusions=(this.stats.seclusions||0)+1;
+      if(a.realm>=6||a.chosen)
+        this.log('🧘 '+this.agentLabel(a)+'因志在求道，封閉洞府，閉關悟道（預計 '+dur+' 年），不問世事。','good');
+      note='瓶頸鬱結，封閉洞府閉關悟道（預計 '+dur+' 年）。';
+    }
+    if(!note){gainProgress(0.008+a.realm*0.001);
+      a.bottleneck=Math.max(0,(a.bottleneck||0)-3);
+      this.adjustDaoHeart(a,0.6);
+      note='靜坐參悟，道心漸明，瓶頸微鬆。';}
+  }else if(kind==='wealth'){
+    const gain=Math.min(48,4+a.realm*6); // 單次獲利封頂（靈石）
+    if(sect)sect.wealth=Math.max(0,(sect.wealth||0)+gain);
+    else gainProgress(0.005); // 散修以靈石換丹藥，微助修為
+    note='隨商隊往來坊市，獲利約 '+Math.round(gain)+' 靈石'
+      +(sect?'，充實宗門庫房。':'，換得丹藥助修行。');
+  }else if(kind==='revenge'){
+    const gs=this.personalGrudgesOf(a)
+      .sort((x,y)=>(y.intensity||0)-(x.intensity||0));
+    const g=gs[0];
+    gainProgress(0.008);this.adjustDaoHeart(a,-0.3);
+    if(g){
+      g.intensity=Math.max(0,(g.intensity||0)-6); // 尋仇逼近，仇恨漸消解/了結
+      if(g.intensity<=0){
+        this.grudges=this.grudges.filter(x=>x!==g);
+        a.karmaGood=Math.min(KARMA_CAP,(a.karmaGood||0)+5);
+        note='與仇家'+g.targetName+'的恩怨就此了結，放下執念。';
+        this.lifeNote(a,note,true);note=null;
+      }else note='磨劍尋仇，追索仇家'+g.targetName+'的蹤跡。';
+    }else note='仇家已杳，仍日夜磨劍，劍意漸盛。';
+  }else if(kind==='family'){
+    if(a.partnerId)a.partnerBond=Math.min(100,(a.partnerBond||50)+2);
+    if(sect&&Number.isFinite(sect.cohesion))
+      sect.cohesion=Math.min(100,sect.cohesion+0.4);
+    a.karmaGood=Math.min(KARMA_CAP,(a.karmaGood||0)+2);
+    this.adjustDaoHeart(a,0.4);
+    note=a.partnerId||(a.childrenCount||0)>0
+      ?'守護家人，傳授兒女修行心得，闔家安穩。'
+      :'巡護山門，照拂同門後輩。';
+  }else if(kind==='treasure'){
+    if(this.aspirationHash01(a,'treasure-risk')<0.08){
+      a.bottleneck=Math.min(100,(a.bottleneck||0)+6);
+      note='探秘境遇險，鎩羽而歸，瓶頸反增。';
+    }else{
+      gainProgress(0.01);
+      a.luck=Math.min(2.8,(a.luck||1)+0.01);
+      a.bottleneck=Math.min(100,(a.bottleneck||0)+2);
+      note='深入秘境探索，略有所獲，修為精進。';
+    }
+  }else{ // fame
+    gainProgress(0.008);this.adjustDaoHeart(a,0.3);
+    a.bottleneck=Math.min(100,(a.bottleneck||0)+1);
+    if(sect&&Number.isFinite(sect.prestige))
+      sect.prestige=Math.min(400,sect.prestige+0.3);
+    note='挑戰同輩高手切磋比武，聲名漸起。';
+  }
+  this.stats.aspirationActions=(this.stats.aspirationActions||0)+1;
+  const byKind=this.stats.aspirationActionsByKind
+    ||(this.stats.aspirationActionsByKind={});
+  byKind[kind]=(byKind[kind]||0)+1;
+  if(note){ // 年表節流：高境界/主角必記，其餘至少間隔 4 年
+    const last=a.lifeLog&&a.lifeLog[a.lifeLog.length-1];
+    const gap=a.realm>=5||a.chosen?0:a.realm>=4?4:a.realm>=3?8:12;
+    if(!last||this.year-last.y>=gap)this.lifeNote(a,note,false);
+  }
+  return kind;
+}
+aspirationDistribution(){ // 當世具名修士志向分佈（UI/測試用）
+  const dist={};for(const k of ASPIRATION_KEYS)dist[k]=0;
+  for(const a of this.agents)
+    if(a.alive&&a.realm>=1&&ASPIRATIONS[a.aspiration])dist[a.aspiration]++;
+  return dist;}
+personPage(a){ // 人物頁資料：關係連結只取既有欄位，缺失即空
+  if(!a)return null;
+  this.ensureAspiration(a);
+  const byId=this.agentById();
+  const link=id=>{const p=id?byId.get(id):null;
+    return p?{id:p.id,name:p.name,realm:p.realm,alive:!!p.alive}:null;};
+  const children=(a.childrenIds||[]).map(link).filter(Boolean);
+  const disciples=(a.discipleIds||[]).map(link).filter(Boolean);
+  const grudges=this.personalGrudgesOf(a).map(g=>({
+    targetId:g.targetAgentId||null,targetName:g.targetName,
+    intensity:Math.round(g.intensity||0),blood:!!g.blood,reason:g.reason}));
+  return {id:a.id,name:a.name,age:a.age,realm:a.realm,peak:a.peak||a.realm,
+    sect:a.sectId?this.sectName(a.sectId):'散修',
+    aspiration:a.aspiration,personality:this.personalityOf(a),
+    daoHeart:Math.round(this.daoHeartOf(a)),bottleneck:Math.round(a.bottleneck||0),
+    root:a.root?a.root.label:null,body:a.body?a.body.name:null,
+    profession:a.profession||null,chosen:!!a.chosen,
+    master:link(a.masterId)||(a.masterName?{id:null,name:a.masterName}:null),
+    formerMaster:a.formerMasterName||null,
+    partner:link(a.partnerId)||(a.partnerName?{id:null,name:a.partnerName}:null),
+    children,childrenCount:a.childrenCount||children.length,
+    disciples,grudges,clan:a.clanName||a.family||null,
+    lifeLog:Array.isArray(a.lifeLog)?a.lifeLog.slice():[]};}
+
 daoYear(){
 this.normalizeDaoState();
 const leaderIds=new Set(this.sects.map(x=>x.leaderId).filter(Boolean));
@@ -3992,10 +4259,14 @@ karmaNote:this.karmaNet(a)<=-90?'業障纏身而亡':this.karmaNet(a)>=110?'功�
     if(a.partnerName)parts.push('道侶'+a.partnerName+(opts.killer?'立誓復仇':'相守一生'));
     if(a.childrenCount)parts.push('遺子女'+a.childrenCount+'人'+(opts.killer?'，血仇已結':'繼承遺產'));
     return parts.length?parts.join('；'):null;})(),
-lastWords:this.pick(['大道無情……','若有來世，必報此仇！','吾道不孤，後人自有來者。','長生路上，終究倒在半途。','莫忘師門，莫負道心。','天不假年，奈何！'])};
+  aspiration:(a.aspiration&&ASPIRATIONS[a.aspiration])?a.aspiration:null,
+  aspirationLabel:(a.aspiration&&ASPIRATIONS[a.aspiration])?ASPIRATIONS[a.aspiration].label:null,
+  birthYear:Number.isFinite(a.birthYear)?a.birthYear:this.year-a.age,
+  livedYears:a.age,
+  lastWords:this.pick(['大道無情……','若有來世，必報此仇！','吾道不孤，後人自有來者。','長生路上，終究倒在半途。','莫忘師門，莫負道心。','天不假年，奈何！'])};
   this.fallen.push(entry);
   this.fallen.sort((x,y)=>y.realm-x.realm||y.year-x.year||y.age-x.age);
-  if(this.fallen.length>50)this.fallen.length=50;
+  if(this.fallen.length>FALLEN_CAP)this.fallen.length=FALLEN_CAP;
   if(sect&&a.realm>=4)
   this.log(`魂燈殿中，${a.name} 的魂燈驟然熄滅，門中長老默然良久。`,'bad');
   if(a.realm>=6&&this.chance(0.06)){
@@ -9128,7 +9399,8 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
  this.normalizeDemonCourtState(); // 存檔前王庭/化形身分裁決
  this.ensureTownState(); // 存檔前郡縣民生裁決（階級/王都唯一/平均值）
  this.ensureClimateState(); // 存檔前天時裁決（濕溫/候選/近期災害夾值）
- this.ensureEconomy(); // 存檔前各州貨價/存量/衝擊裁決（小塊入 market.econ）
+    this.ensureEconomy(); // 存檔前各州貨價/存量/衝擊裁決（小塊入 market.econ）
+    this.normalizeAspirationState(); // 存檔前志向/年表/逝者入史裁決
  const plain=v=>JSON.parse(JSON.stringify(v));
     const sects=this.sects.map(s=>{
       const o={...s,territory:[...s.territory]};
@@ -9182,6 +9454,10 @@ this.log(`${a.name} 硬扛雷劫不死，業障被雷火洗去大半，肉身與
         if(!o.betrayedMaster)delete o.betrayedMaster;
         delete o.masterRealmCache;delete o._discipleCountAtDeath;delete o._wasLeader;
         if(!o.pendingAwaken)delete o.pendingAwaken;
+        // 志向/年表預設值省略（凡人無志向、空年表不入存檔，控大小）
+        if(!o.aspiration){delete o.aspiration;delete o.aspirationSince;}
+        if(!Array.isArray(o.lifeLog)||!o.lifeLog.length)delete o.lifeLog;
+        else o.lifeLog=o.lifeLog.map(e=>[e.y,e.t]); // 緊湊編碼控存檔大小
         delete o._familyDeathHandled;delete o._familyReady;
         return o;}),
       sects,
@@ -9299,7 +9575,8 @@ caravanSuccess:0,caravanRobbed:0,caravanRepels:0,caravanReliefs:0,
 rareGoods:0,caravanLoss:0,workshopBuilt:0,workshopDecayed:0,
 farmTools:0,masterCraftsmen:0,workshopAccidents:0,weaponLevies:0,
 econArbTransfers:0,econArbVolume:0,econArbGoods:0,econPriceLogs:0,
-econPriceMin:1,econPriceMax:1},w.stats);
+econPriceMin:1,econPriceMax:1,
+aspirationActions:0,aspirationShifts:0,aspirationActionsByKind:{}},w.stats);
       w.agents=d.agents;w.villages=d.villages;
       // 道侶兒女欄位預設：舊存檔補齊、修復不對稱/失效道侶參照
       {const byId=new Map(w.agents.map(a=>[a.id,a]));
@@ -9425,6 +9702,7 @@ econPriceMin:1,econPriceMax:1},w.stats);
       w.regions=null;w._regionGrid=null;
       w.ensureRegions(); // 舊存檔無州郡欄位：依種子＋地形確定性推導完整區域層（不改功德/年份/主角）
       w.ensureEconomy(); // 舊存檔無貨價欄位：依現況供需推導完整各州貨價（不改功德/人口/主角/不刷大事記）
+      w.normalizeAspirationState(); // 舊存檔無志向/年表：依現況際遇推導志向（不改功德/年份/主角/不刷大事記）
       for(const a of w.agents) // 出生州缺失（舊存檔）依所在格補齊，之後 round-trip 保留
         if(!Number.isInteger(a.regionId)||!w.regions[a.regionId]){
           const reg=w.regionAt(a.x,a.y);
@@ -9452,7 +9730,7 @@ econPriceMin:1,econPriceMax:1},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents,REGION_MIN,REGION_MAX,REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP,REGION_TECHNIQUE_POOLS,MAP_LAYER_MODES,normalizeMapLayerMode,nextMapLayerMode,regionCountForLand,GOODS,GOOD_KEYS,ECON_PRICE_MIN,ECON_PRICE_MAX,ECON_ARB_GAP,ECON_ARB_YEAR_CAP,ECON_LOG_COOLDOWN,ECON_SHOCK_MAX,ECON_KIND_SUPPLY,econClampPrice};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents,REGION_MIN,REGION_MAX,REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP,REGION_TECHNIQUE_POOLS,MAP_LAYER_MODES,normalizeMapLayerMode,nextMapLayerMode,regionCountForLand,ASPIRATIONS,ASPIRATION_KEYS,ASPIRATION_SHIFT_COOLDOWN,ASPIRATION_SHIFT_MARGIN,LIFE_LOG_CAP,FALLEN_CAP,ASPIRATION_ACTION_P,GOODS,GOOD_KEYS,ECON_PRICE_MIN,ECON_PRICE_MAX,ECON_ARB_GAP,ECON_ARB_YEAR_CAP,ECON_LOG_COOLDOWN,ECON_SHOCK_MAX,ECON_KIND_SUPPLY,econClampPrice};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -9472,7 +9750,7 @@ if(typeof document!=='undefined'){
   /* 重大事件通知偏好：獨立 localStorage key，不進世界存檔。 */
   const UI_PREFS_KEY='xiuzhen-simulator-ui-prefs-v1';
   let uiPrefs={banner:true,bannerPause:false,audioMuted:false,bgm:true,sfx:true,volume:0.7,
-    prehistory:PREHISTORY_DEFAULT,drawer:null,mapLayer:'faction'};
+    prehistory:PREHISTORY_DEFAULT,drawer:null,mapLayer:'faction',pinnedPersons:[]};
   try{
     const raw=localStorage.getItem(UI_PREFS_KEY);
     if(raw){const parsed=JSON.parse(raw);
@@ -9481,7 +9759,11 @@ if(typeof document!=='undefined'){
         volume:(typeof parsed.volume==='number'&&parsed.volume>=0&&parsed.volume<=1)?parsed.volume:0.7,
         prehistory:normalizePrehistoryYears(parsed.prehistory),
         drawer:normalizeDrawerPage(parsed.drawer),
-        mapLayer:normalizeMapLayerMode(parsed.mapLayer)};}
+        mapLayer:normalizeMapLayerMode(parsed.mapLayer),
+        pinnedPersons:Array.isArray(parsed.pinnedPersons)
+          ?parsed.pinnedPersons.filter(x=>x&&typeof x.seed==='string'
+            &&Number.isFinite(x.id)&&typeof x.name==='string').slice(0,12):[]};}
+
   }catch(e){/* 偏好讀取失敗用預設 */}
   function saveUiPrefs(){try{localStorage.setItem(UI_PREFS_KEY,JSON.stringify(uiPrefs));}catch(e){}}
   /* ============ 音效與 BGM（Steam 批次 2）：WebAudio 程序合成 ============
@@ -10507,6 +10789,110 @@ ctx.fillText('庭',x,y+0.5);}
       const arg=(act==='gift'||act==='guidance')?($('basin-tendency').value||undefined):undefined;
       basinAction(world.basinIntervene(act,arg));};});
 
+
+  /* ============ 人物頁（Steam 批次 7）：二級抽屜內，釘選存 UI prefs ============ */
+  let selectedPersonId=null;
+  function isPinnedPerson(a){
+    return !!(a&&(uiPrefs.pinnedPersons||[])
+      .some(x=>x.seed===world.seed&&x.id===a.id));}
+  function togglePinPerson(a){
+    if(!a)return;
+    const list=uiPrefs.pinnedPersons||(uiPrefs.pinnedPersons=[]);
+    const i=list.findIndex(x=>x.seed===world.seed&&x.id===a.id);
+    if(i>=0)list.splice(i,1);
+    else{list.unshift({seed:world.seed,id:a.id,name:a.name});
+      if(list.length>12)list.length=12;}
+    saveUiPrefs();renderPersonPanel();renderPanels();}
+  function personLinkHtml(link,label){
+    if(!link)return '';
+    const inner=label+'<b>'+link.name+'</b>'
+      +(link.realm!==undefined?'（'+REALMS[link.realm].name+(link.alive===false?'·已逝':'')+'）':'');
+    return link.id?'<span class="person-link" data-person-id="'+link.id
+      +'" title="點選看人物頁">'+inner+'</span>':inner;}
+  function renderPersonPanel(){
+    const statsEl=$('aspiration-stats');
+    if(statsEl){
+      const dist=world.aspirationDistribution();
+      const tot=Object.values(dist).reduce((x,y)=>x+y,0);
+      statsEl.textContent='當世具名修士 '+tot+' 人志向：'
+        +ASPIRATION_KEYS.map(k=>ASPIRATIONS[k].icon+ASPIRATIONS[k].label+' '+dist[k]).join(' · ')
+        +' ｜ 歷代自主行動 '+(world.stats.aspirationActions||0)
+        +' 次 · 轉志 '+(world.stats.aspirationShifts||0)+' 次';
+    }
+    const pinEl=$('pinned-list');
+    if(pinEl){
+      const pins=(uiPrefs.pinnedPersons||[]).filter(x=>x.seed===world.seed);
+      pinEl.innerHTML=pins.length?pins.map(x=>{
+        const a=world.agents.find(p=>p.id===x.id);
+        if(!a)return '<li>📌<b>'+x.name+'</b> <span class="meta">已不在世／查無此人</span></li>';
+        const asp=a.aspiration&&ASPIRATIONS[a.aspiration];
+        return '<li class="person-row pinned" data-person-id="'+a.id+'" title="點選看人物頁">📌<b>'+a.name+'</b> '
+          +'<span class="realm-tag" style="background:'+REALMS[a.realm].color+'">'+REALMS[a.realm].name+'</span> '
+          +'<span class="meta">'+a.age+'歲'+(a.alive?'':' · 已逝')
+          +(asp?' · '+asp.icon+'志向【'+asp.label+'】':'')
+          +' · '+(a.sectId?world.sectName(a.sectId):'散修')+'</span></li>';
+      }).join(''):'<li class="meta">尚未釘選；在人物頁按「釘選追蹤」即可追蹤其命運。</li>';
+    }
+    const pageEl=$('person-page');
+    if(pageEl){
+      const a=selectedPersonId?world.agents.find(p=>p.id===selectedPersonId):null;
+      if(!a){
+        pageEl.innerHTML='<p class="meta-line">點選下方強者榜／天驕榜任一修士，看其志向、師承道侶與生平年表。</p>';
+      }else{
+        const pg=world.personPage(a);
+        const asp=pg.aspiration&&ASPIRATIONS[pg.aspiration];
+        const rels=[];
+        if(pg.master)rels.push(personLinkHtml(pg.master,'🎓師承 '));
+        else if(pg.formerMaster)rels.push('🎓前師尊 <b>'+pg.formerMaster+'</b>');
+        if(pg.partner)rels.push(personLinkHtml(pg.partner,'💞道侶 '));
+        if(pg.children.length)rels.push('👶兒女 '+pg.children.map(c=>personLinkHtml(c,'')).join('、'));
+        else if(pg.childrenCount)rels.push('👶兒女 '+pg.childrenCount+' 人');
+        if(pg.disciples.length)rels.push('🎓弟子 '+pg.disciples.map(c=>personLinkHtml(c,'')).join('、'));
+        if(pg.grudges.length)rels.push('⚔仇怨 '+pg.grudges.map(g=>
+          (g.blood?'🩸':'')+(g.targetId
+            ?'<span class="person-link" data-person-id="'+g.targetId+'"><b>'+g.targetName+'</b></span>'
+            :'<b>'+g.targetName+'</b>')
+          +'（仇恨'+g.intensity+'）').join('、'));
+        if(pg.clan)rels.push('🏮'+pg.clan);
+        pageEl.innerHTML='<h3 class="subhead">'+(pg.chosen?'⭐':'')+pg.name+' '
+          +'<span class="realm-tag" style="background:'+REALMS[pg.realm].color+'">'+REALMS[pg.realm].name+'</span> '
+          +'<button class="btn" id="person-pin-btn">'+(isPinnedPerson(a)?'📌 取消釘選':'📌 釘選追蹤')+'</button></h3>'
+          +'<p class="meta-line">'+pg.age+'歲'+(a.alive?'':' · 已逝')+' · '+pg.sect
+          +(asp?' · '+asp.icon+'志向【'+asp.label+'】'+asp.desc:'')
+          +' · 性格【'+pg.personality+'】'
+          +' · 道心'+pg.daoHeart+' · 瓶頸'+pg.bottleneck
+          +(pg.root?' · '+pg.root:'')+(pg.body?' · '+pg.body:'')
+          +(pg.profession?' · '+pg.profession:'')+'</p>'
+          +(rels.length?'<p class="meta-line">'+rels.join(' ｜ ')+'</p>':'')
+          +'<h3 class="subhead">📜 生平年表</h3>'
+          +(pg.lifeLog.length?'<ul class="life-log">'+pg.lifeLog.slice().reverse()
+            .map(e=>'<li><span class="yr">第'+e.y+'年</span> '+e.t+'</li>').join('')+'</ul>'
+            :'<p class="meta-line">生平尚淺，年表未載大事。</p>');
+        const pinBtn=$('person-pin-btn');
+        if(pinBtn)pinBtn.onclick=()=>togglePinPerson(a);
+      }
+    }
+    const decEl=$('deceased-list');
+    if(decEl){
+      decEl.innerHTML=world.fallen.length?world.fallen.slice(0,15).map(f=>
+        '<li><b>'+f.name+'</b> <span class="realm-tag" style="background:'+REALMS[f.realm].color+'">'+REALMS[f.realm].name+'</span> '
+        +'<span class="meta">第'+f.year+'年逝 · 享年'+(f.livedYears??f.age)+'歲 · '+f.sect
+        +(f.aspirationLabel?' · 志向【'+f.aspirationLabel+'】':'')
+        +(f.killer?' · 死於'+f.killer+'之手':'')
+        +'<br>'+f.cause+'</span></li>').join('')
+        :'<li class="meta">尚無強者逝者入史。</li>';
+    }
+  }
+  document.addEventListener('click',ev=>{
+    const row=ev.target&&ev.target.closest?ev.target.closest('[data-person-id]'):null;
+    if(!row)return;
+    const id=Number(row.dataset.personId);
+    if(!Number.isFinite(id))return;
+    selectedPersonId=id;
+    setDrawer('people');
+    renderPersonPanel();
+  });
+
   function renderPanels(){
     renderBasin();
     $('stat-year').textContent='第 '+fmt(world.year)+' 年';
@@ -10680,7 +11066,7 @@ const top=world.leaderboard(10);
       const title=leaderIds.has(a.id)?' 👑掌門':elderIds.has(a.id)?' 🏯長老':'';
       const masterInfo=a.masterName?' · 🎓師從'+a.masterName
         :((a.discipleIds||[]).length?' · 🎓弟子'+a.discipleIds.length+'人':'');
-      return `<li>${a.chosen?'⭐':''}<b>${a.name}</b>${title}${world.isSecluded(a)?' 🧘閉關中':''}${world.karmaIcon(a)?' '+world.karmaIcon(a):''} <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+      return `<li class="person-row${isPinnedPerson(a)?' pinned':''}" data-person-id="${a.id}" title="點選看人物頁">${isPinnedPerson(a)?'📌':''}${a.chosen?'⭐':''}<b>${a.name}</b>${title}${world.isSecluded(a)?' 🧘閉關中':''}${world.karmaIcon(a)?' '+world.karmaIcon(a):''} <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
         <span class="meta">${a.age}歲 · 道心${Math.round(world.daoHeartOf(a))}${(a.bottleneck||0)>=60?' · ⚠瓶頸'+Math.round(a.bottleneck):''}${world.isSecluded(a)?' · 閉關至第'+a.seclusionUntil+'年':''} · 善業${Math.round(a.karmaGood||0)}/惡業${Math.round(a.karmaBad||0)} · ${a.root?a.root.label:''}${a.body?' · '+a.body.name:''}${sect?' · '+sect.name:' · 散修'}${masterInfo}${a.partnerName?' · 💞道侶'+a.partnerName+'（感情'+Math.round(a.partnerBond||0)+'）':a.heartSealed?' · ❄封心絕情':''}${a.childrenCount?' · 子女'+a.childrenCount+'人':''}${a.clanName?' · '+a.clanName:''}</span></li>`;
     }).join(''):'<li class="meta">尚無修士，等待靈根覺醒…</li>';
 
@@ -10749,7 +11135,7 @@ const top=world.leaderboard(10);
     const prod=world.prodigies(5);
     const prodEl=$('prodigy-list');
     if(prodEl)prodEl.innerHTML=prod.length?prod.map(a=>
-      `<li>${a.chosen?'⭐':''}<b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
+      `<li class="person-row${isPinnedPerson(a)?' pinned':''}" data-person-id="${a.id}" title="點選看人物頁">${isPinnedPerson(a)?'📌':''}${a.chosen?'⭐':''}<b>${a.name}</b> <span class="realm-tag" style="background:${REALMS[a.realm].color}">${REALMS[a.realm].name}</span>
        <span class="meta">僅${a.age}歲 · ${a.root?a.root.label:''}${a.profession?' · '+a.profession:''}${a.pet?' · 靈獸'+a.pet:''}</span></li>`
     ).join(''):'<li class="meta">天驕未出，靜待風雲。</li>';
 
@@ -10999,6 +11385,7 @@ const daoEl=$('dao-stats');
         +' · 瓶頸'+Math.round(a.bottleneck||0)+'</span></li>').join('')
         :'<li class="meta">尚無築基修士，道心榜未立。</li>';
     }
+    renderPersonPanel();
     renderEvents();
 
     // 干預成本與停用狀態已於上方依業力動態更新
