@@ -1,6 +1,6 @@
 'use strict';
 /* Node 測試：node test-sim.js [年數] [種子] */
-const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents, REGION_MIN, REGION_MAX, REGION_ROOT_BIAS, REGION_ROOT_BIAS_CAP, REGION_TECHNIQUE_POOLS, MAP_LAYER_MODES, normalizeMapLayerMode, nextMapLayerMode, regionCountForLand, ASPIRATIONS, ASPIRATION_KEYS, ASPIRATION_SHIFT_COOLDOWN, LIFE_LOG_CAP, FALLEN_CAP, GOODS, GOOD_KEYS, ECON_PRICE_MIN, ECON_PRICE_MAX, ECON_ARB_GAP, ECON_ARB_YEAR_CAP, ECON_LOG_COOLDOWN, ECON_SHOCK_MAX, econClampPrice } = require('./game.js');
+const { World, REALMS, DEATH_CAUSES, TECHNIQUE_GRADES, DEMON_TIERS, SECT_RANKS, SECT_RANK_UP, SECT_RANK_DOWN, ARRAY_MAX, PARTNER_ORIGINS, FERTILITY_BY_REALM, CLAN_TIERS, MAX_ELDERS, MAX_SECTS_SPLIT, MASTER_BONUS_CAP, MASTER_ORIGINS, DAO_HEART_DEFAULT, SECLUSION_MAX_YEARS, SECLUSION_RATE_BONUS, BOTTLENECK_PENALTY_CAP, BOTTLENECK_BONUS_CAP, DAO_HEART_BREAK_CAP, HEART_DEMON_P_CAP, VEIN_GRADES, VEIN_QI_MAX, BUILDING_KEYS, BUILDING_MAX, VEIN_TOTAL_CAP, VEIN_MIGRATION_THRESHOLD, VEIN_MIGRATION_TARGET, DEMON_RELATION_MIN, DEMON_RELATION_MAX, DEMON_HUMAN_ROLES, FACTION_HATCH_BY_RANK, factionHatchSpec, territoryBorderSegments, hatchSegmentsForTile, factionLabelLayout, demonCourtTerritoryMask, EPOCH_KINDS, EPOCH_MIN_YEARS, EPOCH_EXCEPTION_MIN_YEARS, EPOCH_HISTORY_CAP, MILESTONE_DEFS, TOWN_TIERS, TOWN_WELFARE_MIN, TOWN_WELFARE_MAX, TOWN_AWAKEN_MIN, TOWN_AWAKEN_MAX, CLIMATE_KINDS, CLIMATE_REGIONS, CLIMATE_DISASTERS, CLIMATE_MIN_YEARS, CLIMATE_STREAK_NEEDED, CLIMATE_HISTORY_CAP, CLIMATE_RECENT_CAP, CLIMATE_MAX_LOSS_FRAC, CLIMATE_MITIGATION_CAP, CLIMATE_AWAKEN_MIN, CLIMATE_AWAKEN_MAX, INFRA_KINDS, INFRA_MAX, INFRA_MITIGATION_CAP, INFRA_WELFARE_CAP, ACADEMY_MAX, EXAM_PERIOD, EXAM_WELFARE_CAP, EXAM_AWAKEN_MIN, EXAM_AWAKEN_MAX, TEMPLE_MAX, FAITH_WELFARE_CAP, FAITH_AWAKEN_MIN, FAITH_AWAKEN_MAX, FAITH_WISH_CAP, FAITH_MITIGATION_CAP, ESCORT_MAX, TRADE_ROUTE_CAP, TRADE_WELFARE_CAP, TRADE_AWAKEN_MIN, TRADE_AWAKEN_MAX, TRADE_CARGO_CAP, TRADE_ROB_MIN, TRADE_ROB_MAX, WORKSHOP_MAX, CRAFT_WELFARE_CAP, CRAFT_AWAKEN_MIN, CRAFT_AWAKEN_MAX, VIEW_SCALE_MIN, VIEW_SCALE_MAX, clampView, screenToWorld, zoomViewAt, isMajorBannerEvent, PENTATONIC_MAJOR, PENTATONIC_MINOR, BGM_ROOT_HZ, pentatonicFreq, bgmMoodFor, sfxForEventText, SFX_PRIORITY, INTERVENTION_PITCH, PREHISTORY_OPTIONS, PREHISTORY_DEFAULT, normalizePrehistoryYears, prehistoryStageLabel, prehistorySummary, settlePrehistory, DRAWER_PAGES, normalizeDrawerPage, truncateEventText, tickerEvents, GUIDE_STEPS, HANDBOOK_CATEGORIES, HANDBOOK_ENTRIES, HINT_DEFS, HINT_IDS, hintForState, normalizeGuideState, veteranGuideState, searchHandbook, REGION_MIN, REGION_MAX, REGION_ROOT_BIAS, REGION_ROOT_BIAS_CAP, REGION_TECHNIQUE_POOLS, MAP_LAYER_MODES, normalizeMapLayerMode, nextMapLayerMode, regionCountForLand, ASPIRATIONS, ASPIRATION_KEYS, ASPIRATION_SHIFT_COOLDOWN, LIFE_LOG_CAP, FALLEN_CAP, GOODS, GOOD_KEYS, ECON_PRICE_MIN, ECON_PRICE_MAX, ECON_ARB_GAP, ECON_ARB_YEAR_CAP, ECON_LOG_COOLDOWN, ECON_SHOCK_MAX, econClampPrice } = require('./game.js');
 
 const years = Number(process.argv[2] || 2000);
 const seed = process.argv[3] || 'test-seed';
@@ -3167,8 +3167,8 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
 /* Steam 工程批次 4：UX 外殼一級/二級分層（純函式） */
 {
   const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
-  check(DRAWER_PAGES.length === 7, '二級抽屜七分頁');
-  check(DRAWER_PAGES.map(p => p.key).join(',') === 'overview,sect,people,folk,hero,log,settings', '抽屜分頁順序（快捷鍵 1-7）');
+  check(DRAWER_PAGES.length === 8, '二級抽屜八分頁（批次 8 加手冊）');
+  check(DRAWER_PAGES.map(p => p.key).join(',') === 'overview,sect,people,folk,hero,log,handbook,settings', '抽屜分頁順序（快捷鍵 1-8）');
   check(normalizeDrawerPage('sect') === 'sect' && normalizeDrawerPage('nope') === null
     && normalizeDrawerPage(undefined) === null && normalizeDrawerPage(null) === null, '抽屜分頁正規化');
   check(truncateEventText('短文', 48) === '短文', 'ticker 短文不截斷');
@@ -3769,6 +3769,107 @@ assert(world.calamityMult('fight') >= 1 && world.calamityMult('war') >= 1
     aspInvariant(badLoaded, '畸形志向裁決後');
   }
   console.log('Steam 批次 7 通過（志向推導/轉志冷卻/行動封頂/年表與逝者入史上限/人物頁資料/舊存檔推導與 round-trip）');
+}
+
+/* Steam 改版工程批次 8：新手引導＋天道手冊＋情境提示（純資料/函式）。
+   引導/手冊/提示不進世界存檔：舊存檔載入年份/功德/人口/主角不變，
+   存檔字串不含 guide/handbook 欄位；老玩家 prefs 視為已完成引導。 */
+{
+  const check = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); process.exit(1); } };
+  // 引導步驟完整性：6 步、key 唯一、標題/內文非空、drawer 指向存在分頁
+  check(GUIDE_STEPS.length === 6, '引導 6 步');
+  check(new Set(GUIDE_STEPS.map(s => s.key)).size === 6, '引導 key 唯一');
+  check(GUIDE_STEPS.every(s => s.title && s.body && s.body.length >= 40),
+    '引導每步有標題與實質內文');
+  check(GUIDE_STEPS.every(s => s.drawer === null
+    || DRAWER_PAGES.some(p => p.key === s.drawer)), '引導 drawer 指向存在分頁');
+  check(GUIDE_STEPS[0].body.includes('天道') && GUIDE_STEPS.some(s => s.body.includes('靈雨'))
+    && GUIDE_STEPS.some(s => s.body.includes('主角'))
+    && GUIDE_STEPS[GUIDE_STEPS.length - 1].drawer === 'handbook',
+    '引導涵蓋角色/靈雨干預/主角/手冊指引');
+  // 手冊完整性：分類齊全、每類至少 2 條、條目欄位完整、cat 合法
+  check(HANDBOOK_CATEGORIES.length === 6, '手冊 6 分類');
+  check(HANDBOOK_ENTRIES.length >= 18, '手冊至少 18 條');
+  for (const c of HANDBOOK_CATEGORIES)
+    check(HANDBOOK_ENTRIES.filter(e => e.cat === c.key).length >= 2,
+      '手冊分類「' + c.label + '」至少 2 條');
+  check(HANDBOOK_ENTRIES.every(e => e.title && e.body && e.body.length >= 60
+    && HANDBOOK_CATEGORIES.some(c => c.key === e.cat)), '手冊條目欄位完整且分類合法');
+  check(new Set(HANDBOOK_ENTRIES.map(e => e.title)).size === HANDBOOK_ENTRIES.length,
+    '手冊標題唯一');
+  // 手冊關鍵系統覆蓋（與現行機制對應）
+  const allText = HANDBOOK_ENTRIES.map(e => e.title + e.body).join('');
+  for (const kw of ['境界', '金字塔', '宗門', '州郡', '物價', '業力', '主角',
+    '量劫', '紀元', '志向', '靈雨', '功德', '妖族王庭', '坊市'])
+    check(allText.includes(kw), '手冊涵蓋「' + kw + '」');
+  // 手冊搜尋：空查詢=全部、關鍵字命中、分類過濾、多詞 AND、查無回空
+  check(searchHandbook('').length === HANDBOOK_ENTRIES.length, '手冊空搜尋回全部');
+  check(searchHandbook('量劫').length >= 1
+    && searchHandbook('量劫').every(e => (e.title + e.body + e.kw).includes('量劫')),
+    '手冊關鍵字搜尋命中且不誤報');
+  check(searchHandbook('', 'heaven').every(e => e.cat === 'heaven')
+    && searchHandbook('', 'heaven').length >= 2, '手冊分類過濾');
+  check(searchHandbook('主角 聚寶仙盆').length >= 1
+    && searchHandbook('主角 不存在詞彙xyz').length === 0, '手冊多關鍵字 AND');
+  check(searchHandbook('', 'bogus-cat').length === HANDBOOK_ENTRIES.length,
+    '手冊未知分類視為全部');
+  // 情境提示：優先序（量劫預兆先）、已看不再出、無適用回 null
+  check(HINT_DEFS.length === 5 && HINT_IDS.length === 5, '情境提示 5 條');
+  check(hintForState({ calamityPhase: 'omen', sectCount: 3, merit: 200 }, {})
+    === 'calamity-omen', '量劫預兆提示優先');
+  check(hintForState({ sectCount: 1, merit: 10 }, {}) === 'first-sect',
+    '首個宗門提示');
+  check(hintForState({ merit: 40, hasProtagonist: false }, {}) === 'hero-ready'
+    && hintForState({ merit: 200, hasProtagonist: true }, {}) === null,
+    '主角提示依功德與是否已指定');
+  check(hintForState({ sectCount: 1 }, { 'first-sect': true }) === null,
+    '已看提示不再出現');
+  check(hintForState({}, {}) === null && hintForState(null, null) === null,
+    '無適用提示回 null 且不崩潰');
+  // 引導狀態正規化：畸形裁決、未知 hint id 剔除
+  check(normalizeGuideState(null).done === false
+    && normalizeGuideState('bogus').done === false
+    && normalizeGuideState({ done: 'yes' }).done === false, '引導狀態畸形裁決');
+  const norm = normalizeGuideState({ done: true,
+    hints: { 'first-sect': true, 'bogus-id': true, 'hero-ready': 'yes' } });
+  check(norm.done === true && norm.hints['first-sect'] === true
+    && !('bogus-id' in norm.hints) && !norm.hints['hero-ready'],
+    '引導狀態只保留已知已看提示');
+  // 老玩家預設：引導完成、提示全看過（不打擾續玩存檔）
+  const vet = veteranGuideState();
+  check(vet.done === true && HINT_IDS.every(id => vet.hints[id] === true),
+    '老玩家引導完成且提示全看過');
+  check(hintForState({ calamityPhase: 'omen', sectCount: 9, merit: 200,
+    demonCourt: true, ascendedCount: 3 }, vet.hints) === null,
+    '老玩家不再收到任何情境提示');
+  // 抽屜新增手冊分頁（快捷鍵 7），設定移至 8
+  check(DRAWER_PAGES.length === 8
+    && DRAWER_PAGES.map(p => p.key).join(',')
+      === 'overview,sect,people,folk,hero,log,handbook,settings',
+    '抽屜八分頁含手冊（快捷鍵 1-8）');
+  check(normalizeDrawerPage('handbook') === 'handbook', '手冊分頁正規化');
+  // 舊存檔不變性：引導/手冊不進世界存檔，載入不改年份/功德/人口/主角
+  {
+    const w = new World('guide-legacy');
+    for (let i = 0; i < 169; i++) w.tick();
+    w.merit = 200;
+    const popBefore = w.population();
+    const saveStr = w.toSaveString();
+    check(!saveStr.includes('"guide"') && !saveStr.includes('handbook')
+      && !saveStr.includes('新手引導'), '世界存檔不含引導/手冊欄位');
+    const loaded = World.deserialize(saveStr);
+    check(loaded && loaded.year === 169 && loaded.merit === 200
+      && loaded.population() === popBefore && loaded.basinOwner() === null,
+      '舊存檔載入不改年份/功德/人口/主角（批次 8）');
+    const rt = World.deserialize(loaded.toSaveString());
+    check(rt && rt.year === 169 && rt.merit === 200
+      && rt.population() === popBefore, '存檔 round-trip 不變（批次 8）');
+    for (let i = 0; i < 30; i++) rt.tick();
+    check(rt.year === 199 && rt.merit >= 0 && rt.merit <= 200,
+      '續玩 30 年正常（批次 8）');
+  }
+  console.log('Steam 批次 8 通過（引導 6 步/手冊 ' + HANDBOOK_ENTRIES.length
+    + ' 條 6 分類/搜尋/情境提示優先序與一次性/老玩家不打擾/舊存檔不變）');
 }
 
 console.log('ALL ASSERTIONS PASSED');

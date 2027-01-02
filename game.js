@@ -326,6 +326,7 @@ const DRAWER_PAGES=[
   {key:'folk',icon:'🏙',label:'凡人'},
   {key:'hero',icon:'⭐',label:'主角'},
   {key:'log',icon:'📜',label:'大事記'},
+  {key:'handbook',icon:'📖',label:'手冊'},
   {key:'settings',icon:'⚙',label:'設定'},
 ];
 function normalizeDrawerPage(v){
@@ -346,6 +347,141 @@ function tickerEvents(events,n){
     kind:e&&['major','good','bad'].includes(e.kind)?e.kind:'normal',
     text:truncateEventText(e&&e.text,52),
   }));
+}
+
+/* ============ Steam 改版工程批次 8：新手引導＋天道手冊（純資料/函式） ============
+   體驗層：首次啟動可跳過的非阻塞引導卡、天道手冊（遊戲內百科，
+   二級抽屜）、新系統首次出現時的一次性情境提示。全部為純資料與
+   純函式，不碰模擬狀態、不耗世界 RNG；完成/跳過/已看提示只存
+   UI prefs（localStorage 獨立 key），不進世界存檔——舊存檔的年份/
+   功德/人口/主角完全不受影響。手冊內容依現行機制撰寫（數值與
+   程式常數一致），不新增任何玩法。 */
+const GUIDE_STEPS=[
+  {key:'welcome',icon:'☯',title:'你是天道',
+   body:'這片大陸會自己運轉：凡人覺醒靈根、修士開宗立派、正魔交戰、妖族立庭。你不操作任何角色，而是俯瞰天下，在關鍵時刻以「天道功德」降下干預——或什麼都不做，看命運自行演化。',
+   drawer:null},
+  {key:'awaken',icon:'🌱',title:'看凡人覺醒',
+   body:'地圖上的亮點是修士，境界越高光芒越盛；凡人聚落會不斷有人覺醒靈根（雜靈根最常見，天靈根、混沌靈根萬中無一）。左下角事件流與📜大事記記錄天下第一次與重大變故，點開可搜尋編年史。',
+   drawer:'log'},
+  {key:'intervene',icon:'🌧',title:'天道干預與功德',
+   body:'底部五個干預消耗功德（上限 200，每年回復 2，里程碑與飛升另有回饋）：🌧降下靈雨 30（靈氣上升、凡人批量覺醒）、🌀開啟秘境 50、✨賜下機緣 40、🌿靈氣復甦 80、⚡降下天劫 60。賞善罰惡時成本會自動打折。先別急著花——看懂局勢再出手。',
+   drawer:null},
+  {key:'hero',icon:'⭐',title:'指定主角，或看宗門興衰',
+   body:'想親自護道一人：點左下角⭐主角卡，選一位凡人認主「聚寶仙盆」（40 功德），他將覺醒五行雜靈根、修煉速度 ×4，你還能賜機緣、護道、點化。也可以不指定——強者自會開宗立派，宗門領地以斜紋勢力範圍呈現在地圖上。',
+   drawer:'hero'},
+  {key:'controls',icon:'⏩',title:'時間與二級介面',
+   body:'左下控制時間：暫停、1×/5×/20×、推進一年。右側圖示欄是二級介面（快捷鍵 1–8）：總覽、宗門、人物、凡人、主角、大事記、手冊、設定——統計表都藏在那裡，一級畫面只留地圖與最要緊的事。地圖可滾輪縮放、拖曳平移，🗺按鈕切換勢力/州界圖層。',
+   drawer:null},
+  {key:'handbook',icon:'📖',title:'天道手冊',
+   body:'境界金字塔、宗門品階、州郡物價、業力因果、紀元量劫……所有系統都在📖天道手冊裡，隨時可查（快捷鍵 7），也能在手冊裡重播這份引導。現在，靜觀其變，或降下第一場靈雨吧。',
+   drawer:'handbook'},
+];
+/* 手冊分類（順序即分頁順序） */
+const HANDBOOK_CATEGORIES=[
+  {key:'intro',icon:'☯',label:'入門'},
+  {key:'cultivation',icon:'🧘',label:'修煉'},
+  {key:'sect',icon:'🏯',label:'宗門勢力'},
+  {key:'world',icon:'🗺',label:'天下'},
+  {key:'people',icon:'👥',label:'人物'},
+  {key:'heaven',icon:'⚡',label:'天道'},
+];
+/* 手冊條目：cat 對應分類、kw 為搜尋關鍵字（標題/內文亦可搜）。
+   內文數值皆依現行常數：功德上限 200/年回 2、干預成本、主角 40
+   功德×4、州 12–20、貨價 0.4–3.5 倍、套利價差 1.75 等。 */
+const HANDBOOK_ENTRIES=[
+  {cat:'intro',icon:'☯',title:'你的角色：天道',kw:'天道 角色 目標 玩法 功德',
+   body:'你不扮演任何修士，而是天道本身。世界每一年自行演化：凡人出生與覺醒、修士修煉突破、宗門擴張交戰、王朝與坊市興衰。你唯一的主動手段是消耗「天道功德」干預（上限 200，每年回復 2；天下第一次里程碑、飛升、誅惡另有回饋），以及指定一位主角親自護道。沒有勝負條件——看一個修真文明能走到哪一步，就是玩法。'},
+  {cat:'intro',icon:'🖥',title:'介面與操作',kw:'介面 操作 快捷鍵 速度 圖層 縮放 全螢幕 存檔 種子',
+   body:'一級畫面：頂欄核心統計（紀年/人口/修士/靈氣/量劫/功德）、地圖、左下主角卡與事件流、底部時間與干預。右側圖示欄為二級抽屜（快捷鍵 1–8：總覽/宗門/人物/凡人/主角/大事記/手冊/設定），統計表都在抽屜裡。時間可暫停、1×/5×/20×、推進一年；地圖滾輪縮放、拖曳平移、雙擊放大，🗺切換勢力/州界圖層，⛶全螢幕。世界每 25 年自動存檔、重新整理自動續玩；⚙設定可換種子重塑天地（新世界預設先預演 300 年史前史）、複製分享連結、調整通知與音訊。'},
+  {cat:'cultivation',icon:'🪜',title:'境界天梯與金字塔',kw:'境界 煉氣 築基 金丹 元嬰 化神 渡劫 飛升 混元 金字塔 突破 天劫',
+   body:'凡人→煉氣→築基→金丹→元嬰→化神→煉虛→合體→大乘→渡劫→真仙→金仙→太乙金仙→大羅金仙→準聖→聖人→混元聖人。低境界人數龐大、高境界鳳毛麟角，形成金字塔：無名弟子以聚合層計入底座，具名修士逐人模擬。境界越高壽元越長（煉氣 140 年、金丹 600 年、化神 2400 年……），突破所需歲月也越久；金丹起突破引天劫，渡劫期以上方有資格引動飛升天劫，飛升者入上界（仍可能降仙緣、托夢，甚至隕落傳回噩耗）。📊總覽的境界天梯可看現存與歷代累計。'},
+  {cat:'cultivation',icon:'🌱',title:'靈根、體質與覺醒',kw:'靈根 覺醒 天靈根 混沌 雜靈根 體質 氣運之子',
+   body:'凡人覺醒時依權重得靈根：雜靈根最常見（約 46%），三靈根、雙靈根次之，地靈根、天靈根稀有，變異靈根（雷/冰/風/暗/光）與混沌靈根（約 0.05%）萬中無一；靈根品階決定修煉速度倍率（雜靈根 0.55× 至混沌靈根 4.2×），五行屬性受所在州稟賦輕微影響。少數人另具特殊體質（先天道體、荒古聖體等）再加倍率。偶有「氣運之子」降生，氣運遠超常人，是時代的主角候選。靈氣越濃、民生越好，覺醒與突破越容易。'},
+  {cat:'cultivation',icon:'🧘',title:'道心、心魔與閉關',kw:'道心 心魔 閉關 瓶頸 悟道 頓悟',
+   body:'具名修士有道心與瓶頸（皆 0–100）：瓶頸鬱結拖慢衝關，道心堅定則突破與渡劫較順；衝關時可能引發心魔劫。修士會自行閉關悟道（最長 30 年必出關，閉關修煉較快），頓悟可消瓶頸。👥人物抽屜「閉關悟道」列閉關中修士與道心榜；點任一修士可開人物頁看其道心/瓶頸。'},
+  {cat:'cultivation',icon:'📜',title:'功法傳承',kw:'功法 藏經閣 黃階 玄階 地階 天階 仙階 鎮宗 失傳',
+   body:'功法分黃<玄<地<天<仙五階，宗門藏經閣底蘊越深、鎮宗功法品階越高，弟子修煉越快（加成有上限）。功法來自秘境、遺跡、飛升傳承與州地傾向；宗門覆滅時功法可能失傳或化作遺落玉簡待有緣人。🏯宗門抽屜「功法傳承」可查各宗底蘊與鎮宗功法。'},
+  {cat:'sect',icon:'🏯',title:'宗門、品階與領地',kw:'宗門 品階 小宗門 大宗門 聖地 道統 領地 勢力 護宗大陣 滅門 分裂',
+   body:'強者開宗立派，宗門招收弟子、擴張領地（地圖斜紋勢力範圍，紋越密品階越高，旗幟為山門）、爭奪靈脈與資源，也會結盟、結仇、宣戰、滅門或內鬥分裂。依綜合實力分小宗門→大宗門→聖地→道統（魔道對應小魔門→大魔宗→魔道聖地→魔道至尊，同陣營道統至多一席，晉升/跌落有遲滯帶不年年跳動）。護宗大陣最高 Lv.10，護山門亦減災。遠距飛地需有洞天/高品靈脈錨點，否則逐年叛離。點🏯宗門榜或地圖領地可高亮該勢力。'},
+  {cat:'sect',icon:'🐉',title:'靈脈洞天與建築',kw:'靈脈 洞天福地 龍脈 藥園 煉丹房 藏經閣 演武場 聚靈陣 資源戰',
+   body:'天下靈脈分下品至龍脈五階，靈氣 0–100，開採衰減、休養恢復，約每 120 年靈氣潮汐復甦一批；無龍脈時最佳靈脈山可能喚醒龍脈。洞天福地可開發建築：藥園、煉丹房、藏經閣、演武場、聚靈陣（各 Lv.0–5），提升丹藥產出、修煉與戰力（皆封頂）。宗門為靈脈洞天發動資源戰是常態。'},
+  {cat:'sect',icon:'🐺',title:'妖族與王庭',kw:'妖王 妖族 王庭 妖皇 化形 護宗靈獸 獸潮 人妖關係',
+   body:'妖獸巢穴孕育妖王（結丹大妖至合體妖聖），妖王盤踞領地、積蓄靈石，偶發獸潮衝擊城鎮。強妖足夠多時立「妖族王庭」：妖皇統諸侯，威望隨實力起伏，衰弱即崩解；部分妖王化形為人（客卿/散修/細作/使者），或被宗門收服為護宗靈獸。人妖關係 -100（血戰）至 100（互市親善），影響獸潮與商路安全。地圖紫紅虛線為王庭勢力。'},
+  {cat:'sect',icon:'🤝',title:'恩怨、同盟與大比秘境',kw:'恩怨 結仇 同盟 追殺令 宗門大比 秘境 氣運之子',
+   body:'修士與宗門之間會結仇、同盟、背盟、聯姻、賠償，血仇可下追殺令，宿怨能引爆宗門大戰。每 50 年一屆宗門大比，年輕天驕揚名（👥天驕榜）；秘境不定期開啟（或由天道花 50 功德開啟），入內者得機緣、法寶、丹藥與功法玉簡，也可能隕落其中。🏯宗門抽屜「恩怨錄/風雲際會」可查。'},
+  {cat:'world',icon:'🗺',title:'州郡劃分',kw:'州郡 州界 州性格 州府 特產 靈氣稟賦',
+   body:'大陸劃為 12–20 州，由種子與地形確定性生成：每州有性格（如劍修、丹修、御獸、散修商會）、靈氣稟賦、偏好靈根屬性與功法傾向、特產貨物；州府隨城鎮興衰遷移，主導宗門依領地判定。🗺圖層切到「州界」看淡色填色與州名，懸停地圖看所屬州；🏙凡人抽屜「州郡劃分」列各州詳情。州稟賦只輕微偏靈根屬性分布，不改變境界金字塔。'},
+  {cat:'world',icon:'📈',title:'坊市經濟與各州物價',kw:'坊市 經濟 物價 供需 商隊 套利 靈石 丹藥 法寶 糧食',
+   body:'八種貨物（靈草/丹藥/法寶/礦材/糧食/符籙/妖丹/靈石）各州供需定價，價格為平常價 0.4–3.5 倍：特產州貨賤、缺貨州貨貴，戰亂/獸潮/饑荒/量劫/天時會推高戰備與民生貨價。價差達 1.75 倍時商隊沿商路套利搬運（真實轉移庫存與靈石、零和封頂），價差隨之收窄。宗門收入依山門州貨價結算（倍率夾界、總量約中性）。🏯宗門抽屜「坊市經濟」看八貨均價、富宗榜與逐州貴賤。'},
+  {cat:'world',icon:'🏙',title:'凡人城鎮與民生',kw:'城鎮 郡縣 王都 民生 民怨 糧倉 王朝 書院 科舉 香火 鏢局 工坊 水利',
+   body:'30 處聚落依人口分村莊→鎮→縣城→郡城，王都唯一（最大郡城定都/遷都），王朝國力隨歲月漂移更替。每處有民生/民怨/糧倉（0–100）：民生好則人口成長、弟子流入多；饑荒與民變有封頂損失。凡人自建水利/義倉/醫館/驛路、書院（每 3 年科舉）、廟宇香火（正道得供奉、魔道淫祠聚願力）、鏢局商路（至多 24 條）與百工工坊，效應皆小幅封頂。🏙凡人抽屜可查天下大城與民怨沸騰之地。'},
+  {cat:'world',icon:'🌦',title:'天時四季與災害',kw:'天時 四季 旱災 洪澇 蝗災 疫病 豐年 災年',
+   body:'天下天時在風調雨順/四季如常/久旱/霪雨/嚴寒/酷暑間遲滯轉換（不年年跳動），效應依北境/南疆/西陲/東陲/中原分區放大：旱傷北方、澇傷南方。旱澇蝗疫單次人口損失封頂 1.5%，護宗大陣、職業與凡人設施合計減災封頂 55%。豐年糧倉漸實、弟子流入微增。🏙凡人抽屜「天時四季」列分區與近十年災害。'},
+  {cat:'people',icon:'👥',title:'人物頁、志向與性格',kw:'人物頁 志向 求道 求財 復仇 護族 奪寶 揚名 性格 釘選 生平年表',
+   body:'煉氣以上具名修士各有一志向：求道☯/求財💰/復仇🗡/護族🏮/奪寶✦/揚名🏆，依道心、業力、氣運、仇怨、道侶兒女等際遇推導，際遇大變時可能轉志（有遲滯與冷卻，不逐年翻覆）。築基以上每年約 18% 依志向自主行動（求道閉關、求財隨商隊、復仇磨劍……效果小幅封頂）。點強者榜/天驕榜任一修士開人物頁：志向性格、師承道侶兒女、仇怨連結、生平年表（上限 40 筆）；可釘選追蹤（上限 12 人，存 UI 偏好不進世界存檔）。逝者入史保留志向與享年。'},
+  {cat:'people',icon:'💞',title:'道侶、世家與師徒',kw:'道侶 兒女 世家 師徒 掌門 長老會 凝聚力 傳承',
+   body:'修士結道侶（大比相識、秘境共患難、師門聯姻等途徑）、生兒女（境界越高越難孕育、子嗣天賦越好），累世成修真世家（小族→修真世家→名門世家→聖族）。師徒傳承：師尊親傳弟子有上限、傳功加成封頂 +6%；宗門內政有掌門、長老會（至多 5 人）、凝聚力與門規，掌門飛升/隕落時繼承爭議由內政裁決。👥人物抽屜可查世家榜、著名道侶、名師榜與掌門長老。'},
+  {cat:'people',icon:'☯',title:'業力因果',kw:'業力 善業 惡業 功德榜 因果報應 天劫 飛升',
+   body:'每位修士累計善業與惡業（雙軌、封頂、逐年緩慢消散）：行善積功德、作惡結業障。淨業力影響突破、渡劫與飛升（功德圓滿飛升順，業障纏身天門難開），也影響天道干預成本——賜機緣優先積善者且打折，天劫優先劈惡業滔天者且打折，誅惡另有功德回饋。👥人物抽屜「業力榜」看功德榜與惡業榜；頂欄總覽有天道平衡（善-惡業）。'},
+  {cat:'heaven',icon:'🌧',title:'五大天道干預',kw:'干預 靈雨 秘境 機緣 靈氣復甦 天劫 成本 功德',
+   body:'底部五鈕（成本依因果打折，鈕上即時顯示）：🌧降下靈雨 30——靈氣 +0.3，5–35 歲凡人約一成當場覺醒，量劫預兆期可延緩爆發，香火鼎盛時更便宜。🌀開啟秘境 50——16 名修士入上古秘境爭機緣（有隕落風險）。✨賜下機緣 40——優先積善者，靈根蛻變混沌天靈根並得特殊體質。🌿靈氣復甦 80——靈氣 +0.55、靈脈齊鳴，量劫預兆期削弱乃至化解、進行中可提前平息。⚡降下天劫 60——劈惡業最重者（無則最強者），誅惡回饋 25 功德，倖存者業障大減、修為精進。'},
+  {cat:'heaven',icon:'⭐',title:'主角與聚寶仙盆',kw:'主角 聚寶仙盆 認主 靈石 煉化 機緣傾向 護道 點化 改運',
+   body:'⭐主角抽屜選一位凡人認主聚寶仙盆（40 功德）：覺醒五行雜靈根、修煉速度 ×4（地圖金圈標示），直到隕落或飛升才能另選傳人。仙盆每年生 1 枚下品靈石、每存 10 枚多生 1 枚（上限 100）；煉化 30 枚增本境 25% 修為、瓶頸 -10，修為滿立即衝關（仍有隕落風險）；存量達 60 枚後每年 8% 引強者奪走 30 枚。主角預設依性情/氣運/業力/道心與你設定的機緣傾向自行選機緣（功法/丹藥/靈獸/道侶/秘境/煉化/閉關），可關閉改手動。另有六種主角干預（賜機緣 35/降考驗 25/護道 45/點化 30/改運 30/傳音指引 15，皆有冷卻）。'},
+  {cat:'heaven',icon:'☄',title:'紀元與天地量劫',kw:'紀元 史官編年 里程碑 量劫 預兆 靈氣衰退 魔道崛起 獸潮 正魔大戰',
+   body:'史官依靈氣、王庭、正魔勢力、王朝、坊市判定天下紀元（靈氣盛世/末法寒冬/妖族鼎盛/正道昌隆/魔焰滔天/凡塵盛世/群雄並起），更替有遲滯（一般至少 60 年）；「天下第一次」里程碑（首個宗門、首位金丹、首個道統、首位飛升……）各給一次性功德。天地量劫四種（靈氣衰退/魔道崛起/獸潮大爆發/正魔大戰加劇）先有預兆期：🌧靈雨延緩、🌿靈氣復甦削弱乃至化解；爆發後死亡與衝突上升、靈氣下降，🌿可提前平息。📊總覽看紀元編年與量劫狀態，頂欄量劫欄即時警示。'},
+];
+/* 情境提示：新系統首次出現時的一次性非阻塞提示。
+   hintForState(state,seen) 為純函式：state 為世界摘要、seen 為已看
+   id 集合（物件），回傳第一個適用且未看的提示 id，否則 null。
+   順序即優先序：量劫預兆最要緊（有應對窗口），其餘依出現時機。 */
+const HINT_DEFS=[
+  {id:'calamity-omen',icon:'☄',text:'天地量劫預兆已現！預兆期降🌧靈雨可延緩爆發，🌿靈氣復甦可削弱乃至化解（📊總覽看量劫狀態）。'},
+  {id:'first-sect',icon:'🏯',text:'首個宗門已立！地圖斜紋是宗門勢力範圍，🏯宗門抽屜看品階、領地與弟子。'},
+  {id:'hero-ready',icon:'⭐',text:'功德已夠指定主角（40）：點左下⭐主角卡，選一位凡人認主聚寶仙盆親自護道——或繼續俯瞰天下。'},
+  {id:'demon-court',icon:'🐺',text:'妖族王庭已立！紫紅虛線是王庭勢力，🏯宗門抽屜「妖族王庭」看妖皇諸侯與人妖關係。'},
+  {id:'first-ascension',icon:'🌌',text:'首位飛升者破空而去！📊總覽「飛升上界」看飛升榜，上界仙人偶爾降仙緣回饋下界。'},
+];
+const HINT_IDS=HINT_DEFS.map(h=>h.id);
+function hintForState(state,seen){
+  const s=state||{},done=seen||{};
+  const applicable={
+    'calamity-omen':s.calamityPhase==='omen',
+    'first-sect':(s.sectCount||0)>0,
+    'hero-ready':(s.merit||0)>=40&&!s.hasProtagonist,
+    'demon-court':!!s.demonCourt,
+    'first-ascension':(s.ascendedCount||0)>0,
+  };
+  for(const h of HINT_DEFS)
+    if(applicable[h.id]&&!done[h.id])return h.id;
+  return null;
+}
+/* 引導/提示狀態正規化：畸形輸入一律安全裁決，不崩潰。
+   回傳 {done:boolean,hints:{id:true}}，hints 只保留已知 id。 */
+function normalizeGuideState(v){
+  const out={done:false,hints:{}};
+  if(!v||typeof v!=='object')return out;
+  out.done=v.done===true;
+  if(v.hints&&typeof v.hints==='object')
+    for(const id of HINT_IDS)if(v.hints[id]===true)out.hints[id]=true;
+  return out;
+}
+/* 老玩家預設：批次 8 前已有 UI prefs 者視為已完成引導、提示全看過，
+   不打擾續玩存檔；全新玩家（無 prefs）才從引導開始。 */
+function veteranGuideState(){
+  const hints={};for(const id of HINT_IDS)hints[id]=true;
+  return {done:true,hints};
+}
+/* 手冊搜尋（純函式）：query 空白分隔多關鍵字 AND 比對標題/內文/kw，
+   cat 指定分類（null/未知=全部）。回傳符合條目陣列（原順序）。 */
+function searchHandbook(query,cat){
+  const terms=String(query||'').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const catOk=HANDBOOK_CATEGORIES.some(c=>c.key===cat)?cat:null;
+  return HANDBOOK_ENTRIES.filter(e=>{
+    if(catOk&&e.cat!==catOk)return false;
+    if(!terms.length)return true;
+    const hay=(e.title+' '+e.body+' '+(e.kw||'')).toLowerCase();
+    return terms.every(t=>hay.includes(t));
+  });
 }
 
 /* ============ Steam 改版工程批次 5：區域層・州郡劃分（純函式部分） ============
@@ -9730,7 +9866,7 @@ aspirationActions:0,aspirationShifts:0,aspirationActionsByKind:{}},w.stats);
 
 /* ============ Node 測試匯出 ============ */
 if(typeof module!=='undefined'&&module.exports){
-  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents,REGION_MIN,REGION_MAX,REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP,REGION_TECHNIQUE_POOLS,MAP_LAYER_MODES,normalizeMapLayerMode,nextMapLayerMode,regionCountForLand,ASPIRATIONS,ASPIRATION_KEYS,ASPIRATION_SHIFT_COOLDOWN,ASPIRATION_SHIFT_MARGIN,LIFE_LOG_CAP,FALLEN_CAP,ASPIRATION_ACTION_P,GOODS,GOOD_KEYS,ECON_PRICE_MIN,ECON_PRICE_MAX,ECON_ARB_GAP,ECON_ARB_YEAR_CAP,ECON_LOG_COOLDOWN,ECON_SHOCK_MAX,ECON_KIND_SUPPLY,econClampPrice};
+  module.exports={World,REALMS,TERRAINS,RESOURCES,DEATH_CAUSES,TECHNIQUE_GRADES,DEMON_TIERS,W,H,SAVE_VERSION,CALAMITY_KINDS,SECT_RANKS,SECT_RANK_UP,SECT_RANK_DOWN,ARRAY_MAX,PARTNER_ORIGINS,FERTILITY_BY_REALM,CLAN_TIERS,MAX_ELDERS,MAX_SECTS_SPLIT,MASTER_BONUS_CAP,MASTER_ORIGINS,DAO_HEART_DEFAULT,SECLUSION_MAX_YEARS,SECLUSION_RATE_BONUS,BOTTLENECK_PENALTY_CAP,BOTTLENECK_BONUS_CAP,DAO_HEART_BREAK_CAP,DAO_HEART_TRIB_CAP,HEART_DEMON_P_CAP,VEIN_GRADES,VEIN_QI_MAX,BUILDING_TYPES,BUILDING_KEYS,BUILDING_MAX,VEIN_REVIVAL_PERIOD,VEIN_TOTAL_CAP,VEIN_MIGRATION_THRESHOLD,VEIN_MIGRATION_TARGET,DEMON_COURT_MIN_KINGS,DEMON_COURT_MIN_TIER_SUM,DEMON_RELATION_MIN,DEMON_RELATION_MAX,DEMON_HUMAN_ROLES,FACTION_HATCH_BY_RANK,factionHatchSpec,territoryBorderSegments,hatchSegmentsForTile,factionLabelLayout,demonCourtTerritoryMask,BASIN_OPPORTUNITIES,BASIN_INTERVENTIONS,BASIN_PERSONALITIES,ENCLAVE_ANCHOR_MIN,EPOCH_KINDS,EPOCH_MIN_YEARS,EPOCH_EXCEPTION_MIN_YEARS,EPOCH_EVAL_INTERVAL,EPOCH_STREAK_NEEDED,EPOCH_HISTORY_CAP,MILESTONE_DEFS,TOWN_TIERS,TOWN_WELFARE_MIN,TOWN_WELFARE_MAX,TOWN_AWAKEN_MIN,TOWN_AWAKEN_MAX,CLIMATE_KINDS,CLIMATE_REGIONS,CLIMATE_DISASTERS,CLIMATE_MIN_YEARS,CLIMATE_STREAK_NEEDED,CLIMATE_HISTORY_CAP,CLIMATE_RECENT_CAP,CLIMATE_MAX_LOSS_FRAC,CLIMATE_MITIGATION_CAP,CLIMATE_AWAKEN_MIN,CLIMATE_AWAKEN_MAX,INFRA_KINDS,INFRA_MAX,INFRA_MITIGATION_CAP,INFRA_WELFARE_CAP,ACADEMY_MAX,EXAM_PERIOD,EXAM_WELFARE_CAP,EXAM_AWAKEN_MIN,EXAM_AWAKEN_MAX,TEMPLE_MAX,FAITH_WELFARE_CAP,FAITH_AWAKEN_MIN,FAITH_AWAKEN_MAX,FAITH_WISH_CAP,FAITH_MITIGATION_CAP,ESCORT_MAX,TRADE_ROUTE_CAP,TRADE_WELFARE_CAP,TRADE_AWAKEN_MIN,TRADE_AWAKEN_MAX,TRADE_CARGO_CAP,TRADE_ROB_MIN,TRADE_ROB_MAX,WORKSHOP_MAX,CRAFT_WELFARE_CAP,CRAFT_AWAKEN_MIN,CRAFT_AWAKEN_MAX,VIEW_SCALE_MIN,VIEW_SCALE_MAX,clampView,screenToWorld,zoomViewAt,MAJOR_BANNER_KEYWORDS,isMajorBannerEvent,PENTATONIC_MAJOR,PENTATONIC_MINOR,BGM_ROOT_HZ,pentatonicFreq,bgmMoodFor,sfxForEventText,SFX_PRIORITY,INTERVENTION_PITCH,PREHISTORY_OPTIONS,PREHISTORY_DEFAULT,normalizePrehistoryYears,prehistoryStageLabel,prehistorySummary,settlePrehistory,DRAWER_PAGES,normalizeDrawerPage,truncateEventText,tickerEvents,GUIDE_STEPS,HANDBOOK_CATEGORIES,HANDBOOK_ENTRIES,HINT_DEFS,HINT_IDS,hintForState,normalizeGuideState,veteranGuideState,searchHandbook,REGION_MIN,REGION_MAX,REGION_ROOT_BIAS,REGION_ROOT_BIAS_CAP,REGION_TECHNIQUE_POOLS,MAP_LAYER_MODES,normalizeMapLayerMode,nextMapLayerMode,regionCountForLand,ASPIRATIONS,ASPIRATION_KEYS,ASPIRATION_SHIFT_COOLDOWN,ASPIRATION_SHIFT_MARGIN,LIFE_LOG_CAP,FALLEN_CAP,ASPIRATION_ACTION_P,GOODS,GOOD_KEYS,ECON_PRICE_MIN,ECON_PRICE_MAX,ECON_ARB_GAP,ECON_ARB_YEAR_CAP,ECON_LOG_COOLDOWN,ECON_SHOCK_MAX,ECON_KIND_SUPPLY,econClampPrice};
 }
 
 /* ============ 瀏覽器 UI ============ */
@@ -9750,7 +9886,8 @@ if(typeof document!=='undefined'){
   /* 重大事件通知偏好：獨立 localStorage key，不進世界存檔。 */
   const UI_PREFS_KEY='xiuzhen-simulator-ui-prefs-v1';
   let uiPrefs={banner:true,bannerPause:false,audioMuted:false,bgm:true,sfx:true,volume:0.7,
-    prehistory:PREHISTORY_DEFAULT,drawer:null,mapLayer:'faction',pinnedPersons:[]};
+    prehistory:PREHISTORY_DEFAULT,drawer:null,mapLayer:'faction',pinnedPersons:[],
+    guide:{done:false,hints:{}}};
   try{
     const raw=localStorage.getItem(UI_PREFS_KEY);
     if(raw){const parsed=JSON.parse(raw);
@@ -9762,7 +9899,10 @@ if(typeof document!=='undefined'){
         mapLayer:normalizeMapLayerMode(parsed.mapLayer),
         pinnedPersons:Array.isArray(parsed.pinnedPersons)
           ?parsed.pinnedPersons.filter(x=>x&&typeof x.seed==='string'
-            &&Number.isFinite(x.id)&&typeof x.name==='string').slice(0,12):[]};}
+            &&Number.isFinite(x.id)&&typeof x.name==='string').slice(0,12):[],
+        // 批次 8 前已有 prefs 者為老玩家：引導視為完成、提示全看過，不打擾續玩
+        guide:parsed.guide!==undefined?normalizeGuideState(parsed.guide)
+          :veteranGuideState()};}
 
   }catch(e){/* 偏好讀取失敗用預設 */}
   function saveUiPrefs(){try{localStorage.setItem(UI_PREFS_KEY,JSON.stringify(uiPrefs));}catch(e){}}
@@ -11483,12 +11623,117 @@ const daoEl=$('dao-stats');
   if(tickerEl)tickerEl.onclick=()=>setDrawer('log');
   setDrawer(uiPrefs.drawer); // 還原上次抽屜狀態（預設關閉）
 
+  /* ============ Steam 批次 8：新手引導＋天道手冊＋情境提示 ============
+     引導卡非阻塞（不暫停世界、不花功德、不選主角），完成/跳過與
+     提示已看狀態只存 uiPrefs.guide（獨立 localStorage key），不進
+     世界存檔。手冊為二級抽屜分頁，內容來自 HANDBOOK_ENTRIES。 */
+  let guideStep=-1; // -1=未顯示
+  function finishGuide(){
+    guideStep=-1;
+    const card=$('guide-card');if(card)card.hidden=true;
+    uiPrefs.guide.done=true;saveUiPrefs();
+  }
+  function renderGuide(){
+    const card=$('guide-card');if(!card||guideStep<0)return;
+    const step=GUIDE_STEPS[guideStep],last=guideStep===GUIDE_STEPS.length-1;
+    card.hidden=false;
+    $('guide-progress').textContent='新手引導 '+(guideStep+1)+' / '+GUIDE_STEPS.length;
+    $('guide-title').textContent=step.icon+' '+step.title;
+    $('guide-body').textContent=step.body;
+    $('guide-prev').disabled=guideStep===0;
+    $('guide-next').textContent=last?'開始俯瞰天下 ✓':'下一步 →';
+    const openBtn=$('guide-open');
+    if(step.drawer){
+      const def=DRAWER_PAGES.find(p=>p.key===step.drawer);
+      openBtn.hidden=false;
+      openBtn.textContent='打開'+(def?def.icon+def.label:'')+'看看';
+      openBtn.onclick=()=>setDrawer(step.drawer);
+    }else openBtn.hidden=true;
+  }
+  function startGuide(){guideStep=0;renderGuide();}
+  function maybeShowGuide(){if(!uiPrefs.guide.done&&guideStep<0)startGuide();}
+  const guideNext=$('guide-next'),guidePrev=$('guide-prev'),guideSkip=$('guide-skip');
+  if(guideNext)guideNext.onclick=()=>{
+    if(guideStep>=GUIDE_STEPS.length-1)finishGuide();
+    else{guideStep++;renderGuide();}
+  };
+  if(guidePrev)guidePrev.onclick=()=>{if(guideStep>0){guideStep--;renderGuide();}};
+  if(guideSkip)guideSkip.onclick=finishGuide;
+  /* 天道手冊：分類分頁＋關鍵字搜尋，靜態內容渲染一次即可。 */
+  let handbookCat=null;
+  function renderHandbook(){
+    const tabs=$('handbook-tabs'),list=$('handbook-list'),q=$('handbook-query');
+    if(!tabs||!list)return;
+    tabs.replaceChildren(...[{key:null,icon:'📖',label:'全部'},...HANDBOOK_CATEGORIES]
+      .map(c=>{
+        const b=document.createElement('button');
+        b.className='btn handbook-tab'+(handbookCat===c.key?' active':'');
+        b.textContent=c.icon+' '+c.label;
+        b.setAttribute('aria-pressed',String(handbookCat===c.key));
+        b.onclick=()=>{handbookCat=c.key;renderHandbook();};
+        return b;
+      }));
+    const entries=searchHandbook(q?q.value:'',handbookCat);
+    const count=$('handbook-count');
+    if(count)count.textContent=entries.length
+      ?'共 '+entries.length+' 條（點分類或輸入關鍵字篩選）'
+      :'查無此條——換個關鍵字試試（如：量劫、物價、主角）。';
+    list.replaceChildren(...entries.map(e=>{
+      const sec=document.createElement('section');
+      sec.className='handbook-entry';
+      const h=document.createElement('h3');
+      const cat=HANDBOOK_CATEGORIES.find(c=>c.key===e.cat);
+      h.textContent=e.icon+' '+e.title;
+      const tag=document.createElement('small');
+      tag.textContent=' '+(cat?cat.icon+cat.label:'');
+      h.appendChild(tag);
+      const p=document.createElement('p');p.textContent=e.body;
+      sec.append(h,p);
+      return sec;
+    }));
+  }
+  const handbookQuery=$('handbook-query');
+  if(handbookQuery)handbookQuery.addEventListener('input',renderHandbook);
+  const guideReplay=$('btn-guide-replay');
+  if(guideReplay)guideReplay.onclick=()=>{setDrawer(null);startGuide();};
+  renderHandbook();
+  /* 情境提示：新系統首次出現時一次性 toast（非阻塞、自動消失）。
+     只在引導完成後檢查；老玩家 hints 預設全看過，不會被打擾。 */
+  let hintTimer=null,hintShowing=null;
+  function dismissHint(){
+    const el=$('hint-toast');if(el)el.hidden=true;
+    hintShowing=null;
+    if(hintTimer){clearTimeout(hintTimer);hintTimer=null;}
+  }
+  function checkHints(){
+    if(!uiPrefs.guide.done||guideStep>=0||hintShowing||prehistoryRunning)return;
+    const id=hintForState({
+      calamityPhase:world.calamity?world.calamity.phase:null,
+      sectCount:world.sects.length,
+      merit:world.merit,
+      hasProtagonist:!!world.basinOwner(),
+      ascendedCount:world.ascended?world.ascended.length:0,
+      demonCourt:!!world.demonCourt,
+    },uiPrefs.guide.hints);
+    if(!id)return;
+    const def=HINT_DEFS.find(h=>h.id===id),el=$('hint-toast');
+    if(!def||!el)return;
+    uiPrefs.guide.hints[id]=true;saveUiPrefs(); // 先標記已看，確保只出現一次
+    hintShowing=id;
+    $('hint-text').textContent=def.icon+' '+def.text;
+    el.hidden=false;
+    hintTimer=setTimeout(dismissHint,14000);
+  }
+  const hintClose=$('hint-close');
+  if(hintClose)hintClose.onclick=dismissHint;
+
   function refresh(){draw();renderPanels();renderShell()}
   function step(n){
     if(prehistoryRunning)return;
     const prevYear=world.year;
     for(let i=0;i<n;i++)world.tick();
     refresh();
+    checkHints();
     checkMajorBanners(prevYear);
     updateBgmMood();
     if(!autosavePaused&&Math.floor(world.year/25)>Math.floor(prevYear/25))saveWorld(false);
@@ -11673,7 +11918,7 @@ const daoEl=$('dao-stats');
     if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||(ev.target&&ev.target.isContentEditable))return;
     const cx=canvas.width/2,cy=canvas.height/2,pan=48;
     if(ev.key==='Escape'){if(drawerPage){setDrawer(null);ev.preventDefault();}return;}
-    if(/^[1-7]$/.test(ev.key)){toggleDrawer(DRAWER_PAGES[Number(ev.key)-1].key);ev.preventDefault();return;}
+    if(/^[1-8]$/.test(ev.key)){toggleDrawer(DRAWER_PAGES[Number(ev.key)-1].key);ev.preventDefault();return;}
     if(ev.key==='+'||ev.key==='=')setView(zoomViewAt(view,cx,cy,1.25,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
     else if(ev.key==='-'||ev.key==='_')setView(zoomViewAt(view,cx,cy,1/1.25,canvas.width,canvas.height,WORLD_PX_W,WORLD_PX_H));
     else if(ev.key==='0'){resetView();return;}
@@ -11796,6 +12041,7 @@ const here=world.agents.filter(a=>a.alive&&a.realm>=1&&a.x===x&&a.y===y)
         ?'🌍 已以分享種子「'+world.seed+'」預演 '+uiPrefs.prehistory
           +' 年開局（自動存檔暫停，以免覆蓋你原有存檔；按💾存檔即覆蓋）'
         :'📜 史前史 '+uiPrefs.prehistory+' 年預演完成，天道接手第 '+world.year+' 年');
+      maybeShowGuide(); // 預演結束才出引導，不與 overlay 搶畫面
     });
-  }else schedule();
+  }else{schedule();maybeShowGuide();}
 }

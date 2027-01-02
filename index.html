@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>修真大陸模擬器 — 天道視角</title>
-<link rel="stylesheet" href="style.css?v=20270101-steam7">
+<link rel="stylesheet" href="style.css?v=20270102-steam8">
 </head>
 <body class="app-shell">
 <header class="topbar">
@@ -32,6 +32,22 @@
       </div>
           <div id="event-ticker" class="event-ticker" title="開啟大事記"></div>
       <button id="hero-card" class="hero-card" title="開啟主角頁"></button>
+      <div id="guide-card" class="guide-card" hidden role="dialog" aria-label="新手引導">
+        <div class="guide-progress" id="guide-progress"></div>
+        <h2 id="guide-title"></h2>
+        <p id="guide-body"></p>
+        <div class="guide-btns">
+          <button class="btn" id="guide-prev">← 上一步</button>
+          <button class="btn" id="guide-open" hidden></button>
+          <button class="btn primary" id="guide-next">下一步 →</button>
+          <button class="btn guide-skip" id="guide-skip">跳過引導</button>
+        </div>
+        <p class="guide-note">引導期間世界照常運轉，不花功德、不選主角，隨時可跳過。</p>
+      </div>
+      <div id="hint-toast" class="hint-toast" hidden>
+        <span id="hint-text"></span>
+        <button id="hint-close" aria-label="關閉提示">✕</button>
+      </div>
     </div>
   </section>
   <aside id="drawer" class="drawer" aria-hidden="true">
@@ -251,6 +267,17 @@
       <button class="btn" id="log-more" hidden>查看更多</button>
     </section>
       </section>
+      <section class="drawer-page" data-page="handbook" hidden>
+        <section class="panel"><h2>天道手冊 <small>遊戲內百科 · 系統隨查</small></h2>
+          <div class="log-tools handbook-tools">
+            <input id="handbook-query" type="search" aria-label="搜尋手冊" placeholder="搜尋：量劫、物價、主角、業力…">
+            <button class="btn" id="btn-guide-replay">☯ 重播新手引導</button>
+          </div>
+          <div id="handbook-tabs" class="handbook-tabs"></div>
+          <p class="meta-line" id="handbook-count"></p>
+          <div id="handbook-list"></div>
+        </section>
+      </section>
       <section class="drawer-page" data-page="settings" hidden>
         <section class="panel"><h2>世界與存檔</h2><div class="control-group seed-group">
         <label>世界種子 <input id="seed-input" type="text" size="10"></label>
@@ -280,7 +307,8 @@
       <button class="rail-btn" data-drawer="folk" aria-pressed="false" title="凡人（快捷鍵 4）"><span class="rail-icon">🏙</span><span class="rail-label">凡人</span></button>
       <button class="rail-btn" data-drawer="hero" aria-pressed="false" title="主角（快捷鍵 5）"><span class="rail-icon">⭐</span><span class="rail-label">主角</span></button>
       <button class="rail-btn" data-drawer="log" aria-pressed="false" title="大事記（快捷鍵 6）"><span class="rail-icon">📜</span><span class="rail-label">大事記</span></button>
-      <button class="rail-btn" data-drawer="settings" aria-pressed="false" title="設定（快捷鍵 7）"><span class="rail-icon">⚙</span><span class="rail-label">設定</span></button>
+      <button class="rail-btn" data-drawer="handbook" aria-pressed="false" title="天道手冊（快捷鍵 7）"><span class="rail-icon">📖</span><span class="rail-label">手冊</span></button>
+      <button class="rail-btn" data-drawer="settings" aria-pressed="false" title="設定（快捷鍵 8）"><span class="rail-icon">⚙</span><span class="rail-label">設定</span></button>
   </nav>
 </main>
 
@@ -299,6 +327,6 @@
     <button id="btn-fullscreen" class="btn" aria-pressed="false" title="切換全螢幕">⛶ 全螢幕</button>
   </div>
 </footer>
-<script src="game.js?v=20270101-steam7"></script>
+<script src="game.js?v=20270102-steam8"></script>
 </body>
 </html>
